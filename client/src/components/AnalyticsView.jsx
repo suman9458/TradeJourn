@@ -70,6 +70,39 @@ const sortByBestPerformance = (a, b) => {
   return (b.count || 0) - (a.count || 0);
 };
 
+const SETUP_GRADE_ORDER = ['A+', 'A', 'B+', 'B', 'C', 'D', 'No Setup', 'Unassigned'];
+
+const sortSetupByAZ = (a, b) => {
+  const idxA = SETUP_GRADE_ORDER.indexOf(a.setup);
+  const idxB = SETUP_GRADE_ORDER.indexOf(b.setup);
+  if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+  if (idxA !== -1) return -1;
+  if (idxB !== -1) return 1;
+  return String(a.setup || '').localeCompare(String(b.setup || ''), undefined, { sensitivity: 'base' });
+};
+
+/** Upper-right toggle for switching an analytics table between A-Z / calendar order and Best P&L. */
+const SortToggle = ({ value, onChange, primaryLabel = 'A–Z', primaryValue = 'az', primaryTitle = 'Sort A–Z' }) => (
+  <div className="analytics-sort-toggle">
+    <button
+      type="button"
+      className={`btn-sort ${value === primaryValue ? 'active' : ''}`}
+      onClick={() => onChange(primaryValue)}
+      title={primaryTitle}
+    >
+      {primaryLabel}
+    </button>
+    <button
+      type="button"
+      className={`btn-sort ${value === 'profit' ? 'active' : ''}`}
+      onClick={() => onChange('profit')}
+      title="Sort by best P&L"
+    >
+      Best P&L
+    </button>
+  </div>
+);
+
 export const AnalyticsView = ({ breakdowns, trades = [] }) => {
   const { currency, symbol, convert, format } = useCurrency();
 
@@ -78,8 +111,11 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
   };
   const { setups: bkSetups = [], sessions: bkSessions = [], biases: bkBiases = [], emotions: bkEmotions = [], mistakes: bkMistakes = [] } = breakdowns || {};
 
-  // 1. Setup Stats Breakdown (Ranked Best Performance on Top)
+  const [setupSort, setSetupSort] = useState('profit'); // 'az' | 'profit'
+
+  // 1. Setup Stats Breakdown
   const setupStats = useMemo(() => {
+    const sorter = setupSort === 'az' ? sortSetupByAZ : sortByBestPerformance;
     if (trades && trades.length > 0) {
       const map = {};
       for (const t of trades) {
@@ -106,7 +142,7 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
         avgPips: Math.round(s.totalPips / s.count),
         avgProfit: Math.round(s.totalProfit / s.count),
         totalProfit: Math.round(s.totalProfit)
-      })).sort(sortByBestPerformance);
+      })).sort(sorter);
     }
 
     return bkSetups.map(s => {
@@ -120,8 +156,8 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
         avgProfit: Math.round(totProf / cnt),
         totalProfit: totProf
       };
-    }).sort(sortByBestPerformance);
-  }, [trades, bkSetups]);
+    }).sort(sorter);
+  }, [trades, bkSetups, setupSort]);
 
   // 2. Session Stats Breakdown (Ranked Best Performance on Top)
   const sessionStats = useMemo(() => {
@@ -396,11 +432,12 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
         
         {/* Setup Analysis */}
         <div className="dashboard-panel" style={{ marginBottom: 0 }}>
-          <div className="panel-header">
+          <div className="panel-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
             <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <BarChart3 size={18} color="var(--profit)" />
               Setup Quality & Expectancy
             </h3>
+            <SortToggle value={setupSort} onChange={setSetupSort} />
           </div>
           <div className="table-responsive analytics-table-responsive">
             <table className="analytics-table">
@@ -546,22 +583,13 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
               <CalendarDays size={18} color="var(--accent-cyan)" />
               Weekday Performance & P&L
             </h3>
-            <div className="analytics-sort-toggle">
-              <button
-                className={`btn-sort ${weekdaySort === 'day' ? 'active' : ''}`}
-                onClick={() => setWeekdaySort('day')}
-                title="Calendar Mon–Sun order"
-              >
-                Mon–Sun
-              </button>
-              <button
-                className={`btn-sort ${weekdaySort === 'profit' ? 'active' : ''}`}
-                onClick={() => setWeekdaySort('profit')}
-                title="Sort by best P&L"
-              >
-                Best P&L
-              </button>
-            </div>
+            <SortToggle
+              value={weekdaySort}
+              onChange={setWeekdaySort}
+              primaryLabel="Mon–Sun"
+              primaryValue="day"
+              primaryTitle="Calendar Mon–Sun order"
+            />
           </div>
           <div className="table-responsive analytics-table-responsive">
             <table className="analytics-table">

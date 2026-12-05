@@ -408,13 +408,14 @@ export const GoalsView = ({ stats, trades = [] }) => {
     {
       id: 'account_size',
       label: 'Challenge Account Size',
-      currentDisplay: `$${accountSize.toLocaleString()}`,
+      currentDisplay: format(accountSize, { showSign: false, decimals: 0 }),
       targetDisplay: 'Base Account',
       pct: 100,
+      ringLabel: 'Capital',
       isPassed: true,
       sub: 'Initial starting capital allocated for challenge',
       badge: 'ACCOUNT BASELINE',
-      badgeColor: 'var(--accent-cyan)'
+      tone: 'info'
     },
     {
       id: 'profit_target',
@@ -422,10 +423,11 @@ export const GoalsView = ({ stats, trades = [] }) => {
       currentDisplay: format(totalNetProfitUSD, { showSign: true, decimals: 2 }),
       targetDisplay: format(profitTarget, { showSign: false, decimals: 0 }),
       pct: Math.min(100, Math.max(0, (totalNetProfitUSD / (profitTarget || 1)) * 100)),
+      ringLabel: 'Progress',
       isPassed: targetMet,
       sub: 'Required net profit milestone to pass challenge stage',
       badge: targetMet ? 'TARGET ACHIEVED' : `${format(Math.max(0, profitTarget - totalNetProfitUSD), { showSign: false, decimals: 2 })} REMAINING`,
-      badgeColor: targetMet ? 'var(--profit)' : 'var(--accent-cyan)'
+      tone: targetMet ? 'success' : 'info'
     },
     {
       id: 'max_loss',
@@ -433,10 +435,11 @@ export const GoalsView = ({ stats, trades = [] }) => {
       currentDisplay: `-${format(currentOverallLoss, { showSign: false, decimals: 2 })}`,
       targetDisplay: `-${format(maxLoss, { showSign: false, decimals: 0 })} Limit`,
       pct: Math.min(100, Math.max(0, (currentOverallLoss / (maxLoss || 1)) * 100)),
+      ringLabel: 'Used',
       isPassed: !maxLossBreached,
       sub: `Net account loss (recovers with profits, stops at ${symbol}0.00)`,
       badge: maxLossBreached ? 'MAX LOSS BREACHED' : 'DRAWDOWN WITHIN LIMIT',
-      badgeColor: maxLossBreached ? '#ff4d4d' : 'var(--profit)'
+      tone: maxLossBreached ? 'danger' : 'success'
     },
     {
       id: 'max_daily_loss',
@@ -444,10 +447,11 @@ export const GoalsView = ({ stats, trades = [] }) => {
       currentDisplay: `-${format(worstDailyLossUSD, { showSign: false, decimals: 2 })}`,
       targetDisplay: `-${format(maxDailyLoss, { showSign: false, decimals: 0 })} Daily Limit`,
       pct: Math.min(100, Math.max(0, (worstDailyLossUSD / (maxDailyLoss || 1)) * 100)),
+      ringLabel: 'Used',
       isPassed: !dailyLossBreached,
       sub: `Worst single-day net loss (Today's Net: ${format(todayNetPnL, { showSign: true, decimals: 2 })})`,
       badge: dailyLossBreached ? 'DAILY LOSS BREACHED' : 'DAILY LOSS WITHIN LIMIT',
-      badgeColor: dailyLossBreached ? '#ff4d4d' : 'var(--profit)'
+      tone: dailyLossBreached ? 'danger' : 'success'
     },
     {
       id: 'consistency',
@@ -455,12 +459,13 @@ export const GoalsView = ({ stats, trades = [] }) => {
       currentDisplay: hasConsistencyRule ? `${consistencyCurrentPct.toFixed(1)}%` : 'N/A',
       targetDisplay: hasConsistencyRule ? `< ${consistencyPct}% Target` : 'No Rule',
       pct: hasConsistencyRule ? Math.min(100, Math.max(0, (consistencyCurrentPct / (consistencyPct || 1)) * 100)) : 100,
+      ringLabel: 'Share',
       isPassed: !consistencyBreached,
       sub: hasConsistencyRule
         ? `Formula: (Best single trade profit ${format(bestSingleTradeProfit, { decimals: 0 })} / Total gross profit) < ${consistencyPct}%`
         : 'Prop firm challenge has no consistency rule requirement',
       badge: !hasConsistencyRule ? 'RULE NOT REQUIRED' : (consistencyBreached ? 'CONSISTENCY BREACHED' : 'COMPLIANT CONSISTENCY'),
-      badgeColor: !hasConsistencyRule ? 'var(--accent-cyan)' : (consistencyBreached ? '#ff9900' : 'var(--profit)')
+      tone: !hasConsistencyRule ? 'info' : (consistencyBreached ? 'warning' : 'success')
     },
     {
       id: 'min_days',
@@ -468,10 +473,11 @@ export const GoalsView = ({ stats, trades = [] }) => {
       currentDisplay: `${uniqueTradingDays} Days`,
       targetDisplay: `${minTradingDays} Days Required`,
       pct: Math.min(100, Math.max(0, (uniqueTradingDays / (minTradingDays || 1)) * 100)),
+      ringLabel: 'Progress',
       isPassed: minDaysMet,
       sub: `Days with trade entries logged since challenge started (${challengeTradesCount} trades logged)`,
       badge: minDaysMet ? 'DAYS REQUIREMENT MET' : `${Math.max(0, minTradingDays - uniqueTradingDays)} DAYS REMAINING`,
-      badgeColor: minDaysMet ? 'var(--profit)' : 'var(--accent-cyan)'
+      tone: minDaysMet ? 'success' : 'info'
     }
   ];
 
@@ -813,70 +819,89 @@ export const GoalsView = ({ stats, trades = [] }) => {
           </form>
         )}
 
-        {/* Prop Firm Milestone Progress Cards */}
-        <div style={{ display: 'grid', gap: '16px' }}>
+        {/* Prop Firm Milestone Circular Progress Cards */}
+        <div className="prop-milestones-grid">
           {challengeItems.map((item) => {
             const isOK = item.isPassed;
+            const ringRadius = 46;
+            const ringCircumference = 2 * Math.PI * ringRadius;
+            const clampedPct = Math.min(100, Math.max(0, Number(item.pct) || 0));
+            const ringOffset = ringCircumference - (clampedPct / 100) * ringCircumference;
+            const gradId = `prop-ring-grad-${item.id}`;
 
             return (
               <div
                 key={item.id}
-                className={`prop-milestone-card ${!isOK ? 'failed' : ''}`}
+                className={`prop-milestone-card prop-milestone-circle-card ${!isOK ? 'failed' : ''}`}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <span style={{ fontSize: '0.98rem', fontWeight: '800', color: 'var(--text-white)' }}>{item.label}</span>
-                      <span
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '4px',
-                          fontSize: '0.7rem',
-                          color: item.badgeColor,
-                          background: `${item.badgeColor}18`,
-                          padding: '3px 10px',
-                          borderRadius: 'var(--radius-pill)',
-                          fontWeight: '800',
-                          border: `1px solid ${item.badgeColor}40`
-                        }}
-                      >
-                        {isOK ? <CheckCircle2 size={12} /> : <AlertTriangle size={12} />}
-                        {item.badge}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '3px' }}>
-                      {item.sub}
-                    </div>
-                  </div>
+                <div className="prop-circle-card-top">
+                  <span className="prop-circle-card-title">{item.label}</span>
+                  <span className={`prop-circle-badge ${item.tone}`}>
+                    {isOK ? <CheckCircle2 size={11} /> : <AlertTriangle size={11} />}
+                    <span>{item.badge}</span>
+                  </span>
+                </div>
 
-                  <div style={{ fontSize: '1rem', fontFamily: 'var(--font-mono)', fontWeight: '700' }}>
-                    <strong style={{ color: isOK ? (item.id === 'account_size' ? 'var(--accent-cyan)' : 'var(--profit)') : '#ff4d4d' }}>
-                      {item.currentDisplay}
-                    </strong>
-                    <span style={{ color: 'var(--text-dim)', margin: '0 6px' }}>/</span>
-                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-                      {item.targetDisplay}
+                {/* Circular SVG Gauge */}
+                <div className="prop-circle-gauge-wrap">
+                  <svg className="prop-circle-svg" viewBox="0 0 112 112" aria-label={`${item.label} ${Math.round(clampedPct)}%`}>
+                    <defs>
+                      <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                        {!isOK ? (
+                          <>
+                            <stop offset="0%" stopColor="#ff4d4d" />
+                            <stop offset="100%" stopColor="#ff8000" />
+                          </>
+                        ) : item.id === 'account_size' ? (
+                          <>
+                            <stop offset="0%" stopColor="#0ea5e9" />
+                            <stop offset="100%" stopColor="#6366f1" />
+                          </>
+                        ) : (
+                          <>
+                            <stop offset="0%" stopColor="#10b981" />
+                            <stop offset="100%" stopColor="#0ea5e9" />
+                          </>
+                        )}
+                      </linearGradient>
+                    </defs>
+                    <circle
+                      className="prop-circle-track"
+                      cx="56"
+                      cy="56"
+                      r={ringRadius}
+                    />
+                    <circle
+                      className="prop-circle-progress"
+                      cx="56"
+                      cy="56"
+                      r={ringRadius}
+                      stroke={`url(#${gradId})`}
+                      strokeDasharray={ringCircumference}
+                      strokeDashoffset={ringOffset}
+                    />
+                  </svg>
+                  <div className="prop-circle-center">
+                    <span
+                      className="prop-circle-pct"
+                      style={{ color: !isOK ? '#ef4444' : item.id === 'account_size' ? 'var(--accent-cyan)' : 'var(--text-white)' }}
+                    >
+                      {Math.round(clampedPct)}%
                     </span>
+                    <span className="prop-circle-sub-label">{item.ringLabel}</span>
                   </div>
                 </div>
 
-                {/* Progress Bar Track */}
-                <div className="prop-progress-track">
-                  <div
-                    style={{
-                      height: '100%',
-                      width: `${item.pct}%`,
-                      background: !isOK
-                        ? 'linear-gradient(90deg, #ff4d4d 0%, #ff8000 100%)'
-                        : item.id === 'account_size'
-                        ? 'linear-gradient(90deg, #00d2ff 0%, #818cf8 100%)'
-                        : 'linear-gradient(90deg, #00f59b 0%, #00d2ff 100%)',
-                      borderRadius: 'inherit',
-                      boxShadow: isOK ? '0 0 10px rgba(0, 245, 155, 0.4)' : '0 0 10px rgba(255, 77, 77, 0.4)',
-                      transition: 'width 0.5s cubic-bezier(0.16, 1, 0.3, 1)'
-                    }}
-                  />
+                <div className="prop-circle-values">
+                  <strong style={{ color: isOK ? (item.id === 'account_size' ? 'var(--accent-cyan)' : 'var(--profit)') : '#ef4444' }}>
+                    {item.currentDisplay}
+                  </strong>
+                  <span className="prop-circle-slash">/</span>
+                  <span className="prop-circle-target">{item.targetDisplay}</span>
+                </div>
+
+                <div className="prop-circle-desc">
+                  {item.sub}
                 </div>
               </div>
             );

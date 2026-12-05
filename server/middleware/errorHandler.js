@@ -22,6 +22,16 @@ const errorHandler = (err, req, res, next) => {
     message = Object.values(err.errors).map(val => val.message).join(', ');
   }
 
+  // Handle MongoDB Connection / Server Selection / ECONNRESET (Atlas IP Whitelist issue)
+  if (
+    err.name === 'MongoServerSelectionError' ||
+    err.code === 'ECONNRESET' ||
+    (err.message && (err.message.includes('ECONNRESET') || err.message.includes('buffering timed out')))
+  ) {
+    statusCode = 503;
+    message = 'Database unreachable (MongoDB Atlas IP access restricted or network dropped). Please whitelist your IP in MongoDB Atlas (Network Access -> Add 0.0.0.0/0) or check your connection.';
+  }
+
   res.status(statusCode).json({
     success: false,
     message,

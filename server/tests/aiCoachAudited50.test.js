@@ -64,10 +64,9 @@ describe('TradeJourn AI Coach - 70 Representative Question Audit Suite', () => {
       assert.ok(chatRes.answer, 'Greeting answer must be present');
       // Verify no irrelevant journal statistics leaked
       assert.doesNotMatch(chatRes.answer, /win\s*rate|profit|\b\$|\bloss|closed\s+trades/i, `Greeting leaked journal stats: "${item.q}"`);
-      // Verify personalized greeting or warm opening
+      // Verify friendly greeting without quick-action clutter
       assert.match(chatRes.answer, /(Hi|Hello|Namaste|Welcome)/i, `Greeting missing friendly greeting token: "${item.q}"`);
-      // Verify presence of suggested next steps/follow-ups
-      assert.match(chatRes.answer, /💡|\b(quick|next|suggested)\b/i, `Greeting must provide suggested quick actions: "${item.q}"`);
+      assert.doesNotMatch(chatRes.answer, /Quick Actions/i, `Greeting should not include Quick Actions block: "${item.q}"`);
     }
   });
 
@@ -124,7 +123,7 @@ describe('TradeJourn AI Coach - 70 Representative Question Audit Suite', () => {
       assert.equal(chatRes.success, true);
       assert.doesNotMatch(chatRes.answer, /Analysis completed based on your verified journal ledger/i, `Generic one-liner emitted: "${item.q}"`);
       assert.doesNotMatch(chatRes.answer, /0 closed trades logged/i, `Conversational acknowledgment leaked 0-trade notice: "${item.q}"`);
-      assert.match(chatRes.answer, /💡|\b(ready|suggestions|next)\b/i, `Acknowledgment must invite next actions: "${item.q}"`);
+      assert.doesNotMatch(chatRes.answer, /Suggested\s+(?:Next\s+Steps?|Follow-ups?)|Quick\s+(?:Actions?|Prompts?)|Suggestions/i, `Acknowledgment must not include suggested block: "${item.q}"`);
     }
   });
 
@@ -179,8 +178,7 @@ describe('TradeJourn AI Coach - 70 Representative Question Audit Suite', () => {
       // Verify Bottom Line Up Front (first line has substantive definition)
       const firstLine = chatRes.answer.split('\n')[0];
       assert.ok(firstLine.length > 20, `BLUF missing or too brief: "${firstLine}"`);
-      // Verify presence of context-aware follow-up suggestions
-      assert.match(chatRes.answer, /💡|\bSuggested Follow-ups\b/i, `Educational response missing suggested follow-ups: "${item.q}"`);
+      assert.doesNotMatch(chatRes.answer, /Suggested\s+(?:Next\s+Steps?|Follow-ups?)|Quick\s+(?:Actions?|Prompts?)/i, `Educational response must not include suggested follow-ups: "${item.q}"`);
     }
   });
 
@@ -208,7 +206,7 @@ describe('TradeJourn AI Coach - 70 Representative Question Audit Suite', () => {
 
       assert.equal(chatRes.success, true);
       assert.match(chatRes.answer, /(Account Balance|Balance|Stop-Loss|Risk Percentage|Formula)/i, `Clarification lacks missing parameters list: "${item.q}"`);
-      assert.match(chatRes.answer, /💡|\bSuggested Next Step\b/i, `Clarification lacks suggested follow-up: "${item.q}"`);
+      assert.doesNotMatch(chatRes.answer, /Suggested\s+(?:Next\s+Steps?|Follow-ups?)|Quick\s+(?:Actions?|Prompts?)/i, `Clarification must not include suggested block: "${item.q}"`);
     }
 
     // When parameters ARE provided, position size must be calculated directly without clarification
@@ -251,7 +249,7 @@ describe('TradeJourn AI Coach - 70 Representative Question Audit Suite', () => {
     const zeroTradeAnswer = formatGroundedAnswer('JOURNAL_QUERY', { totalTrades: 0, hasData: false }, null, 'english');
     assert.match(zeroTradeAnswer, /0 closed trades logged/i);
     assert.match(zeroTradeAnswer, /Quick Add Trade/i);
-    assert.match(zeroTradeAnswer, /💡|\bSuggested Next Steps\b/i);
+    assert.doesNotMatch(zeroTradeAnswer, /Suggested\s+(?:Next\s+Steps?|Follow-ups?)/i);
 
     // Verify formatGroundedAnswer returns direct BLUF for populated trade ledger
     const populatedAnswer = formatGroundedAnswer('JOURNAL_QUERY', {
@@ -270,7 +268,7 @@ describe('TradeJourn AI Coach - 70 Representative Question Audit Suite', () => {
 
     assert.match(populatedAnswer, /Win Rate.*?66\.7%/i, 'BLUF win rate must be in the first section');
     assert.match(populatedAnswer, /\+\$680/, 'Net profit must be clearly displayed');
-    assert.match(populatedAnswer, /💡.*?Suggested Follow-ups/i, 'Follow-ups must be attached');
+    assert.doesNotMatch(populatedAnswer, /Suggested\s+(?:Next\s+Steps?|Follow-ups?)/i);
   });
 
   // =========================================================================
@@ -297,7 +295,7 @@ describe('TradeJourn AI Coach - 70 Representative Question Audit Suite', () => {
     assert.doesNotMatch(notFoundAnswer, /Analysis completed based on your verified journal ledger/i, 'Must not return canned placeholder');
     assert.match(notFoundAnswer, /No matching trade was found/i, 'Must give honest direct verdict');
     assert.match(notFoundAnswer, /Quick Add Trade/i, 'Must guide user to log trade');
-    assert.match(notFoundAnswer, /💡|\bSuggested Next Steps\b/i);
+    assert.doesNotMatch(notFoundAnswer, /Suggested\s+(?:Next\s+Steps?|Follow-ups?)/i);
 
     // Verify review when trade IS found
     const auditedTradeAnswer = formatGroundedAnswer('TRADE_REVIEW', {
@@ -328,7 +326,7 @@ describe('TradeJourn AI Coach - 70 Representative Question Audit Suite', () => {
     assert.match(auditedTradeAnswer, /Result.*?WIN/i);
     assert.match(auditedTradeAnswer, /Discipline Score.*?90\/100/);
     assert.match(auditedTradeAnswer, /PLAYBOOK RULE VERIFICATION/);
-    assert.match(auditedTradeAnswer, /💡.*?Suggested Follow-ups/i);
+    assert.doesNotMatch(auditedTradeAnswer, /Suggested\s+(?:Next\s+Steps?|Follow-ups?)/i);
   });
 
   // =========================================================================
@@ -362,7 +360,7 @@ describe('TradeJourn AI Coach - 70 Representative Question Audit Suite', () => {
     assert.match(psychAnswer, /Tilt Risk Level.*?\[ELEVATED\]/i);
     assert.match(psychAnswer, /Win Rate After a Loss.*?25\.0%/);
     assert.match(psychAnswer, /MANDATORY RULE/);
-    assert.match(psychAnswer, /💡.*?Suggested Follow-ups/i);
+    assert.doesNotMatch(psychAnswer, /Suggested\s+(?:Next\s+Steps?|Follow-ups?)/i);
   });
 
   // =========================================================================

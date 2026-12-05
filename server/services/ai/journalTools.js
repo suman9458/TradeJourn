@@ -1491,12 +1491,12 @@ const JOURNAL_FUNCTION_DECLARATIONS = [
   },
   {
     name: 'retrieve_knowledge_documents',
-    description: 'Search TradeJourn knowledge base for prop firm evaluation rules, institutional liquidity doctrines, order block rules, and risk management principles.',
+    description: 'Search TradeJourn pro-trader knowledge base for SMC/FVG mitigation, Kirkpatrick chart patterns, breakout confirmation/Stop-and-Reverse, NR4/Pipe/Gap Pivot, quantitative Pair Trading (Correlation Density & Cointegration ADF/Z-Score), Calendar Spreads, Momentum Portfolios, VaR/CVaR, Van Tharp Reduced Total Equity/Volatility Sizing & Kelly Criterion, 6 Cognitive Biases, Equity Corporate Actions/OFS/FPO/SEBI, Futures SPAN/M2M/Cost of Carry/OI Matrix/Beta Hedging, FX IRP/Carry Trade, Commodity Black-76/CTM/Devolvement, and prop firm rules.',
     parameters: {
       type: 'OBJECT',
       properties: {
         query: { type: 'STRING', description: 'The search query or concept' },
-        category: { type: 'STRING', description: 'Optional category (prop_firm_rules, market_mechanics, risk_management, technical_analysis)' }
+        category: { type: 'STRING', description: 'Optional category (market_structure, liquidity, support_resistance, technical_indicators, risk_management, position_sizing, trading_psychology, forex_mechanics, commodities, fundamental_analysis, economic_events, strategy_design, backtesting, trading_statistics, prop_firm_rules, market_mechanics, technical_analysis, quant_systems, derivatives)' }
       },
       required: ['query']
     }

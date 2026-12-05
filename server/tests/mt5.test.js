@@ -347,3 +347,125 @@ describe('Cloud MT5 API: Direct Web Login (No Download)', () => {
   });
 });
 
+// ----------------------------------------------------------------------------
+// 7. DESKTOP / VPS CONNECTOR CONFIG PROVISIONING & REACTIVATION
+// ----------------------------------------------------------------------------
+describe('MT5 Desktop / VPS Connector Config Lifecycle', () => {
+  const createMockRes = () => {
+    const out = { statusCode: null, body: null };
+    const res = {
+      status: (code) => {
+        out.statusCode = code;
+        return {
+          json: (data) => {
+            out.body = data;
+          }
+        };
+      }
+    };
+    return { out, res };
+  };
+
+  test('Provisions config cleanly, hides standby placeholder until heartbeat, survives disconnect without E11000, and handles invalid :id', async () => {
+    const { getConnectorConfig, disconnectAccount, getAccounts, receiveHeartbeat } = require('../controllers/mt5Controller');
+
+    const freshUser = await User.create({
+      name: 'VPS Tester',
+      userId: 'vps_tester_unique',
+      password: 'password123'
+    });
+
+    // 1. Initial click on Desktop / VPS (no existing MT5 account)
+    const firstCall = createMockRes();
+    await getConnectorConfig(
+      {
+        user: { _id: freshUser._id },
+        params: {},
+        headers: {},
+        protocol: 'http',
+        get: (h) => (h.toLowerCase() === 'host' ? 'localhost:5000' : '')
+      },
+      firstCall.res
+    );
+
+    assert.strictEqual(firstCall.out.statusCode, 200);
+    assert.strictEqual(firstCall.out.body.success, true);
+    assert.ok(firstCall.out.body.config.api_key_id.startsWith('mt5_key_'));
+    assert.ok(firstCall.out.body.config.api_secret);
+
+    const createdId = firstCall.out.body.account._id;
+
+    // Standby pre-provisioned VPS bridge must NOT be returned as an active account before first heartbeat
+    const preSyncAccountsCall = createMockRes();
+    await getAccounts({ user: { _id: freshUser._id } }, preSyncAccountsCall.res);
+    assert.strictEqual(preSyncAccountsCall.out.statusCode, 200);
+    assert.strictEqual(preSyncAccountsCall.out.body.accounts.length, 0);
+
+    // 2. Disconnect that standby bridge account (sets isActive: false, apiKeyHash: null)
+    const disconnectCall = createMockRes();
+    await disconnectAccount(
+      {
+        user: { _id: freshUser._id },
+        params: { id: String(createdId) },
+        query: {},
+        ip: '127.0.0.1'
+      },
+      disconnectCall.res
+    );
+    assert.strictEqual(disconnectCall.out.statusCode, 200);
+
+    // 3. Click Desktop / VPS again after disconnecting — must reactivate instead of throwing E11000
+    const reconnectCall = createMockRes();
+    await getConnectorConfig(
+      {
+        user: { _id: freshUser._id },
+        params: {},
+        headers: {},
+        protocol: 'http',
+        get: (h) => (h.toLowerCase() === 'host' ? 'localhost:5000' : '')
+      },
+      reconnectCall.res
+    );
+
+    assert.strictEqual(reconnectCall.out.statusCode, 200);
+    assert.strictEqual(reconnectCall.out.body.success, true);
+    assert.strictEqual(reconnectCall.out.body.account.isActive, true);
+    assert.strictEqual(reconnectCall.out.body.account.status, 'standby');
+    assert.ok(reconnectCall.out.body.config.api_secret, 'New api_secret must be issued on reactivation');
+
+    // 4. Once heartbeat arrives from the Windows/VPS connector, getAccounts must surface the connected account
+    const persistedAccount = await MT5Account.findById(createdId).select('+apiKeyHash');
+    const hbCall = createMockRes();
+    await receiveHeartbeat(
+      {
+        mt5Account: persistedAccount,
+        body: { balance: 5000, equity: 5000, serverName: 'Exness-MT5Real9', login: 778899 }
+      },
+      hbCall.res
+    );
+    assert.strictEqual(hbCall.out.statusCode, 200);
+
+    const postSyncAccountsCall = createMockRes();
+    await getAccounts({ user: { _id: freshUser._id } }, postSyncAccountsCall.res);
+    assert.strictEqual(postSyncAccountsCall.out.statusCode, 200);
+    assert.strictEqual(postSyncAccountsCall.out.body.accounts.length, 1);
+    assert.strictEqual(postSyncAccountsCall.out.body.accounts[0].login, 778899);
+
+    // 5. Invalid :id parameter should not trigger CastError 500
+    const invalidIdCall = createMockRes();
+    await getConnectorConfig(
+      {
+        user: { _id: freshUser._id },
+        params: { id: 'not-a-valid-object-id' },
+        headers: {},
+        protocol: 'http',
+        get: (h) => (h.toLowerCase() === 'host' ? 'localhost:5000' : '')
+      },
+      invalidIdCall.res
+    );
+    assert.strictEqual(invalidIdCall.out.statusCode, 200);
+    assert.strictEqual(invalidIdCall.out.body.success, true);
+  });
+});
+
+

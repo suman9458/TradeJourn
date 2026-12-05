@@ -410,7 +410,7 @@ describe('TradeJourn Market Data & Technical Analysis Engine Verification Suite'
   // ---------------------------------------------------------------------------
   // 7. Structured Market Outlook Generation & Disclosures
   // ---------------------------------------------------------------------------
-  test('19. generateStructuredOutlook produces verified status badge, key levels, and data timestamp', () => {
+  test('19. generateStructuredOutlook produces concise human outlook with verified status, overhead resistance > price, and support < price', () => {
     const stub = new TestStubProvider();
     const mockData = {
       status: 'LIVE',
@@ -429,15 +429,16 @@ describe('TradeJourn Market Data & Technical Analysis Engine Verification Suite'
 
     const outlook = generateStructuredOutlook(mockData);
 
-    assert.ok(outlook.includes('INSTITUTIONAL MARKET OUTLOOK: BTCUSD'));
+    assert.ok(outlook.includes('Bitcoin (BTCUSD)'));
     assert.ok(outlook.includes('68500.5'));
     assert.ok(outlook.includes('Binance Spot API'));
-    assert.ok(outlook.includes('VERIFIED LIVE'));
-    assert.ok(outlook.includes('Nearest Technical Resistance:'));
-    assert.ok(outlook.includes('Nearest Technical Support:'));
+    assert.ok(outlook.includes('Verified Live'));
+    assert.ok(outlook.includes('Key Levels:') && outlook.includes('Support') && outlook.includes('Resistance'));
+    assert.ok(!outlook.includes('BULLISH_FVG') && !outlook.includes('BEARISH_ORDER_BLOCK'), 'Must not dump raw enum tokens');
+    assert.ok(outlook.split('\n').length <= 12, 'Must stay concise and human-readable');
   });
 
-  test('20. generateStructuredOutlook mandates Bullish & Bearish scenarios with exact invalidation conditions', () => {
+  test('20. generateStructuredOutlook includes Bullish & Bearish scenarios with invalidations', () => {
     const stub = new TestStubProvider();
     const mockData = {
       status: 'DELAYED',
@@ -454,14 +455,10 @@ describe('TradeJourn Market Data & Technical Analysis Engine Verification Suite'
 
     const outlook = generateStructuredOutlook(mockData);
 
-    // Must present both scenarios
-    assert.ok(outlook.includes('SCENARIO A (BULLISH EXPANSION)'));
-    assert.ok(outlook.includes('SCENARIO B (BEARISH REVERSAL / BREAKDOWN)'));
-
-    // Must state exact Invalidation Condition for each scenario
-    assert.ok(outlook.includes('Invalidation Condition:'));
-    assert.ok(outlook.includes('strictly INVALIDATED if price closes below support'));
-    assert.ok(outlook.includes('strictly INVALIDATED if price expands and closes above resistance'));
+    assert.ok(outlook.includes('Bullish Plan:'));
+    assert.ok(outlook.includes('Bearish Plan:'));
+    assert.ok(outlook.includes('invalidated on a close below'));
+    assert.ok(outlook.includes('invalidated on a close above'));
   });
 
   test('21. generateStructuredOutlook includes mandatory non-promissory risk disclosures (never promise profit)', () => {
@@ -479,11 +476,9 @@ describe('TradeJourn Market Data & Technical Analysis Engine Verification Suite'
 
     const outlook = generateStructuredOutlook(mockData);
 
-    // Verify non-promissory compliance
-    assert.ok(outlook.includes('RISK DISCLOSURE & EXECUTION RULES'));
-    assert.ok(outlook.includes('Non-Promissory Disclosure'));
-    assert.ok(outlook.includes('does NOT promise or guarantee a profitable outcome'));
-    assert.ok(outlook.includes('maximum of 1% to 2%'));
+    assert.ok(outlook.includes('Risk note:'));
+    assert.ok(outlook.includes('never a guaranteed return'));
+    assert.ok(outlook.includes('1%–2% max'));
   });
 
   test('22. generateStructuredOutlook honestly explains unavailable market data without inventing prices', () => {
@@ -494,17 +489,16 @@ describe('TradeJourn Market Data & Technical Analysis Engine Verification Suite'
     };
 
     const outlook = generateStructuredOutlook(unavailableData);
-    assert.ok(outlook.includes('Market Analysis: EURUSD'));
-    assert.ok(outlook.includes('External market feed is currently unavailable') || outlook.includes('closed'));
-    assert.ok(outlook.includes('never fabricates, hallucinates, or estimates live prices'));
+    assert.ok(outlook.includes('EURUSD'));
+    assert.ok(outlook.includes('unavailable') || outlook.includes('closed'));
+    assert.ok(outlook.includes("won't guess or fabricate prices"));
     assert.doesNotMatch(outlook, /Current Price:\s*\$?\d+/);
   });
 
   // ---------------------------------------------------------------------------
   // 8. End-to-End AI Coach Market Analysis Query Routing
   // ---------------------------------------------------------------------------
-  test('23. processAiCoachChat routes live market queries and delivers structured analysis in offline mode', async () => {
-    // Inject deterministic stub for reproducible testing
+  test('23. processAiCoachChat routes live market queries and delivers concise human analysis in offline mode', async () => {
     const stub = new TestStubProvider();
     setTestProvider(stub);
 
@@ -516,14 +510,15 @@ describe('TradeJourn Market Data & Technical Analysis Engine Verification Suite'
 
     assert.equal(chatRes.success, true);
     assert.equal(chatRes.intent, 'MARKET_QUERY');
-    assert.ok(chatRes.answer.includes('INSTITUTIONAL MARKET OUTLOOK: XAUUSD'));
-    assert.ok(chatRes.answer.includes('SCENARIO A (BULLISH EXPANSION)'));
-    assert.ok(chatRes.answer.includes('SCENARIO B (BEARISH REVERSAL / BREAKDOWN)'));
-    assert.ok(chatRes.answer.includes('Invalidation Condition:'));
-    assert.ok(chatRes.answer.includes('Non-Promissory Disclosure'));
+    assert.ok(chatRes.answer.includes('Gold (XAUUSD)'));
+    assert.ok(chatRes.answer.includes('Bullish Plan:'));
+    assert.ok(chatRes.answer.includes('Bearish Plan:'));
+    assert.ok(chatRes.answer.includes('invalidated'));
+    assert.ok(chatRes.answer.includes('never a guaranteed return'));
+    assert.ok(chatRes.answer.split('\n').length <= 12);
   });
 
-  test('24. processAiCoachChat handles Hinglish market query with verified outlook', async () => {
+  test('24. processAiCoachChat handles Hinglish market query naturally and concisely', async () => {
     const stub = new TestStubProvider();
     setTestProvider(stub);
 
@@ -535,10 +530,11 @@ describe('TradeJourn Market Data & Technical Analysis Engine Verification Suite'
 
     assert.equal(chatRes.success, true);
     assert.equal(chatRes.intent, 'MARKET_QUERY');
-    assert.ok(chatRes.answer.includes('XAUUSD'));
-    assert.ok(chatRes.answer.includes('SCENARIO A'));
-    assert.ok(chatRes.answer.includes('SCENARIO B'));
-    assert.ok(chatRes.answer.includes('RISK DISCLOSURE'));
+    assert.ok(chatRes.answer.includes('Gold (XAUUSD)'));
+    assert.ok(chatRes.answer.includes('Bullish Case:'));
+    assert.ok(chatRes.answer.includes('Bearish Case:'));
+    assert.ok(chatRes.answer.includes('Risk Note:'));
+    assert.ok(chatRes.answer.split('\n').length <= 12);
   });
 
 });

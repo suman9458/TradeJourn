@@ -152,7 +152,7 @@ const CONCEPT_EDUCATION_MAP = [
     hi: "Slippage ka matlab hai aapke order place karne ke time ki price aur broker dwara actual execute hui price ke beech ka difference.\n\n• Kab hota hai: Fast news events (CPI, NFP, FOMC) ya low liquidity sessions me jab price instant jump kar jaati hai.\n• Spread: Broker ki buying (Ask) aur selling (Bid) price ke beech ka gap.\n\n💡 **Suggested Follow-ups:**\n• \"News release ke time trading kyu avoid karni chahiye?\"\n• \"Economic calendar kaise check karein?\""
   },
   {
-    regex: /\b(what\s+is|explain|define)?\s*(leverage|margin)\b|\bleverage\s+kya\s+(hota\s+)?hai\b/i,
+    regex: /^(?!.*\b(span|exposure|devolvement|percentage|spread|maintenance|initial)\s+margin\b)(?!.*\bmargin\s+call\b)(?:\b(what\s+is|explain|define)?\s*(leverage|margin)\b|\bleverage\s+kya\s+(hota\s+)?hai\b)/i,
     concept: 'leverage',
     en: "Leverage allows a trader to control a large market position using a comparatively small amount of their own capital (margin).\n\n• Ratio: 1:100 leverage means $1,000 margin allows you to control a $100,000 position size.\n• Double-Edged Sword: Leverage magnifies both percentage gains and losses equally. Excessive leverage is the primary cause of blown trading accounts.\n\n💡 **Suggested Follow-ups:**\n• \"How does position sizing protect against high leverage risk?\"\n• \"What is the ideal leverage for prop firm challenges?\"",
     hi: "Leverage broker dwara di jaane wali borrowing power hai, jisse aap kam capital (margin) se bada trade position control kar sakte hain.\n\n• Ratio: 1:100 leverage ka matlab hai $1,000 capital se aap $100,000 ki trading volume control kar sakte hain.\n• Warning: Leverage dono taraf kaam karta hai—profit bhi bada hoga aur loss bhi utna hi tezi se hoga. Over-leverage account blow karne ka sabse bada reason hai.\n\n💡 **Suggested Follow-ups:**\n• \"Safe position size formula kya hai?\"\n• \"Daily loss limit kaise set karein?\""
@@ -170,6 +170,47 @@ const CONCEPT_EDUCATION_MAP = [
     hi: "Revenge Trading ka matlab hai loss hone ke turant baad gusse me aakar bina rule ke bada trade lena taaki khoya hua paisa jaldi wapas aa jaye.\n\n• Danger: Is state me trader analysis nahi balki emotions se trade karta hai, jisse 1 loss 5 bade losses me badal jata hai.\n• Safe Rule: Har loss ke baad 30 minutes screen se dur rahein, aur din me 2 losses ke baad system shut down kar dein.\n\n💡 **Suggested Follow-ups:**\n• \"Mera loss streak audit dikhayein.\"\n• \"Mera psychological tilt risk level kya hai?\""
   }
 ];
+
+const ADVANCED_CONCEPT_EDUCATION_MAP = [
+  {
+    regex: /\b(what\s+is|explain|define)?\s*(consequent\s+encroachment|proximal\s+edge|distal\s+edge|inverse\s+fvg|ifvg)\b|\b(ifvg|consequent\s+encroachment)\s+kya\s+(hota\s+)?hai\b/i,
+    concept: 'fvg_proximal_ce_ifvg',
+    en: "In a 3-candle Fair Value Gap (FVG), institutions track three exact levels for mitigation and invalidation:\n\n• Proximal Edge: Closest boundary where aggressive trend flow taps first (e.g., Candle 3 high in a Bearish FVG).\n• Consequent Encroachment (CE): Exact 50% midpoint of the gap — optimal balanced fill zone.\n• Distal Edge & IFVG: Far origin boundary. A clean candle body close beyond the Distal Edge invalidates the setup and flips it into an Inverse FVG (IFVG).\n\n• Pro Rule: Wait for pullback tap + LTF CHoCH or rejection wick instead of chasing extended displacement candles.\n\n💡 **Suggested Follow-ups:**\n• \"Walk me through the full 5-step Bearish 15m FVG execution playbook.\"\n• \"How do confirmation filters prevent fakeout entries at FVG levels?\"",
+    hi: "3-candle Fair Value Gap (FVG) me institutional execution ke liye 3 exact reference levels hote hain:\n\n• Proximal Edge: Sabse paas wali boundary jahan pullback pehli baar tap karta hai (Bearish FVG me Candle 3 high).\n• Consequent Encroachment (CE): FVG ka exact 50% midpoint — best R:R balanced entry zone.\n• Distal Edge & IFVG: Sabse door wali invalidation line. Agar candle body Distal Edge ke bahar close kar de, toh setup invalid ho jata hai aur wahi zone Inverse FVG (IFVG) ban jata hai.\n\n• Pro Rule: Badi displacement candle ke peeche FOMO entry mat lein; Proximal ya 50% CE par rejection confirmation ka wait karein.\n\n💡 **Suggested Follow-ups:**\n• \"Bearish 15m FVG setup ki 5-step execution checklist dikhao\"\n• \"Fakeout aur Failed Breakout trap me kya antar hai?\""
+  },
+  {
+    regex: /^(what\s+is|define|explain)\s+(a\s+)?(nr4|narrow\s+range\s+4|pipe\s+bottom|explosion\s+gap\s+pivot|inside\s+bar)\??$/i,
+    concept: 'volatility_bar_setups',
+    en: "Short-term volatility bar setups exploit sudden compression-to-expansion cycles or trapped liquidity:\n\n• NR4 (Narrow Range 4): A bar whose High–Low range is narrower than the preceding 3 bars — trade breakout via Buy-Stop above high / Sell-Stop below low.\n• Pipe Bottom: Two adjacent wide bars on HTF/weekly lows (Bar 1 closes weak, Bar 2 closes upper half).\n• Explosion Gap Pivot: Strong breakaway gap holding above resistance on throwback without filling the gap; enter above gap-bar high.\n\n• Pro Rule: Keep initial SL at the opposite extreme of the compressed trigger bar for tight R:R.\n\n💡 **Suggested Follow-ups:**\n• \"Explain confirmation filters for breakout entries and Stop-and-Reverse traps.\"\n• \"Compare Classical Chart Patterns (Head & Shoulders, Triangles, Rectangles).\"",
+    hi: "Short-term volatility bar setups price compression aur trapped liquidity expansion ko capture karte hain:\n\n• NR4 (Narrow Range 4): Aisi candle jiski High-Low range pichhle 3 candles se sabse chhoti ho — Bar 4 high ke upar Buy-Stop ya low ke neeche Sell-Stop se trade karein.\n• Pipe Bottom: Weekly/HTF bottom par 2 badi candles jahan Bar 1 weak aur Bar 2 upper half me close hoti hai.\n• Explosion Gap Pivot: Strong upside breakaway gap ke baad jab throwback gap fill na kare, toh gap-bar high breakout par entry.\n\n• Pro Rule: Compressed bar ke opposite end par tight SL rakhein.\n\n💡 **Suggested Follow-ups:**\n• \"Breakout confirmation filters kaise use karein?\"\n• \"Head & Shoulders aur Rectangle shortfall pattern explain karo\""
+  },
+  {
+    regex: /^(what\s+is|define|explain)\s+(a\s+|an\s+)?(cointegration|adf\s+test|augmented\s+dickey\s+fuller|statistical\s+arbitrage|pair\s+trading|error\s+ratio)\??$/i,
+    concept: 'cointegration_stat_arb',
+    en: "Statistical Arbitrage (Cointegration Pair Trading) exploits mean-reverting price residuals between two economically linked stocks:\n\n• Workflow: Run OLS Regression (y = M×x + c + ε) both ways -> Pick direction with LOWER Error Ratio (SE_intercept / SE_residuals) -> Verify residual stationarity via ADF Test (p-value <= 0.05).\n• Execution: Compute Z-Score = Today's Residual ÷ Sigma. Long pair (Buy Y, Short Beta×X) at Z <= -2.5 (Target -1.0, SL -3.0); Short pair at Z >= +2.5 (Target +1.0, SL +3.0).\n• Pro Rule: Match Beta-neutral exposure (Slope M) rather than trading naive equal lot counts.\n\n💡 **Suggested Follow-ups:**\n• \"Compare Correlation Method 1 (Density Curve) vs Cointegration Method 2.\"\n• \"How do Futures Calendar Spreads work using Mean ± 1 SD?\"",
+    hi: "Statistical Arbitrage (Cointegration Pair Trading) do linked sector stocks ke beech stationary residual mean-reversion par kaam karta hai:\n\n• Process: Dono taraf OLS Regression chalayein -> Kam Error Ratio wala X/Y choose karein -> ADF Test me p-value <= 0.05 verify karein.\n• Signals: Z-Score = Residual ÷ Sigma. Jab Z <= -2.5 ho toh Long Pair (Buy Y, Short Beta×X, Target -1.0, SL -3.0); Z >= +2.5 par Short Pair.\n• Pro Rule: Equal shares ke bajaye Slope Beta (M) ke hisaab se hedged notional match karein.\n\n💡 **Suggested Follow-ups:**\n• \"Correlation Pair Trading aur Cointegration me kya fark hai?\"\n• \"Futures Calendar Spread strategy samjhao\""
+  },
+  {
+    regex: /^(what\s+is|define|explain)\s+(a\s+)?(value\s+at\s+risk|cvar|conditional\s+var|expected\s+shortfall|var)\??$/i,
+    concept: 'var_cvar_tail_risk',
+    en: "Value at Risk (VaR) and Conditional VaR (CVaR) measure catastrophic left-tail portfolio risk beyond normal averages:\n\n• 95% Daily VaR: The 5th-percentile worst historical loss threshold (loss shouldn't exceed this 95% of days).\n• 95% CVaR (Expected Shortfall): Average loss across ONLY the worst 5% tail days beyond the VaR boundary — tells you how bad a crisis crash actually gets.\n• Pro Rule: Events like Black Monday (-22.6% in 1 day) prove real returns have fat tails; pair VaR/CVaR with hard stops and index hedges.\n\n💡 **Suggested Follow-ups:**\n• \"How do Variance-Covariance Matrix and Efficient Frontier optimize portfolio risk?\"\n• \"Compare Van Tharp Reduced Total Equity vs Percentage Volatility sizing.\"",
+    hi: "VaR (Value at Risk) aur CVaR (Conditional VaR) aapke portfolio ka extreme tail crash risk naapte hain:\n\n• 95% VaR: Pehle se sorted historical daily returns me sabse kharab 5% threshold — matlab 95% din loss is limit se kam rahega.\n• 95% CVaR (Expected Shortfall): Worst 5% tail dinon ka average loss — jo batata hai crisis aane par nuksan kitna gehra ho sakta hai.\n• Pro Rule: Real markets me Black Swan fat tails hote hain, isliye VaR ke sath hard stop-loss aur hedge zaroori hai.\n\n💡 **Suggested Follow-ups:**\n• \"Efficient Frontier aur Covariance Matrix portfolio risk kaise kam karte hain?\"\n• \"Kelly Criterion aur ATR Volatility position sizing kya hai?\""
+  },
+  {
+    regex: /^(what\s+is|define|explain)\s+(a\s+|the\s+)?(mark\s+to\s+market|m2m|span\s+margin|contango|backwardation|cost\s+of\s+carry)\??$/i,
+    concept: 'futures_m2m_span_carry',
+    en: "Futures contracts eliminate counterparty risk through standardized daily margin settlement and fair-value pricing:\n\n• Initial Margin = SPAN Margin (minimum maintenance) + Exposure Margin.\n• M2M (Mark-to-Market): Profits/losses settle daily to closing settlement price; if equity breaches SPAN, RMS triggers a Margin Call.\n• Cost of Carry: Fair Futures F = S × [1 + rf × (Days/365)] - Dividend. Normally F > S (Contango/Premium); F < S means Backwardation (Discount), converging at Expiry.\n\n💡 **Suggested Follow-ups:**\n• \"How do Open Interest and Volume confirm trend vs short squeeze?\"\n• \"Show me the formula for Portfolio Beta Hedging with Index Futures.\"",
+    hi: "Exchange Futures daily margin settlement aur fair-value pricing par kaam karte hain:\n\n• Initial Margin = SPAN Margin (minimum maintenance) + Exposure Margin.\n• M2M (Mark-to-Market): Har trading close par profit/loss daily settlement price ke hisaab se adjust hota hai; margin SPAN se neeche jaane par Margin Call aati hai.\n• Cost of Carry: Fair Price F = Spot × [1 + rf × (Days/365)] - Dividend. Jab F > Spot ho toh Contango (Premium), aur F < Spot ho toh Backwardation (Discount) kehte hain.\n\n💡 **Suggested Follow-ups:**\n• \"Open Interest (OI) aur Volume ke 4 quadrants kaise read karein?\"\n• \"Portfolio Beta Hedging kaise calculate karte hain?\""
+  },
+  {
+    regex: /^(what\s+is|define|explain)\s+(the\s+)?(interest\s+rate\s+parity|irp|forward\s+premia|black[-\s]?76|devolvement\s+margin|ctm\s+option)\??$/i,
+    concept: 'fx_irp_commodity_black76',
+    en: "Key FX and Commodity derivative pricing mechanics:\n\n• Interest Rate Parity (IRP): Forward FX = Spot × [1 + R_quote × (N/365)] ÷ [1 + R_base × (N/365)]. Emerging FX futures trade at a premium due to higher domestic yields, NOT directional bullishness.\n• Commodity Options (Black-76 & Devolvement): Priced using Futures Price (F) via Black-76. CTM options (ATM ± 2–3 strikes) need Explicit Exercise Instruction; deeper ITM options auto-devolve into Futures with escalating Devolvement Margin.\n\n💡 **Suggested Follow-ups:**\n• \"What Futures position does a Long Put or Long Call devolve into?\"\n• \"Compare Brent vs WTI Crude Oil and MCX-COMEX landed parity.\"",
+    hi: "Currency aur Commodity derivatives ki key pricing aur settlement rules:\n\n• Interest Rate Parity (IRP): Forward Rate = Spot × [1 + R_quote × (N/365)] ÷ [1 + R_base × (N/365)]. USD/INR futures ka premium high domestic interest rates ki wajah se hota hai, sirf bullish forecast se nahi.\n• Commodity Options (Black-76 & Devolvement): Futures price (F) par price hote hain. CTM strikes par Explicit Instruction dena zaroori hai warna lapse ho jate hain; ITM options Futures me devolve ho jate hain (Devolvement Margin escalation ke sath).\n\n💡 **Suggested Follow-ups:**\n• \"Long Call aur Long Put devolve hone par kaunsa Futures position banta hai?\"\n• \"Brent vs WTI aur Carry Trade kaise kaam karta hai?\""
+  }
+];
+
+const { retrieveKnowledgeDocuments } = require('./knowledgeBaseService');
 
 // Market analysis symbols detection
 const MARKET_SYMBOLS_MAP = {
@@ -212,22 +253,40 @@ const JOURNAL_QUERY_REGEX = /\b(my|mine|mera|meri|mere|mujhe|my\s+trades|my\s+wi
 // Market analysis request keywords
 const MARKET_QUERY_REGEX = /\b(market|live\s+price|analyse|analyze|outlook|chart|current\s+price|technical\s+analysis|gold|xauusd|eurusd|gbpusd|btc|bitcoin|silver|us30|nasdaq|resistance|support)\b/i;
 
+function stripSuggestedSections(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text
+    .replace(/(?:\r?\n)+(?:💡\s*|#{1,4}\s*)?\*{0,2}(?:Next\s+Steps?(?:\s*\/\s*Suggested\s+Follow-ups?)?|Suggested\s+(?:Next\s+Steps?|Follow-ups?)|Quick\s+(?:Actions?|Prompts?)|Suggestions?)[:：]?\*{0,2}[\s\S]*$/i, '')
+    .trim();
+}
+
 /**
  * Classify user intent and return fast answers where applicable
  */
 function classifyIntent(rawText) {
+  const result = classifyIntentInternal(rawText);
+  if (result && result.fastAnswer) {
+    return {
+      ...result,
+      fastAnswer: stripSuggestedSections(result.fastAnswer)
+    };
+  }
+  return result;
+}
+
+function classifyIntentInternal(rawText) {
   const text = (rawText || '').trim();
   const lower = text.toLowerCase();
 
   // 1. Detect language flavour (English vs Hindi/Hinglish)
-  const isHindi = /\b(kya|kaise|kaisa|mera|meri|mere|mujhe|bhai|karo|batao|karta|hai|hote|hoti|kyun|kyu|nahi|shukriya|dhanyawad|sona|chandi|theek|samajh|accha|achha|badhiya|namaste|namaskar|pranam|ram|radhe|ji|bataiye|dikhaye|kariye|dekh|dekho|sikhao|rokein|dar|gussa|hota)\b/i.test(lower);
+  const isHindi = /\b(kya|kaise|kaisa|mera|meri|mere|mujhe|bhai|karo|batao|karta|hai|hote|hoti|kyun|kyu|nahi|shukriya|dhanyawad|sona|chandi|theek|samajh|samjhao|accha|achha|badhiya|namaste|namaskar|pranam|ram|radhe|ji|bataiye|dikhaye|dikhayein|kariye|dekh|dekho|sikhao|sikhaiye|rokein|dar|gussa|hota|matlab|fark|antar)\b/i.test(lower);
   const language = isHindi ? 'hinglish' : 'english';
 
   // 2. Check Greetings
   for (const pattern of GREETING_PATTERNS) {
     if (pattern.test(lower)) {
-      const greetingEnglish = "Hi! 👋\nWelcome back to TradeJourn AI Coach!\n\nWhat would you like to work on today? You can ask me to audit your journal execution, explain price action concepts, calculate risk, or analyze live market structure.\n\n💡 **Quick Actions:**\n• *\"How does TradeJourn track my execution?\"*\n• *\"Explain liquidity sweeps and order blocks\"*\n• *\"Analyse Gold on 1h chart\"*";
-      const greetingHindi = "Namaste! 👋\nTradeJourn AI Coach mein aapka swagat hai!\n\nAaj aap kis cheez par focus karna chahte hain? Aap mujhse journal audit, trading concepts, risk management, ya market levels ke baare mein poochh sakte hain.\n\n💡 **Quick Actions:**\n• *\"TradeJourn mere trades kaise track karta hai?\"*\n• *\"Liquidity sweeps aur order blocks explain karo\"*\n• *\"Analyse Gold using technicals\"*";
+      const greetingEnglish = "Hi! 👋\nWelcome back to TradeJourn AI Coach!\n\nWhat would you like to work on today? You can ask me to audit your journal execution, explain price action concepts, calculate risk, or analyze live market structure.";
+      const greetingHindi = "Namaste! 👋\nTradeJourn AI Coach mein aapka swagat hai!\n\nAaj aap kis cheez par focus karna chahte hain? Aap mujhse journal audit, trading concepts, risk management, ya market levels ke baare mein poochh sakte hain.";
       return {
         intent: 'GREETING',
         language,
@@ -286,7 +345,7 @@ function classifyIntent(rawText) {
   // 6. Check Standalone Concept Education (e.g. "What is win rate?" vs "What is my win rate?")
   const isPersonalQuery = JOURNAL_QUERY_REGEX.test(lower);
   if (!isPersonalQuery) {
-    for (const item of CONCEPT_EDUCATION_MAP) {
+    for (const item of [...ADVANCED_CONCEPT_EDUCATION_MAP, ...CONCEPT_EDUCATION_MAP]) {
       if (item.regex.test(lower)) {
         return {
           intent: 'TRADING_EDUCATION',
@@ -367,8 +426,11 @@ function classifyIntent(rawText) {
   // 16. Check Statistical Distribution & Confidence Intervals
   const isStatisticalAnalysis = /\b(statistical\s+distribution|confidence\s+interval|mean\s+vs\s+median|outlier\s+analysis|skewness|trade\s+distribution)\b/i.test(lower);
 
-  // 17. Check Knowledge Retrieval / Doctrine
-  const isKnowledgeRetrieval = /\b(prop\s+firm\s+rules|trailing\s+drawdown\s+rule|ict\s+order\s+block\s+rules|1%\s+risk\s+rule|drawdown\s+semantics|knowledge\s+doc|knowledge\s+base|contract\s+specifications?|contract\s+specs|touch\s+decay|disposition\s+effect|curve\s+fitting|overfitting\s+in\s+backtesting|lookahead\s+bias|asymmetric\s+recovery|kelly\s+criterion|wilder\s+rsi|carry\s+trade\s+mechanics)\b/i.test(lower);
+  // 17. Check Knowledge Retrieval / Pro-Trader Training Corpus
+  const isCoreKnowledgeRetrieval = /\b(prop\s+firm\s+rules|trailing\s+drawdown\s+rule|ict\s+order\s+block\s+rules|1%\s+risk\s+rule|drawdown\s+semantics|knowledge\s+doc|knowledge\s+base|contract\s+specifications?|contract\s+specs|touch\s+decay|disposition\s+effect|curve\s+fitting|overfitting\s+in\s+backtesting|lookahead\s+bias|asymmetric\s+recovery|kelly\s+criterion|wilder\s+rsi|carry\s+trade\s+mechanics)\b/i.test(lower);
+  const isLiveChartAnalysisQuery = !!(detectedSymbol && (detectedTimeframe || /\b(analyse|analyze|outlook|live\s+price|current\s+price|setup\s+on|chart)\b/i.test(lower)));
+  const isExtendedCurriculumQuery = !isPersonalQuery && !isLiveChartAnalysisQuery && /\b(fair\s+value\s+gap\s+playbook|proximal\s+edge|distal\s+edge|consequent\s+encroachment|inverse\s+fvg|ifvg|chart\s+pattern|kirkpatrick|head\s+and\s+shoulders|neckline|cup\s+and\s+handle|descending\s+triangle|ascending\s+triangle|symmetrical\s+triangle|rising\s+wedge|falling\s+wedge|rectangle\s+shortfall|confirmation\s+filter|false\s+breakout|failed\s+breakout|stop\s+and\s+reverse|throwback|pullback|explosion\s+gap\s+pivot|pipe\s+bottom|nr4|narrow\s+range\s+4|pair\s+trading|mark\s+whistler|density\s+curve|norm\.dist|cointegration|statistical\s+arbitrage|stat\s+arb|adf\s+test|augmented\s+dickey|error\s+ratio|z[-\s]?score|calendar\s+spread|momentum\s+portfolio|momentum\s+crash|variance\s+covariance|efficient\s+frontier|minimum\s+variance|unsystematic\s+risk|systematic\s+risk|value\s+at\s+risk|conditional\s+var|expected\s+shortfall|cvar|black\s+monday|gambler'?s?\s+fallacy|recovery\s+trauma|reduced\s+total\s+equity|core\s+equity|van\s+tharp|percentage\s+volatility|fractional\s+kelly|half\s+kelly|illusion\s+of\s+control|recency\s+bias|anchoring\s+bias|focalism|functional\s+fixedness|confirmation\s+bias|attribution\s+bias|cognitive\s+bias(?:es)?|sebi|nsdl|cdsl|nsccl|iccl|free\s+float|book\s+building|drhp|offer\s+for\s+sale|ofs|fpo|corporate\s+actions?|ex[-\s]?dividend|ex[-\s]?date|bonus\s+issue|stock\s+split|rights\s+issue|buyback|short\s+delivery|btst|atst|sl-m|span\s+margin|exposure\s+margin|mark\s+to\s+market|m2m|impact\s+cost|cost\s+of\s+carry|contango|backwardation|cash\s+and\s+carry|expiry\s+convergence|beta\s+hedging|portfolio\s+beta|open\s+interest|long\s+buildup|short\s+buildup|long\s+unwinding|short\s+covering|short\s+squeeze|interest\s+rate\s+parity|forward\s+premia|rbi\s+reference\s+rate|hawkish|dovish|compulsory\s+delivery|brent\s+vs\s+wti|api\s+gravity|eia\s+inventory|upstream\s+downstream|amaranth|sumitomo|kharif|rabi|black[-\s]?76|close\s+to\s+the\s+money|ctm|devolvement|explicit\s+instruction|contrary\s+instruction|landed\s+parity|cagr)\b/i.test(lower);
+  const isKnowledgeRetrieval = isCoreKnowledgeRetrieval || isExtendedCurriculumQuery;
 
   // 18. Check Macro Analysis
   const isMacroAnalysis = /\b(macro\s+drivers?|dxy\s+correlation|real\s+yields|fundamental\s+analysis|interest\s+rate\s+impact)\b/i.test(lower);
@@ -390,7 +452,16 @@ function classifyIntent(rawText) {
   else if (isPersonalQuery) finalIntent = 'JOURNAL_QUERY';
   else if (isMarketQuery) finalIntent = 'MARKET_QUERY';
 
-  const needsJournal = isPersonalQuery || isTradeReview || isComparisonQuery || isStrategyComparison || isDrawdownQuery || isPropFirmQuery || isPlaybookQuery || isStatisticalAnalysis || (isPsychologyQuery && !detectedSymbol);
+  // Dynamic semantic knowledge fallback if no specific domain matched yet and user isn't asking personal stats
+  if (finalIntent === 'GENERAL_CONVERSATION' && !isPersonalQuery) {
+    const kbProbe = retrieveKnowledgeDocuments(text, { limit: 1, minScore: 10 });
+    if (kbProbe.retrieved > 0 && kbProbe.topScore >= 10) {
+      finalIntent = 'KNOWLEDGE_RETRIEVAL';
+    }
+  }
+
+  const isKnowledgeOrMarketOnly = ['KNOWLEDGE_RETRIEVAL', 'MARKET_QUERY', 'GENERAL_CONVERSATION', 'ECONOMIC_CALENDAR', 'MACRO_ANALYSIS', 'POSITION_SIZING'].includes(finalIntent);
+  const needsJournal = !isKnowledgeOrMarketOnly && (isPersonalQuery || isTradeReview || isComparisonQuery || isStrategyComparison || isDrawdownQuery || isPropFirmQuery || isPlaybookQuery || isStatisticalAnalysis || (isPsychologyQuery && !detectedSymbol));
 
   return {
     intent: finalIntent,
@@ -405,6 +476,7 @@ function classifyIntent(rawText) {
 
 module.exports = {
   classifyIntent,
+  stripSuggestedSections,
   GREETING_PATTERNS,
   CONCEPT_EDUCATION_MAP,
   MARKET_SYMBOLS_MAP

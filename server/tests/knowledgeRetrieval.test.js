@@ -252,7 +252,7 @@ describe('TradeJourn Knowledge & Retrieval Engine - Comprehensive Audit Suite', 
     assert.ok(chatRes.answer.includes('RETRIEVED INSTITUTIONAL KNOWLEDGE DOCTRINE'));
     assert.ok(chatRes.answer.includes('Proprietary Trading Firm Master Standards'));
     assert.ok(chatRes.answer.includes('Source: TradeJourn Verified Knowledge Base'));
-    assert.ok(chatRes.answer.includes('Next Steps / Suggested Follow-ups'));
+    assert.doesNotMatch(chatRes.answer, /Suggested\s+(?:Follow-ups?|Next\s+Steps?)/i);
   });
 
   test('19. Multi-turn knowledge retrieval handles contract specs and calculations', async () => {

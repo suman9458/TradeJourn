@@ -15,7 +15,10 @@ const connectDB = async () => {
     try {
       console.log('Connecting to production MongoDB Atlas cluster...');
       const conn = await mongoose.connect(uri, {
-        serverSelectionTimeoutMS: 8000
+        serverSelectionTimeoutMS: 8000,
+        socketTimeoutMS: 45000,
+        connectTimeoutMS: 10000,
+        family: 4
       });
       console.log(`✅ Production MongoDB Connected: ${conn.connection.host}`);
       return;
@@ -29,12 +32,16 @@ const connectDB = async () => {
     try {
       console.log('Connecting to configured MongoDB...');
       const conn = await mongoose.connect(uri, {
-        serverSelectionTimeoutMS: 5000
+        serverSelectionTimeoutMS: 5000,
+        socketTimeoutMS: 45000,
+        connectTimeoutMS: 10000,
+        family: 4
       });
       console.log(`MongoDB Connected: ${conn.connection.host}`);
       return;
     } catch (err) {
       console.warn(`Configured MongoDB connection failed: ${err.message}.`);
+      await mongoose.disconnect().catch(() => {});
       console.log('Falling back to automated embedded MongoDB with disk persistence...');
     }
   } else {

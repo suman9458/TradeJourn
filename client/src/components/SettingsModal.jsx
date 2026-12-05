@@ -21,6 +21,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
   const [avatar, setAvatar] = useState('');
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoSuccess, setPhotoSuccess] = useState(false);
+  const [isAvatarPreviewOpen, setIsAvatarPreviewOpen] = useState(false);
   const fileInputRef = useRef(null);
 
   // Trading & System Settings
@@ -57,8 +58,18 @@ export const SettingsModal = ({ isOpen, onClose }) => {
       setAiModel(user.settings?.aiModel || 'gemini-3.8-flash');
       setErrorMsg('');
       setPhotoSuccess(false);
+      setIsAvatarPreviewOpen(false);
     }
   }, [user, isOpen]);
+
+  useEffect(() => {
+    if (!isAvatarPreviewOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setIsAvatarPreviewOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAvatarPreviewOpen]);
 
   // Process & compress uploaded image file into centered square
   const processImageFile = (file) => {
@@ -76,7 +87,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
         const img = new Image();
         img.onload = () => {
           const canvas = document.createElement('canvas');
-          const targetSize = 256;
+          const targetSize = 512;
           canvas.width = targetSize;
           canvas.height = targetSize;
           const ctx = canvas.getContext('2d');
@@ -208,39 +219,25 @@ export const SettingsModal = ({ isOpen, onClose }) => {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={e => e.stopPropagation()} style={{ maxWidth: '580px', maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}>
+      <div className="modal-content settings-modal-slate" onClick={e => e.stopPropagation()} style={{ maxWidth: '580px', maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}>
         <div className="modal-header" style={{ paddingBottom: '14px', borderBottom: '1px solid var(--border-subtle)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'rgba(0, 210, 255, 0.15)', border: '1px solid rgba(0, 210, 255, 0.3)', display: 'grid', placeItems: 'center' }}>
-              <Settings size={18} color="var(--accent-cyan)" />
+            <div className="settings-header-badge">
+              <Settings size={18} />
             </div>
             <div>
               <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: '800' }}>Trader Profile & Account Settings</h3>
-              <p style={{ margin: 0, fontSize: '0.76rem', color: 'var(--text-secondary)' }}>Manage your personal identity, photo, risk parameters, and AI coach configuration</p>
             </div>
           </div>
           <button className="btn-close" onClick={onClose}><X size={20} /></button>
         </div>
 
-        {/* Tab Navigation */}
-        <div style={{ display: 'flex', gap: '6px', padding: '12px 0 6px 0', borderBottom: '1px solid var(--border-subtle)' }}>
+        {/* Segmented Tab Navigation */}
+        <div className="settings-tabs-track">
           <button
             type="button"
             onClick={() => setActiveTab('profile')}
-            style={{
-              padding: '8px 14px',
-              borderRadius: 'var(--radius-sm)',
-              fontSize: '0.82rem',
-              fontWeight: '700',
-              border: 'none',
-              background: activeTab === 'profile' ? 'var(--accent-cyan)' : 'transparent',
-              color: activeTab === 'profile' ? '#060c14' : 'var(--text-secondary)',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              transition: 'all 0.15s ease'
-            }}
+            className={`settings-tab-btn ${activeTab === 'profile' ? 'active' : ''}`}
           >
             <User size={14} />
             <span>Profile & Identity</span>
@@ -249,20 +246,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
           <button
             type="button"
             onClick={() => setActiveTab('trading')}
-            style={{
-              padding: '8px 14px',
-              borderRadius: 'var(--radius-sm)',
-              fontSize: '0.82rem',
-              fontWeight: '700',
-              border: 'none',
-              background: activeTab === 'trading' ? 'var(--accent-cyan)' : 'transparent',
-              color: activeTab === 'trading' ? '#060c14' : 'var(--text-secondary)',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              transition: 'all 0.15s ease'
-            }}
+            className={`settings-tab-btn ${activeTab === 'trading' ? 'active' : ''}`}
           >
             <Sliders size={14} />
             <span>Trading & Risk</span>
@@ -271,20 +255,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
           <button
             type="button"
             onClick={() => setActiveTab('ai')}
-            style={{
-              padding: '8px 14px',
-              borderRadius: 'var(--radius-sm)',
-              fontSize: '0.82rem',
-              fontWeight: '700',
-              border: 'none',
-              background: activeTab === 'ai' ? 'var(--accent-cyan)' : 'transparent',
-              color: activeTab === 'ai' ? '#060c14' : 'var(--text-secondary)',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              transition: 'all 0.15s ease'
-            }}
+            className={`settings-tab-btn ${activeTab === 'ai' ? 'active' : ''}`}
           >
             <Sparkles size={14} />
             <span>AI Coach</span>
@@ -315,20 +286,35 @@ export const SettingsModal = ({ isOpen, onClose }) => {
               }}>
                 {/* Photo Preview Circle */}
                 <div style={{ position: 'relative', flexShrink: 0 }}>
-                  <div style={{
-                    width: '68px',
-                    height: '68px',
-                    borderRadius: '50%',
-                    background: 'linear-gradient(135deg, rgba(0, 245, 155, 0.25), rgba(0, 210, 255, 0.25))',
-                    border: '2px solid var(--accent-cyan)',
-                    display: 'grid',
-                    placeItems: 'center',
-                    overflow: 'hidden',
-                    boxShadow: '0 4px 16px rgba(0, 210, 255, 0.2)',
-                    color: 'var(--profit)',
-                    fontSize: '1.6rem',
-                    fontWeight: '800'
-                  }}>
+                  <div
+                    role={avatar ? 'button' : undefined}
+                    tabIndex={avatar ? 0 : undefined}
+                    onClick={() => avatar && setIsAvatarPreviewOpen(true)}
+                    onKeyDown={(e) => {
+                      if (avatar && (e.key === 'Enter' || e.key === ' ')) {
+                        e.preventDefault();
+                        setIsAvatarPreviewOpen(true);
+                      }
+                    }}
+                    title={avatar ? 'Click to view full photo' : undefined}
+                    aria-label={avatar ? 'View full profile photo' : undefined}
+                    className={`profile-avatar-circle ${avatar ? 'clickable' : ''}`}
+                    style={{
+                      width: '68px',
+                      height: '68px',
+                      borderRadius: '50%',
+                      background: 'linear-gradient(135deg, rgba(113, 113, 122, 0.14), rgba(99, 102, 241, 0.14))',
+                      border: '2px solid #d4d4d8',
+                      display: 'grid',
+                      placeItems: 'center',
+                      overflow: 'hidden',
+                      boxShadow: '0 2px 10px rgba(24, 24, 27, 0.08)',
+                      color: 'var(--text-primary)',
+                      fontSize: '1.6rem',
+                      fontWeight: '800',
+                      cursor: avatar ? 'pointer' : 'default'
+                    }}
+                  >
                     {avatar ? (
                       <img
                         src={avatar}
@@ -344,28 +330,13 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                   
                   <button
                     type="button"
+                    className="profile-avatar-camera-btn"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={uploadingPhoto}
-                    style={{
-                      position: 'absolute',
-                      bottom: '-4px',
-                      right: '-4px',
-                      width: '26px',
-                      height: '26px',
-                      borderRadius: '50%',
-                      background: 'var(--accent-cyan)',
-                      border: '2px solid var(--bg-surface)',
-                      display: 'grid',
-                      placeItems: 'center',
-                      cursor: 'pointer',
-                      color: '#060c14',
-                      boxShadow: '0 2px 6px rgba(0,0,0,0.4)',
-                      transition: 'transform 0.15s ease'
-                    }}
                     title="Choose photo from device"
                     aria-label="Choose photo"
                   >
-                    <Camera size={13} strokeWidth={2.5} />
+                    <Camera size={13} strokeWidth={2.25} />
                   </button>
                 </div>
 
@@ -376,7 +347,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                       {name || user?.name || user?.username || 'Trader'}
                     </h4>
                     {photoSuccess && (
-                      <span style={{ fontSize: '0.72rem', color: 'var(--profit)', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <span style={{ fontSize: '0.72rem', color: '#4f46e5', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
                         <Check size={12} strokeWidth={3} /> Photo Updated!
                       </span>
                     )}
@@ -412,7 +383,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                         </>
                       ) : (
                         <>
-                          <Upload size={13} color="var(--accent-cyan)" />
+                          <Upload size={13} color="#71717a" />
                           <span>{avatar ? 'Change Photo' : 'Upload Photo'}</span>
                         </>
                       )}
@@ -423,15 +394,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                         type="button"
                         onClick={handleRemovePhoto}
                         disabled={uploadingPhoto}
-                        className="btn-ghost"
-                        style={{
-                          padding: '7px 10px',
-                          fontSize: '0.78rem',
-                          color: 'var(--loss)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '5px'
-                        }}
+                        className="btn-ghost settings-remove-photo-btn"
                         title="Remove custom photo and use letter avatar"
                       >
                         <Trash2 size={13} />
@@ -445,7 +408,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
               <div className="form-grid-2">
                 <label>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <User size={13} color="var(--accent-cyan)" />
+                    <User size={13} color="#64748b" />
                     <span>Trader Full Name</span>
                   </span>
                   <input
@@ -459,7 +422,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
 
                 <label>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <AtSign size={13} color="var(--accent-cyan)" />
+                    <AtSign size={13} color="#64748b" />
                     <span>Trader Handle / User ID</span>
                   </span>
                   <input
@@ -475,7 +438,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
               <div className="form-grid-2">
                 <label>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Mail size={13} color="var(--accent-cyan)" />
+                    <Mail size={13} color="#64748b" />
                     <span>Email Address</span>
                   </span>
                   <input
@@ -488,7 +451,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
 
                 <label>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Phone size={13} color="var(--accent-cyan)" />
+                    <Phone size={13} color="#64748b" />
                     <span>Mobile No. (Optional)</span>
                   </span>
                   <input
@@ -503,7 +466,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
               <div className="form-grid-2">
                 <label>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Calendar size={13} color="var(--accent-cyan)" />
+                    <Calendar size={13} color="#64748b" />
                     <span>Date of Birth (DOB)</span>
                   </span>
                   <input
@@ -515,7 +478,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
 
                 <label>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <ShieldCheck size={13} color="var(--profit)" />
+                    <ShieldCheck size={13} color="#64748b" />
                     <span>Trading Experience Level</span>
                   </span>
                   <select
@@ -533,24 +496,11 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                 <label style={{ gridColumn: 'span 2' }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <KeyRound size={13} color="var(--accent-cyan)" />
+                      <KeyRound size={13} color="#64748b" />
                       <span>4-Digit Security PIN (Password Recovery)</span>
                     </span>
                     {user?.hasSecurityPin ? (
-                      <span
-                        style={{
-                          fontSize: '0.72rem',
-                          fontWeight: 700,
-                          color: 'var(--profit)',
-                          background: 'rgba(0, 245, 155, 0.1)',
-                          border: '1px solid rgba(0, 245, 155, 0.25)',
-                          padding: '2px 8px',
-                          borderRadius: '12px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '4px'
-                        }}
-                      >
+                      <span className="settings-pin-badge">
                         <Check size={11} strokeWidth={3} /> PIN Set (••••)
                       </span>
                     ) : (
@@ -558,9 +508,9 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                         style={{
                           fontSize: '0.72rem',
                           fontWeight: 600,
-                          color: '#f59e0b',
-                          background: 'rgba(245, 158, 11, 0.1)',
-                          border: '1px solid rgba(245, 158, 11, 0.25)',
+                          color: '#64748b',
+                          background: 'rgba(100, 116, 139, 0.12)',
+                          border: '1px solid rgba(100, 116, 139, 0.25)',
                           padding: '2px 8px',
                           borderRadius: '12px'
                         }}
@@ -594,20 +544,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                       <button
                         type="button"
                         onClick={() => setSecurityPin('')}
-                        style={{
-                          position: 'absolute',
-                          right: '10px',
-                          top: '50%',
-                          transform: 'translateY(-50%)',
-                          background: 'rgba(255, 255, 255, 0.08)',
-                          border: '1px solid rgba(255, 255, 255, 0.15)',
-                          borderRadius: '6px',
-                          color: 'var(--accent-cyan)',
-                          fontSize: '0.74rem',
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                          padding: '3px 8px'
-                        }}
+                        className="settings-inline-btn"
                       >
                         Change PIN
                       </button>
@@ -673,7 +610,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
           {/* TAB 3: AI Coach Settings */}
           {activeTab === 'ai' && (
             <div style={{ display: 'grid', gap: '14px' }}>
-              {isAdmin ? (
+              {isAdmin && (
                 <>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -707,7 +644,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                         href="https://aistudio.google.com/app/apikey"
                         target="_blank"
                         rel="noreferrer"
-                        style={{ fontSize: '0.76rem', color: 'var(--accent-cyan)', display: 'inline-flex', alignItems: 'center', gap: '4px', textDecoration: 'none' }}
+                        style={{ fontSize: '0.76rem', color: '#4f46e5', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px', textDecoration: 'none' }}
                       >
                         Get Free Gemini Key <ExternalLink size={11} />
                       </a>
@@ -724,28 +661,6 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                     />
                   </label>
                 </>
-              ) : (
-                <div
-                  style={{
-                    background: 'rgba(0, 245, 155, 0.08)',
-                    border: '1px solid rgba(0, 245, 155, 0.25)',
-                    borderRadius: 'var(--radius-md)',
-                    padding: '12px 16px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '10px'
-                  }}
-                >
-                  <Sparkles size={18} color="var(--profit)" />
-                  <div>
-                    <div style={{ fontSize: '0.84rem', fontWeight: '700', color: 'var(--text-white)' }}>
-                      Managed AI Coaching Enabled
-                    </div>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                      AI service is pre-configured by administrators. Select your preferred model below.
-                    </div>
-                  </div>
-                </div>
               )}
 
               <label>
@@ -779,6 +694,39 @@ export const SettingsModal = ({ isOpen, onClose }) => {
           </div>
         </form>
       </div>
+
+      {/* Full-Size DP / Profile Photo Lightbox */}
+      {isAvatarPreviewOpen && avatar && (
+        <div
+          className="profile-dp-lightbox"
+          onClick={(e) => {
+            e.stopPropagation();
+            setIsAvatarPreviewOpen(false);
+          }}
+        >
+          <div className="profile-dp-lightbox-inner" onClick={e => e.stopPropagation()}>
+            <button
+              type="button"
+              className="profile-dp-lightbox-close"
+              onClick={() => setIsAvatarPreviewOpen(false)}
+              aria-label="Close photo preview"
+              title="Close (Esc)"
+            >
+              <X size={20} />
+            </button>
+            <img
+              src={avatar}
+              alt={name || 'Profile Photo'}
+              className="profile-dp-lightbox-img"
+            />
+            {(name || user?.name || user?.userId) && (
+              <div className="profile-dp-lightbox-caption">
+                <span>{name || user?.name || user?.userId}</span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

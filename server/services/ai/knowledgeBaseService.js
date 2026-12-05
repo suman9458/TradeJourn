@@ -546,27 +546,42 @@ const KNOWLEDGE_DOCUMENTS = [
   }
 ];
 
+// Integrate Modular Pro-Trader Training Curricula (SMC/FVG, Kirkpatrick Patterns, Varsity Mod 1/4/8/9/10)
+const SMC_AND_CHART_PATTERN_DOCS = require('./knowledge/smcAndChartPatternsDocs');
+const QUANT_TRADING_SYSTEMS_DOCS = require('./knowledge/quantTradingSystemsDocs');
+const RISK_MANAGEMENT_PSYCHOLOGY_DOCS = require('./knowledge/riskManagementPsychologyDocs');
+const MARKET_STRUCTURE_DERIVATIVES_DOCS = require('./knowledge/marketStructureDerivativesDocs');
+
+KNOWLEDGE_DOCUMENTS.push(
+  ...SMC_AND_CHART_PATTERN_DOCS,
+  ...QUANT_TRADING_SYSTEMS_DOCS,
+  ...RISK_MANAGEMENT_PSYCHOLOGY_DOCS,
+  ...MARKET_STRUCTURE_DERIVATIVES_DOCS
+);
+
 /**
  * Programmatic knowledge domain coverage registry
  */
 const KNOWLEDGE_COVERAGE = {
   coveredAreas: [
-    { area: 'Price Action', category: 'market_structure', description: 'Candlestick mechanics, wicks vs bodies, fractal nature, displacement' },
-    { area: 'Market Structure', category: 'market_structure', description: 'BOS, CHoCH, Swing highs/lows, Premium vs Discount equilibrium' },
-    { area: 'Liquidity', category: 'liquidity', description: 'BSL, SSL, Turtle soup liquidity sweeps, Equal highs/lows, Order flow' },
-    { area: 'Support and Resistance', category: 'support_resistance', description: 'Static S/R, Supply/Demand, Touch decay principle, Role reversal' },
+    { area: 'Price Action', category: 'market_structure', description: 'Candlestick mechanics, wicks vs bodies, fractal nature, displacement, Inside Bar, NR4, Pipe Bottom' },
+    { area: 'Market Structure', category: 'market_structure', description: 'BOS, CHoCH, Swing highs/lows, Premium vs Discount equilibrium, Fair Value Gaps (FVG/IFVG)' },
+    { area: 'Liquidity', category: 'liquidity', description: 'BSL, SSL, Turtle soup liquidity sweeps, Equal highs/lows, Order flow, FVG proximal/CE mitigation' },
+    { area: 'Support and Resistance', category: 'support_resistance', description: 'Static S/R, Supply/Demand, Touch decay principle, Role reversal, Throwbacks & Pullbacks' },
     { area: 'Technical Indicators', category: 'technical_indicators', description: 'RSI Wilder formula, MACD histogram, Moving averages, Divergences, ATR' },
-    { area: 'Risk Management', category: 'risk_management', description: 'Fixed fractional 1% rule, Risk of ruin mathematics, Asymmetric recovery curve' },
-    { area: 'Position Sizing', category: 'position_sizing', description: 'Step-by-step formulas for Forex, Commodities (Gold/Silver), and Indices' },
-    { area: 'Trading Psychology', category: 'trading_psychology', description: 'Loss aversion (Kahneman/Tversky), FOMO cycle, Revenge trading, Disposition effect' },
-    { area: 'Forex Mechanics', category: 'forex_mechanics', description: 'Base vs Quote, Spreads, Pip vs Pipette, Overnight swaps, Rollover settlement' },
-    { area: 'Commodities', category: 'commodities', description: 'Gold XAUUSD 100oz contract specs, Real yields correlation, DXY inverse dynamics' },
-    { area: 'Fundamental Analysis', category: 'fundamental_analysis', description: 'Central bank policy (Fed/ECB/BOJ), Rate differentials, Carry trade, Yield curve' },
-    { area: 'Economic Events', category: 'economic_events', description: 'NFP, CPI, FOMC, Spread widening, Slippage reality, News risk policies' },
-    { area: 'Strategy Design', category: 'strategy_design', description: 'Positive mathematical expectancy, 5-stage trade lifecycle, Rule playbooks' },
-    { area: 'Backtesting', category: 'backtesting', description: 'Curve fitting / overfitting, Lookahead bias, Out-of-sample validation' },
-    { area: 'Trading Statistics', category: 'trading_statistics', description: 'Sharpe ratio, Sortino ratio, Profit factor, Breakeven win rate matrix' },
-    { area: 'Prop Firm Rules', category: 'prop_firm_rules', description: 'Balance vs Equity trailing drawdown, Daily loss limits, Challenge evaluation rules' }
+    { area: 'Risk Management', category: 'risk_management', description: 'Fixed fractional 1% rule, VaR & CVaR tail risk, Asymmetric recovery, Reduced Total Equity, Variance-Covariance & Efficient Frontier' },
+    { area: 'Position Sizing', category: 'position_sizing', description: 'Step-by-step formulas for Forex, Commodities, Indices, Van Tharp Percentage Risk & ATR Volatility sizing, Fractional Kelly Criterion' },
+    { area: 'Trading Psychology', category: 'trading_psychology', description: 'Loss aversion (Kahneman/Tversky), FOMO, Revenge trading, Disposition effect, Six Cognitive Biases (Control, Recency, Anchoring, Fixedness, Confirmation, Attribution)' },
+    { area: 'Forex Mechanics', category: 'forex_mechanics', description: 'Base vs Quote, Spreads, Pip vs Pipette, Overnight swaps, USD crossing, Interest Rate Parity, RBI Reference Rate, Carry Trade' },
+    { area: 'Commodities', category: 'commodities', description: 'Gold/Silver twins, Brent vs WTI, Tick P&L, Compulsory Delivery, MCX-COMEX Parity, Base Metals/Agri/Natural Gas, Black-76, CTM & Devolvement Margin' },
+    { area: 'Fundamental Analysis', category: 'fundamental_analysis', description: 'Central bank policy (Fed/ECB/BOJ/RBI), Hawkish vs Dovish cycles, Rate differentials, CPI/WPI/IIP/PMI, Earnings vs Street Expectations' },
+    { area: 'Economic Events', category: 'economic_events', description: 'NFP, CPI, FOMC, RBI Policy, Budget, Spread widening, Slippage reality, Binary shock flat rules' },
+    { area: 'Strategy Design', category: 'strategy_design', description: 'Positive expectancy, Pair Trading (Correlation Density & Cointegration ADF/Z-Score), Calendar Spreads, Systematic Momentum Portfolios' },
+    { area: 'Backtesting', category: 'backtesting', description: 'Curve fitting / overfitting, Lookahead bias, Out-of-sample validation, Long vs Short leg split testing' },
+    { area: 'Trading Statistics', category: 'trading_statistics', description: 'Sharpe ratio, Sortino ratio, Profit factor, Breakeven win rate matrix, Open Interest + Volume 4-quadrant matrix, Portfolio Beta Hedging' },
+    { area: 'Prop Firm Rules', category: 'prop_firm_rules', description: 'Balance vs Equity trailing drawdown, Daily loss limits, Challenge evaluation rules' },
+    { area: 'Chart Patterns & Breakouts', category: 'market_structure', description: 'Kirkpatrick CMT Rectangles (Shortfall), Triangles, Wedges, H&S Necklines, Cup & Handle, Confirmation Filters, False vs Failed Stop-and-Reverse' },
+    { area: 'Stock Market & Derivatives Plumbing', category: 'market_structure', description: 'SEBI, NSDL/CDSL, NSCCL/ICCL, T+2/BTST, IPO/OFS/FPO, Corporate Actions (Dividend/Bonus/Split/Rights/Buyback), Futures SPAN/Exposure/M2M & Cost of Carry' }
   ],
   unsupportedAreas: [
     { area: 'Automated High-Frequency Trading (HFT) Co-location Architecture', reason: 'Focuses on sub-millisecond FPGA hardware design outside discretionary/quantitative retail trading scope' },
@@ -577,15 +592,69 @@ const KNOWLEDGE_COVERAGE = {
   ]
 };
 
+const STOPWORDS = new Set([
+  'what', 'when', 'where', 'which', 'who', 'whom', 'whose', 'why', 'how',
+  'is', 'are', 'was', 'were', 'am', 'be', 'been', 'being',
+  'the', 'a', 'an', 'and', 'or', 'but', 'if', 'then', 'else', 'for', 'with',
+  'from', 'into', 'about', 'against', 'between', 'through', 'during', 'before', 'after',
+  'does', 'did', 'do', 'done', 'can', 'could', 'should', 'would', 'will', 'shall',
+  'explain', 'define', 'describe', 'tell', 'show', 'give', 'help', 'understand',
+  'work', 'works', 'mean', 'means', 'rule', 'rules', 'setup', 'strategy', 'method',
+  'around', 'going', 'hello', 'weather', 'globally', 'today', 'tomorrow', 'yesterday',
+  'please', 'thank', 'thanks', 'just', 'some', 'many', 'much', 'more', 'most', 'very',
+  'good', 'great', 'best', 'better', 'right', 'well', 'really', 'using', 'use', 'used',
+  'need', 'want', 'know', 'think', 'make', 'take', 'give', 'over', 'under', 'again',
+  'always', 'never', 'every', 'other',
+  'kya', 'hai', 'hota', 'hoti', 'hote', 'kaise', 'karein', 'karo', 'batao',
+  'bataiye', 'samjhao', 'mein', 'me', 'par', 'se', 'ko', 'ki', 'ka', 'ke', 'bhai', 'sir'
+]);
+
+const SHORT_FINANCE_TOKENS = new Set([
+  'oi', 'bo', 'co', 'fx', 'sl', 'tp', 'ce', 'pe', 'ob', 'sd'
+]);
+
+const QUERY_SYNONYM_EXPANSIONS = [
+  [/\bfvg\b/i, 'fair value gap imbalance'],
+  [/\bifvg\b/i, 'inverse fvg fair value gap'],
+  [/\bstat\s*arb\b|\bstatistical\s+arb\b/i, 'statistical arbitrage cointegration'],
+  [/\badf\b/i, 'adf test augmented dickey fuller stationarity'],
+  [/\bz[-\s]?score\b/i, 'z score residuals cointegration'],
+  [/\bpairs?\s+trading\b/i, 'pair trading correlation ratio'],
+  [/\bcvar\b|\bexpected\s+shortfall\b/i, 'conditional var expected shortfall tail risk'],
+  [/\bvar\b/i, 'value at risk var tail risk'],
+  [/\bnr4\b/i, 'nr4 narrow range 4'],
+  [/\bh&s\b|\bhead\s*&?\s*shoulders?\b/i, 'head and shoulders neckline'],
+  [/\boid?\s+matrix\b|\bopen\s+interest\b/i, 'open interest buildup unwinding covering'],
+  [/\bm2m\b|\bmtm\b/i, 'm2m mark to market settlement'],
+  [/\bspan\b/i, 'span margin exposure margin'],
+  [/\bblack[-\s]?76\b/i, 'black 76 commodity options'],
+  [/\bctm\b/i, 'ctm close to the money explicit instruction'],
+  [/\bdevolv(?:e|ement)\b/i, 'devolvement margin futures'],
+  [/\birp\b|\binterest\s+rate\s+parity\b/i, 'interest rate parity forward premia'],
+  [/\bbtst\b|\bt\+2\b|\bshort\s+delivery\b/i, 'btst short delivery t+2 settlement']
+];
+
+function containsTermCleanly(haystack, haystackWordsSet, term) {
+  if (!term) return false;
+  if (term.includes(' ')) {
+    return haystack.includes(term);
+  }
+  if (term.length <= 4) {
+    return haystackWordsSet.has(term);
+  }
+  return haystack.includes(term);
+}
+
 /**
  * Search and retrieve relevant knowledge passages
- * Supports options as category string or options object { category, difficulty, limit, maxTokens }
+ * Supports options as category string or options object { category, difficulty, limit, minScore, maxTokens }
  */
 function retrieveKnowledgeDocuments(query = '', options = null, legacyLimit = 2) {
   if (!query || typeof query !== 'string' || !query.trim()) {
     return {
       query: '',
       retrieved: 0,
+      topScore: 0,
       passages: [],
       coverage: KNOWLEDGE_COVERAGE
     };
@@ -595,6 +664,7 @@ function retrieveKnowledgeDocuments(query = '', options = null, legacyLimit = 2)
   let categoryFilter = null;
   let difficultyFilter = null;
   let limit = legacyLimit;
+  let minScore = 0;
 
   if (typeof options === 'string') {
     categoryFilter = options;
@@ -602,17 +672,37 @@ function retrieveKnowledgeDocuments(query = '', options = null, legacyLimit = 2)
     categoryFilter = options.category || null;
     difficultyFilter = options.difficulty || null;
     limit = Number(options.limit) || legacyLimit;
+    minScore = Number(options.minScore) || 0;
   }
 
-  const cleanQuery = query.toLowerCase().replace(/[^a-z0-9]/g, ' ');
-  const queryTerms = cleanQuery.split(/\s+/).filter(w => w.length > 2);
+  let expandedQuery = query.toLowerCase();
+  for (const [pattern, expansion] of QUERY_SYNONYM_EXPANSIONS) {
+    if (pattern.test(expandedQuery)) {
+      expandedQuery = `${expandedQuery} ${expansion}`;
+    }
+  }
+
+  const cleanQuery = query.toLowerCase().replace(/[^a-z0-9%.+-]/g, ' ').replace(/\s+/g, ' ').trim();
+  const cleanExpanded = expandedQuery.replace(/[^a-z0-9%.+-]/g, ' ').replace(/\s+/g, ' ').trim();
+
+  const rawTokens = cleanExpanded.split(/\s+/);
+  const queryTerms = [...new Set(
+    rawTokens.filter(w => {
+      const bare = w.replace(/[^a-z0-9]/g, '');
+      if (!bare || STOPWORDS.has(bare)) return false;
+      return bare.length > 2 || SHORT_FINANCE_TOKENS.has(bare);
+    }).map(w => w.replace(/[^a-z0-9+%-]/g, ''))
+  )];
+
   const scored = [];
 
   for (const doc of KNOWLEDGE_DOCUMENTS) {
     if (categoryFilter) {
       const matchCat = doc.category === categoryFilter ||
         (categoryFilter === 'market_mechanics' && (doc.category === 'liquidity' || doc.category === 'market_structure')) ||
-        (categoryFilter === 'technical_analysis' && (doc.category === 'technical_indicators' || doc.category === 'support_resistance' || doc.category === 'market_structure'));
+        (categoryFilter === 'technical_analysis' && (doc.category === 'technical_indicators' || doc.category === 'support_resistance' || doc.category === 'market_structure')) ||
+        (categoryFilter === 'quant_systems' && (doc.category === 'strategy_design' || doc.category === 'backtesting' || doc.category === 'trading_statistics')) ||
+        (categoryFilter === 'derivatives' && (doc.category === 'market_structure' || doc.category === 'commodities' || doc.category === 'forex_mechanics'));
       if (!matchCat) continue;
     }
     if (difficultyFilter && doc.difficulty.toLowerCase() !== difficultyFilter.toLowerCase()) continue;
@@ -622,43 +712,58 @@ function retrieveKnowledgeDocuments(query = '', options = null, legacyLimit = 2)
     const summaryLower = (doc.summary || '').toLowerCase();
     const contentLower = doc.content.toLowerCase();
 
-    // 1. Exact phrase match boost (+15 points)
+    const titleWordsSet = new Set(titleLower.replace(/[^a-z0-9]/g, ' ').split(/\s+/));
+    const summaryWordsSet = new Set(summaryLower.replace(/[^a-z0-9]/g, ' ').split(/\s+/));
+    const contentWordsSet = new Set(contentLower.replace(/[^a-z0-9]/g, ' ').split(/\s+/));
+
+    // 1. Exact phrase match boost (+16 points)
     if (cleanQuery.length > 5 && (titleLower.includes(cleanQuery) || summaryLower.includes(cleanQuery))) {
-      score += 15;
+      score += 16;
     }
 
-    // 2. Keyword exact matches (+5 points each)
+    // 2. Keyword exact/token matches
     for (const kw of doc.keywords) {
       const kwLower = kw.toLowerCase();
-      if (cleanQuery.includes(kwLower)) {
-        score += 8;
-      } else if (queryTerms.some(term => kwLower.includes(term))) {
+      const kwMatchedDirectly = kwLower.includes(' ')
+        ? cleanExpanded.includes(kwLower)
+        : containsTermCleanly(cleanExpanded, new Set(rawTokens.map(t => t.replace(/[^a-z0-9]/g, ''))), kwLower);
+
+      if (kwMatchedDirectly) {
+        score += kwLower.includes(' ') ? 11 : 8;
+      } else if (queryTerms.some(term => {
+        if (term.length <= 4) return kwLower.split(/\s+/).includes(term);
+        return kwLower.includes(term);
+      })) {
         score += 4;
       }
     }
 
-    // 3. Title term matches (+6 points each)
+    // 3. Title & Summary term matches
     for (const term of queryTerms) {
-      if (titleLower.includes(term)) {
-        score += 6;
+      if (containsTermCleanly(titleLower, titleWordsSet, term)) {
+        score += 7;
+      } else if (containsTermCleanly(summaryLower, summaryWordsSet, term)) {
+        score += 3.5;
       }
     }
 
-    // 4. Content token presence (+1 point each, capped at 10)
+    // 4. Content token presence (capped at 12)
     let contentHits = 0;
     for (const term of queryTerms) {
-      if (contentLower.includes(term)) {
+      if (containsTermCleanly(contentLower, contentWordsSet, term)) {
         contentHits++;
       }
     }
-    score += Math.min(contentHits * 1.5, 10);
+    score += Math.min(contentHits * 1.5, 12);
 
-    if (score > 0) {
+    if (score >= Math.max(minScore, 2)) {
       scored.push({ doc, score });
     }
   }
 
   scored.sort((a, b) => b.score - a.score);
+  const topScore = scored.length > 0 ? scored[0].score : 0;
+
   const selected = scored.slice(0, Math.max(limit, 1)).map(item => ({
     id: item.doc.id,
     title: item.doc.title,
@@ -669,12 +774,14 @@ function retrieveKnowledgeDocuments(query = '', options = null, legacyLimit = 2)
     lastUpdated: item.doc.lastUpdated,
     summary: item.doc.summary,
     content: item.doc.content,
-    suggestedFollowups: item.doc.suggestedFollowups
+    suggestedFollowups: item.doc.suggestedFollowups,
+    relevanceScore: Math.round(item.score * 10) / 10
   }));
 
   return {
     query,
     retrieved: selected.length,
+    topScore: Math.round(topScore * 10) / 10,
     passages: selected,
     coverage: KNOWLEDGE_COVERAGE
   };

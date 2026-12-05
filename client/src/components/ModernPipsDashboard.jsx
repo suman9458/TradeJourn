@@ -29,7 +29,6 @@ import {
   Zap,
   Target,
   Plus,
-  Sparkles,
   X,
   DollarSign,
   Camera,
@@ -1191,33 +1190,18 @@ export const ModernPipsDashboard = ({
         </picture>
       </div>
 
-      {/* Zero State Quick Starter Alert if no trades exist yet */}
-      {totalTradesCount === 0 && (
-        <div className="zero-state-starter-card">
-          <div className="zero-state-content">
-            <Sparkles size={22} className="zero-state-icon" />
-            <div>
-              <div className="zero-state-title">
-                Dynamic Ledger Active • 0 Closed Trades Recorded
-              </div>
-              <div className="zero-state-desc">
-                All charts and KPIs below form dynamically from your logged trades. Add your first execution to start tracking.
-              </div>
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: '10px' }}>
-            {onOpenAddTrade && (
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={onOpenAddTrade}
-                style={{ fontSize: '0.78rem', padding: '6px 14px' }}
-              >
-                <Plus size={14} />
-                <span>Quick Add Trade</span>
-              </button>
-            )}
-          </div>
+      {/* Zero State Quick Action if no trades exist yet */}
+      {totalTradesCount === 0 && onOpenAddTrade && (
+        <div className="zero-state-starter-card" style={{ justifyContent: 'center' }}>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={onOpenAddTrade}
+            style={{ fontSize: '0.88rem', padding: '10px 36px', minWidth: '240px' }}
+          >
+            <Plus size={16} />
+            <span>Quick Add Trade</span>
+          </button>
         </div>
       )}
 

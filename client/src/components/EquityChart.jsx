@@ -5,7 +5,6 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   Activity,
-  DollarSign,
   Layers,
   Sparkles,
   Calendar,
@@ -691,20 +690,9 @@ export const EquityChart = ({ curve = [] }) => {
       {/* Top Header & Metrics HUD */}
       <div className="panel-header" style={{ flexWrap: 'wrap', gap: '16px' }}>
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Activity size={20} color="var(--profit)" />
-            <h3 style={{ fontSize: '1.25rem', fontWeight: '800' }}>
-              Pips Growth & Trajectory Curve
-            </h3>
-          </div>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', marginTop: '3px' }}>
-            Real-time execution performance tracking cumulative pips gained vs. loose pips
-            {processedPipsData.length > 0 && (
-              <span style={{ marginLeft: '8px', color: 'var(--accent-cyan)', fontSize: '0.74rem', fontWeight: '700' }}>
-                • Showing {processedPipsData.length} {processedPipsData.length === 1 ? 'trade' : 'trades'} ({pipsTimeframe})
-              </span>
-            )}
-          </p>
+          <h3 style={{ fontSize: '1.25rem', fontWeight: '800' }}>
+            Pips Growth & Trajectory Curve
+          </h3>
         </div>
 
         {/* Timeframe picker, Zoom Controls, and Pips Stats HUD */}
@@ -1155,20 +1143,9 @@ export const EquityChart = ({ curve = [] }) => {
       {/* Top Header & USD Metrics HUD */}
       <div className="panel-header" style={{ flexWrap: 'wrap', gap: '16px' }}>
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <DollarSign size={20} color="var(--profit)" />
-            <h3 style={{ fontSize: '1.25rem', fontWeight: '800' }}>
-              Profit Growth & Trajectory Curve (USD)
-            </h3>
-          </div>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', marginTop: '3px' }}>
-            Real-time execution performance tracking cumulative USD net profit, total gross profit vs. total gross loss
-            {processedProfitData.length > 0 && (
-              <span style={{ marginLeft: '8px', color: 'var(--accent-cyan)', fontSize: '0.74rem', fontWeight: '700' }}>
-                • Showing {processedProfitData.length} {processedProfitData.length === 1 ? 'trade' : 'trades'} ({profitTimeframe})
-              </span>
-            )}
-          </p>
+          <h3 style={{ fontSize: '1.25rem', fontWeight: '800' }}>
+            Profit Growth & Trajectory Curve (USD)
+          </h3>
         </div>
 
         {/* Timeframe picker, Zoom Controls, and Profit Stats HUD */}

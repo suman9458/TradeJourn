@@ -25,6 +25,7 @@ const cleanAiMessage = (text) => {
   if (!text) return '';
   return text
     .replace(/\(\s*([+-]?\d+(?:\.\d+)?R)\s*\/\s*\$0\s*\)/gi, '')
+    .replace(/(?:\r?\n)+(?:💡\s*|#{1,4}\s*)?\*{0,2}(?:Next\s+Steps?(?:\s*\/\s*Suggested\s+Follow-ups?)?|Suggested\s+(?:Next\s+Steps?|Follow-ups?)|Quick\s+(?:Actions?|Prompts?)|Suggestions?)[:：]?\*{0,2}[\s\S]*$/i, '')
     .trim();
 };
 
@@ -51,45 +52,14 @@ const parseInlineFormatting = (text) => {
   });
 };
 
-const renderFormattedMessage = (rawText, onSelectFollowup) => {
+const renderFormattedMessage = (rawText) => {
   if (!rawText) return null;
   const text = cleanAiMessage(rawText);
   const lines = text.split('\n');
   const elements = [];
-  const followups = [];
-  let inFollowupSection = false;
 
   lines.forEach((line, idx) => {
     const trimmed = line.trim();
-
-    if (
-      trimmed.includes('Suggested Follow-ups') ||
-      trimmed.includes('Suggested Next Steps') ||
-      trimmed.includes('Next Steps / Suggested Follow-ups') ||
-      trimmed.includes('Quick Actions') ||
-      trimmed.includes('Quick Prompts') ||
-      trimmed.includes('Next Steps')
-    ) {
-      inFollowupSection = true;
-      elements.push(
-        <div key={`header-${idx}`} className="ai-followup-header">
-          <span>💡</span>
-          <span>{trimmed.replace(/^[💡\s*#]+/, '').replace(/\*\*/g, '')}</span>
-        </div>
-      );
-      return;
-    }
-
-    if (inFollowupSection && (trimmed.startsWith('•') || trimmed.startsWith('-') || trimmed.startsWith('*'))) {
-      const match = trimmed.match(/[•\-*]\s*[*"]*(.+?)[*"]*$/);
-      if (match && match[1]) {
-        const cleanPrompt = match[1].replace(/^["'*]+|["'*]+$/g, '').trim();
-        if (cleanPrompt.length > 3) {
-          followups.push(cleanPrompt);
-        }
-      }
-    }
-
     elements.push(
       <div key={`line-${idx}`} className={`ai-msg-line ${!trimmed ? 'ai-msg-empty' : ''}`}>
         {parseInlineFormatting(line)}
@@ -97,27 +67,7 @@ const renderFormattedMessage = (rawText, onSelectFollowup) => {
     );
   });
 
-  return (
-    <>
-      <div className="ai-formatted-content">{elements}</div>
-      {followups.length > 0 && onSelectFollowup && (
-        <div className="ai-followup-container">
-          {followups.map((prompt, fIdx) => (
-            <button
-              key={`fu-${fIdx}`}
-              type="button"
-              className="ai-followup-chip"
-              onClick={() => onSelectFollowup(prompt)}
-              title="Click to ask this question"
-            >
-              <span>💬</span>
-              <span>{prompt}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </>
-  );
+  return <div className="ai-formatted-content">{elements}</div>;
 };
 
 const formatCurrentTime = () => {
@@ -634,8 +584,8 @@ export const AICoachView = ({ trades = [] }) => {
                 <div>
                   {renderFormattedMessage(
                     user
-                      ? `Hi ${firstName}! 👋\nWelcome to TradeJourn AI Coach!\n\nI can help you audit your trades, calculate position sizes, explain price action concepts, and improve your execution discipline.\n\n💡 **Suggested Next Steps:**\n• *"What is my win rate and expectancy?"*\n• *"Was my last trade according to my rules?"*\n• *"Analyse Gold on 1h chart"*`
-                      : `Hi Guest! 👋\nWelcome to TradeJourn AI Coach!\n\nYou are currently in Guest mode. You can explore trading education, calculate position sizes, or analyze market setups. Log in anytime to sync your personal trade journal!\n\n💡 **Suggested Next Steps:**\n• *"What is win rate and how is expectancy calculated?"*\n• *"Explain liquidity sweeps and order blocks"*\n• *"Analyse Gold on 1h chart"*`,
+                      ? `Hi ${firstName}! 👋\nWelcome to TradeJourn AI Coach!\n\nI can help you audit your trades, calculate position sizes, explain price action concepts, and improve your execution discipline.`
+                      : `Hi Guest! 👋\nWelcome to TradeJourn AI Coach!\n\nYou are currently in Guest mode. You can explore trading education, calculate position sizes, or analyze market setups. Log in anytime to sync your personal trade journal!`,
                     (fu) => setQuestion(fu)
                   )}
                 </div>
@@ -681,7 +631,7 @@ export const AICoachView = ({ trades = [] }) => {
                       type="button"
                       className="btn-ghost"
                       style={{ padding: '2px 4px', fontSize: '0.7rem', color: '#64748b' }}
-                      onClick={() => handleCopy(msg.text, i)}
+                      onClick={() => handleCopy(cleanAiMessage(msg.text), i)}
                       title="Copy message"
                     >
                       {copiedIndex === i ? <Check size={12} color="var(--profit)" /> : <Copy size={12} />}

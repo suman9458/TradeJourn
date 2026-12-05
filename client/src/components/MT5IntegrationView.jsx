@@ -34,12 +34,13 @@ import {
   Shield,
   Eye,
   EyeOff,
-  CheckCircle,
   Edit2,
   Download,
   Plus,
   UploadCloud,
-  Maximize2
+  Maximize2,
+  Monitor,
+  ChevronDown
 } from 'lucide-react';
 import { api } from '../services/api';
 import { compressImageFile, processAndUploadChartImage, getTradeImages, processAndUploadMultipleImages } from '../utils/imageHelper';
@@ -77,6 +78,8 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
   const [connectorConfigModalOpen, setConnectorConfigModalOpen] = useState(false);
   const [connectorConfig, setConnectorConfig] = useState(null);
   const [copiedConfig, setCopiedConfig] = useState(false);
+  const [loadingConnectorConfig, setLoadingConnectorConfig] = useState(false);
+  const [connectorError, setConnectorError] = useState('');
   const [connectorForm, setConnectorForm] = useState({
     login: '',
     server: '',
@@ -210,10 +213,13 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
 
 
   const handleOpenConnectorConfig = async () => {
+    if (loadingConnectorConfig) return;
     const target = activeAccount || accounts[0];
+    setConnectorError('');
+    setLoadingConnectorConfig(true);
     try {
       const res = await api.getMT5ConnectorConfig(target?._id);
-      if (res.success && res.config) {
+      if (res?.success && res?.config) {
         setConnectorConfig(res.config);
         const mt5Cfg = res.config.mt5 || {};
         setConnectorForm({
@@ -222,15 +228,14 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
           password: (mt5Cfg.password && mt5Cfg.password !== "YOUR_INVESTOR_PASSWORD") ? mt5Cfg.password : ''
         });
         setConnectorConfigModalOpen(true);
-        if (!target && res.account) {
-          await fetchAccountsData(true);
-          if (res.account._id) setSelectedAccountId(res.account._id);
-        }
         return;
       }
+      throw new Error(res?.message || 'Unable to load connector configuration.');
     } catch (err) {
       console.warn('Could not fetch connector config:', err);
-      alert('Unable to load connector configuration. Please check your network connection.');
+      setConnectorError(err?.message || 'Unable to load connector configuration. Please try again.');
+    } finally {
+      setLoadingConnectorConfig(false);
     }
   };
 
@@ -488,27 +493,14 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
   const manualTrades = trades.filter(t => !t.isFromMT5);
 
   return (
-    <div className="analytics-page-container">
+    <div className="analytics-page-container mt5-page">
       {/* Closed Trade In-App Notification Toast */}
       {toastMessage && (
-        <div style={{
-          position: 'fixed',
-          bottom: '24px',
-          right: '24px',
-          zIndex: 9999,
-          background: 'linear-gradient(135deg, #0ea5e9, #2563eb)',
-          color: '#ffffff',
-          padding: '14px 20px',
-          borderRadius: '12px',
-          boxShadow: '0 8px 30px rgba(14, 165, 233, 0.4)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '12px',
-          animation: 'fadeIn 0.3s ease'
-        }}>
-          <Zap size={18} />
-          <span style={{ fontSize: '0.86rem', fontWeight: '700' }}>{toastMessage}</span>
+        <div className="mt5-toast">
+          <Zap size={16} />
+          <span>{toastMessage}</span>
           <button
+            type="button"
             onClick={() => setToastMessage(null)}
             style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', padding: '2px' }}
           >
@@ -518,135 +510,55 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
       )}
 
       {/* 1. Header Section */}
-      <div className="dashboard-header" style={{ marginBottom: '18px' }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
-            <h2 style={{ fontSize: '1.45rem', fontWeight: '800', margin: 0, color: 'var(--text-white)', letterSpacing: '-0.02em' }}>
-              MetaTrader 5 Integration
-            </h2>
-            {activeAccount && (
-              <span style={{
-                fontSize: '0.64rem',
-                fontWeight: '900',
-                padding: '2px 8px',
-                borderRadius: '6px',
-                background: activeAccount.tradeMode === 'live' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(14, 165, 233, 0.15)',
-                color: activeAccount.tradeMode === 'live' ? '#ef4444' : 'var(--accent-cyan)',
-                border: activeAccount.tradeMode === 'live' ? '1px solid rgba(239, 68, 68, 0.4)' : '1px solid rgba(14, 165, 233, 0.4)',
-                letterSpacing: '0.04em'
-              }}>
-                {activeAccount.tradeMode?.toUpperCase() || 'DEMO'} ACCOUNT
-              </span>
-            )}
-          </div>
-          <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+      <div className="mt5-header">
+        <div className="mt5-header-title-block">
+          <h2 className="mt5-page-title" style={{ marginBottom: '4px' }}>
+            MetaTrader 5 Integration
+          </h2>
+          <p className="mt5-page-subtitle">
             Institutional-grade read-only bridge streaming MT5 telemetry, open positions, and automatic trade journaling.
           </p>
         </div>
-
-        {/* Header Action Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          {/* Sync indicator (Rule: Say "Updated X seconds ago", NEVER "real-time") */}
-          <div style={{
-            fontSize: '0.74rem',
-            color: 'var(--text-muted)',
-            fontWeight: '600',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            background: 'var(--bg-card)',
-            padding: '7px 12px',
-            borderRadius: '8px',
-            border: '1px solid var(--border-subtle)'
-          }}>
-            <Clock size={13} color="var(--accent-cyan)" />
-            <span>Updated {secondsAgo}s ago</span>
-          </div>
-
-          <button
-            onClick={() => fetchAccountsData(false)}
-            disabled={isRefreshing}
-            className="btn-secondary"
-            style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '7px 13px', fontSize: '0.8rem', fontWeight: '700' }}
-          >
-            <RefreshCw size={13} className={isRefreshing ? 'spin' : ''} />
-            <span>Sync</span>
-          </button>
-
-          <button
-            onClick={handleOpenCloudModal}
-            className="btn-cloud-connect"
-            style={{ border: 'none' }}
-          >
-            <CloudLightning size={14} />
-            <span>Connect MT5 Account</span>
-          </button>
-
-          <button
-            onClick={handleOpenConnectorConfig}
-            className="btn-secondary"
-            style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '7px 12px', fontSize: '0.8rem', fontWeight: '700' }}
-            title="VPS & Windows MT5 Python Connector Setup (Windows / VPS 24/7)"
-          >
-            <Server size={14} color="var(--accent-cyan)" />
-            <span>VPS / Desktop Setup</span>
-          </button>
-
-          {activeAccount && (
-            <button
-              onClick={handleOpenEditCapital}
-              className="btn-secondary"
-              style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '7px 12px', fontSize: '0.8rem', fontWeight: '700' }}
-              title="Edit Account Balance & Settings"
-            >
-              <DollarSign size={14} color="var(--accent-cyan)" />
-              <span>Edit Balance</span>
-            </button>
-          )}
-
-          {activeAccount && (
-            <button
-              onClick={() => setDisconnectModalOpen(true)}
-              className="btn-ghost"
-              style={{ color: 'var(--loss)', display: 'flex', alignItems: 'center', gap: '6px', padding: '7px 12px', fontSize: '0.8rem' }}
-              title="Disconnect account"
-            >
-              <Trash2 size={14} />
-              <span>Disconnect</span>
-            </button>
-          )}
-        </div>
       </div>
 
-      {/* 2. Account Selector & Connection Health Strip */}
-      {accounts.length > 0 && (
+      {connectorError && (
         <div style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          flexWrap: 'wrap',
           gap: '12px',
-          padding: '12px 18px',
-          background: 'var(--bg-card)',
-          border: '1px solid var(--border-subtle)',
-          borderRadius: '12px',
-          marginBottom: '18px'
+          padding: '10px 14px',
+          marginBottom: '16px',
+          borderRadius: '10px',
+          background: 'rgba(239, 68, 68, 0.1)',
+          border: '1px solid rgba(239, 68, 68, 0.3)',
+          color: '#f87171',
+          fontSize: '0.82rem'
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: '700' }}>ACTIVE ACCOUNT:</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+            <span>{connectorError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setConnectorError('')}
+            style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: '2px', display: 'flex' }}
+            aria-label="Dismiss error"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
+      {/* 2. Account Selector & Connection Health Strip */}
+      {accounts.length > 0 && (
+        <div className="mt5-account-strip">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <span className="mt5-strip-label">Active Account</span>
             <select
               value={selectedAccountId}
               onChange={(e) => setSelectedAccountId(e.target.value)}
-              style={{
-                background: 'var(--bg-core)',
-                border: '1px solid var(--border-medium)',
-                color: 'var(--text-primary)',
-                padding: '6px 12px',
-                borderRadius: '8px',
-                fontSize: '0.84rem',
-                fontWeight: '700',
-                outline: 'none'
-              }}
+              className="mt5-account-select"
             >
               {accounts.map(acc => (
                 <option key={acc._id} value={acc._id} style={{ background: 'var(--bg-card)', color: 'var(--text-primary)' }}>
@@ -656,47 +568,81 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
             </select>
 
             {activeAccount && (
-              <span style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '3px 10px',
-                borderRadius: '6px',
-                background: activeAccount.tradeMode === 'live' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(14, 165, 233, 0.12)',
-                color: activeAccount.tradeMode === 'live' ? '#ef4444' : 'var(--accent-cyan)',
-                border: activeAccount.tradeMode === 'live' ? '1px solid rgba(239, 68, 68, 0.4)' : '1px solid rgba(14, 165, 233, 0.3)',
-                fontSize: '0.72rem',
-                fontWeight: '800'
-              }}>
-                <span style={{
-                  width: '6px',
-                  height: '6px',
-                  borderRadius: '50%',
-                  background: activeAccount.tradeMode === 'live' ? '#ef4444' : 'var(--accent-cyan)',
-                  boxShadow: activeAccount.tradeMode === 'live' ? '0 0 6px #ef4444' : 'none',
-                  display: 'inline-block'
-                }} />
-                <span>{activeAccount.tradeMode === 'live' ? 'LIVE REAL ACCOUNT ACTIVE' : 'CLOUD MT5 DEMO ACTIVE'}</span>
+              <span className={`mt5-status-badge ${activeAccount.tradeMode === 'live' ? 'live' : 'demo'}`}>
+                <span className="mt5-status-dot" />
+                <span>
+                  {activeAccount.connectionMethod === 'vps'
+                    ? (activeAccount.tradeMode === 'live' ? 'Live VPS Account Active' : 'VPS / Desktop Demo Active')
+                    : (activeAccount.tradeMode === 'live' ? 'Live Real Account Active' : 'Cloud MT5 Demo Active')}
+                </span>
               </span>
             )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <span style={{
-                width: '8px',
-                height: '8px',
+                width: '7px',
+                height: '7px',
                 borderRadius: '50%',
                 background: activeAccount?.status === 'connected' ? 'var(--profit)' : activeAccount?.status === 'stale' ? 'var(--warning)' : 'var(--loss)'
               }} />
-              <span style={{ fontSize: '0.76rem', fontWeight: '800', color: 'var(--text-white)', textTransform: 'uppercase' }}>
+              <span className="mt5-connection-status">
                 Status: {activeAccount?.status || 'Standby'}
               </span>
             </div>
 
-            <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-              Server: <strong style={{ color: 'var(--text-white)' }}>{activeAccount?.serverName || 'None'}</strong>
+            <span className="mt5-server-meta">
+              Server: <strong>{activeAccount?.serverName || 'None'}</strong>
             </span>
+
+            <div className="mt5-sync-pill">
+              <Clock size={13} color="var(--accent-cyan)" />
+              <span>Updated {secondsAgo}s ago</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => fetchAccountsData(false)}
+              disabled={isRefreshing}
+              className="btn-secondary mt5-action-btn"
+            >
+              <RefreshCw size={13} className={isRefreshing ? 'spin' : ''} />
+              <span>Sync</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenCloudModal}
+              className="btn-cloud-connect mt5-action-btn"
+            >
+              <CloudLightning size={14} />
+              <span>Connect</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenConnectorConfig}
+              disabled={loadingConnectorConfig}
+              className="btn-secondary mt5-action-btn"
+              title="VPS & Windows MT5 Python Connector Setup (Windows / VPS 24/7)"
+            >
+              <Server size={14} color="var(--accent-cyan)" />
+              <span>{loadingConnectorConfig ? 'Loading...' : 'VPS Setup'}</span>
+            </button>
+
+            {activeAccount && (
+              <button
+                type="button"
+                onClick={() => setDisconnectModalOpen(true)}
+                className="btn-ghost mt5-action-btn"
+                style={{ color: 'var(--loss)' }}
+                title="Disconnect account"
+              >
+                <Trash2 size={14} />
+                <span>Disconnect</span>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -712,31 +658,19 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
                   type="button"
                   onClick={handleOpenEditCapital}
                   title="Edit Account Balance"
-                  style={{
-                    background: 'rgba(14, 165, 233, 0.1)',
-                    border: '1px solid rgba(14, 165, 233, 0.3)',
-                    borderRadius: '5px',
-                    padding: '2px 7px',
-                    color: 'var(--accent-cyan)',
-                    cursor: 'pointer',
-                    fontSize: '0.7rem',
-                    fontWeight: '700',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px'
-                  }}
+                  className="mt5-inline-edit-btn"
                 >
                   <Edit2 size={11} />
                   <span>Edit</span>
                 </button>
-                <DollarSign size={15} color="var(--accent-cyan)" />
+                <div className="kpi-icon"><DollarSign size={15} /></div>
               </div>
             </div>
             <div className="kpi-value">
               {getCurrencySymbol(activeAccount.currency)}
               {(activeAccount.balance || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
             </div>
-            <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+            <p className="kpi-sub">
               Base: {activeAccount.currency || 'USD'} • 1:{activeAccount.leverage || 100}
             </p>
           </div>
@@ -744,13 +678,13 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
           <div className="kpi-card positive">
             <div className="kpi-top">
               <span>Realized Equity</span>
-              <TrendingUp size={15} color="var(--profit)" />
+              <div className="kpi-icon"><TrendingUp size={15} /></div>
             </div>
             <div className="kpi-value" style={{ color: (activeAccount.equity || 0) >= (activeAccount.balance || 0) ? 'var(--profit)' : 'var(--loss)' }}>
               {getCurrencySymbol(activeAccount.currency)}
               {(activeAccount.equity || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
             </div>
-            <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+            <p className="kpi-sub">
               Live floating margin
             </p>
           </div>
@@ -758,14 +692,14 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
           <div className={`kpi-card ${(activeAccount.floatingProfit || 0) >= 0 ? 'positive' : 'negative'}`}>
             <div className="kpi-top">
               <span>Floating P&amp;L</span>
-              <Activity size={15} color={(activeAccount.floatingProfit || 0) >= 0 ? 'var(--profit)' : 'var(--loss)'} />
+              <div className="kpi-icon"><Activity size={15} /></div>
             </div>
             <div className="kpi-value">
               {(activeAccount.floatingProfit || 0) >= 0 ? '+' : ''}
               {getCurrencySymbol(activeAccount.currency)}
               {(activeAccount.floatingProfit || 0).toFixed(2)}
             </div>
-            <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+            <p className="kpi-sub">
               {openPositions.length} active positions
             </p>
           </div>
@@ -773,70 +707,68 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
           <div className="kpi-card neutral">
             <div className="kpi-top">
               <span>Margin Metrics</span>
-              <ShieldCheck size={15} color="var(--accent-purple)" />
+              <div className="kpi-icon"><ShieldCheck size={15} /></div>
             </div>
-            <div className="kpi-value" style={{ fontSize: '1.2rem' }}>
+            <div className="kpi-value" style={{ fontSize: '1.28rem' }}>
               {getCurrencySymbol(activeAccount.currency)}
               {(activeAccount.freeMargin || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })} Free
             </div>
-            <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+            <p className="kpi-sub">
               Used: {getCurrencySymbol(activeAccount.currency)}{(activeAccount.margin || 0).toFixed(1)} • {Math.round(activeAccount.marginLevel || 0)}%
             </p>
           </div>
         </div>
       ) : (
-        /* Zero State: Cloud MT5 Direct Web Login OR VPS/Desktop Connector */
+        /* Zero State: Minimal 2-Method MT5 Connect Card */
         <div className="cloud-mt5-hero-card">
-          <div className="cloud-mt5-hero-icon">
-            <Server size={28} />
+          <div className="mt5-connect-header">
+            <h3 className="mt5-connect-title">Connect MetaTrader 5</h3>
+            <span className="mt5-readonly-tag">
+              <Lock size={13} />
+              <span>Read-only access</span>
+            </span>
           </div>
 
-          <span className="cloud-mt5-hero-badge">
-            2 Integration Modes: Direct Cloud API &amp; 24/7 VPS / Desktop Bridge
-          </span>
-
-          <h3 className="cloud-mt5-hero-title">
-            Connect MetaTrader 5 (Cloud Web or 24/7 VPS)
-          </h3>
-          <p className="cloud-mt5-hero-desc">
-            Choose between instant direct Cloud Web login, or run the 100% Free Python Connector 24/7 on your Windows VPS or laptop for real-time trade ingestion.
+          <p className="mt5-connect-subtitle">
+            Choose how to sync trades with your journal.
           </p>
 
-          <div className="cloud-mt5-hero-features">
-            <div className="cloud-mt5-hero-feature-item">
-              <CheckCircle size={15} color="var(--profit)" />
-              <span>Direct Web Login</span>
-            </div>
-            <div className="cloud-mt5-hero-feature-item">
-              <CheckCircle size={15} color="var(--profit)" />
-              <span>24/7 VPS &amp; Desktop Bridge</span>
-            </div>
-            <div className="cloud-mt5-hero-feature-item">
-              <CheckCircle size={15} color="var(--profit)" />
-              <span>100% Free &amp; Read-Only</span>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', justifyContent: 'center', marginTop: '20px' }}>
+          <div className="mt5-connect-grid">
             <button
+              type="button"
               onClick={handleOpenCloudModal}
-              className="cloud-mt5-hero-btn"
+              className="mt5-connect-option primary"
             >
-              <CloudLightning size={18} />
-              <span>Connect MT5 Cloud</span>
+              <div className="mt5-connect-option-left">
+                <div className="mt5-connect-option-icon primary">
+                  <Cloud size={18} />
+                </div>
+                <div className="mt5-connect-option-text">
+                  <span className="mt5-connect-option-title">Cloud login</span>
+                  <span className="mt5-connect-option-desc">Sign in from your browser.</span>
+                </div>
+              </div>
+              <ChevronDown size={16} className="mt5-connect-option-chevron" />
             </button>
 
             <button
+              type="button"
               onClick={handleOpenConnectorConfig}
-              className="cloud-mt5-hero-btn"
-              style={{
-                background: 'linear-gradient(135deg, rgba(14, 165, 233, 0.25), rgba(59, 130, 246, 0.45))',
-                border: '1px solid rgba(14, 165, 233, 0.6)',
-                color: '#ffffff'
-              }}
+              disabled={loadingConnectorConfig}
+              className="mt5-connect-option"
             >
-              <Server size={18} color="var(--accent-cyan)" />
-              <span>VPS / Desktop Setup (24/7 Free)</span>
+              <div className="mt5-connect-option-left">
+                <div className="mt5-connect-option-icon">
+                  <Monitor size={18} />
+                </div>
+                <div className="mt5-connect-option-text">
+                  <span className="mt5-connect-option-title">
+                    {loadingConnectorConfig ? 'Loading Desktop / VPS...' : 'Desktop / VPS'}
+                  </span>
+                  <span className="mt5-connect-option-desc">Free connector for Windows.</span>
+                </div>
+              </div>
+              <ChevronDown size={16} className="mt5-connect-option-chevron" />
             </button>
           </div>
         </div>
@@ -845,59 +777,41 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
       {/* 4. Pending Journals Drawer / Section */}
       {pendingJournals.length > 0 && (
         <div style={{ marginBottom: '24px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+          <div className="mt5-section-bar">
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <BookOpen size={18} color="var(--accent-cyan)" />
-              <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: '800', color: 'var(--text-white)' }}>
+              <BookOpen size={17} color="var(--accent-cyan)" />
+              <h3 className="mt5-section-title">
                 Pending Trade Journals ({pendingJournals.length})
               </h3>
             </div>
-            <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+            <span className="mt5-section-meta">
               Trades closed on MT5 awaiting qualitative review &amp; setup rating
             </span>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '14px' }}>
             {pendingJournals.map(trade => (
-              <div
-                key={trade._id}
-                style={{
-                  background: 'var(--bg-card)',
-                  border: '1px solid rgba(14, 165, 233, 0.35)',
-                  borderRadius: '12px',
-                  padding: '16px 18px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between',
-                  gap: '12px',
-                  boxShadow: '0 4px 16px rgba(0, 0, 0, 0.1)'
-                }}
-              >
+              <div key={trade._id} className="mt5-pending-card">
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span style={{ fontWeight: '800', fontSize: '0.94rem', color: 'var(--text-white)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                      <span className="mt5-pending-symbol">
                         {trade.instrument}
                       </span>
-                      <span className={`badge ${trade.direction === 'Sell' ? 'badge-loss' : 'badge-win'}`} style={{ fontSize: '0.68rem', padding: '1px 6px' }}>
+                      <span className={`badge ${trade.direction === 'Sell' ? 'badge-loss' : 'badge-win'}`} style={{ fontSize: '0.67rem', padding: '2px 7px' }}>
                         {trade.direction?.toUpperCase()}
                       </span>
                     </div>
-                    <span style={{
-                      fontSize: '0.88rem',
-                      fontWeight: '800',
-                      fontFamily: 'var(--font-mono)',
-                      color: trade.takeProfitUSD >= 0 ? 'var(--profit)' : 'var(--loss)'
-                    }}>
+                    <span className="mt5-pending-pnl" style={{ color: trade.takeProfitUSD >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
                       {format(trade.takeProfitUSD, { showSign: true, decimals: currency === 'JPY' ? 0 : 2 })}
                     </span>
                   </div>
 
-                  <p style={{ margin: '0 0 6px 0', fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                  <p className="mt5-pending-meta">
                     {trade.date} {trade.time} • MT5 Ticket: #{trade.mt5PositionId || 'N/A'} • {trade.lotSize || 0.1} Lots
                   </p>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                  <div className="mt5-pending-stats">
                     <span>Entry: {trade.entryPrice || '-'}</span>
                     <span>Exit: {trade.exitPrice || '-'}</span>
                     <span>Pips: {trade.pips || 0}</span>
@@ -906,18 +820,20 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingTop: '10px', borderTop: '1px solid var(--border-subtle)' }}>
                   <button
+                    type="button"
                     onClick={() => handleOpenCompleteJournal(trade)}
                     className="btn-primary"
-                    style={{ flex: 1, padding: '6px 12px', fontSize: '0.78rem', justifyContent: 'center' }}
+                    style={{ flex: 1, padding: '7px 12px', fontSize: '0.79rem', fontWeight: '600', justifyContent: 'center' }}
                   >
                     <span>Complete Journal</span>
                     <ArrowRight size={13} />
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => handleOpenLinkModal(trade)}
                     className="btn-secondary"
-                    style={{ padding: '6px 10px', fontSize: '0.78rem', title: 'Link to manual trade' }}
+                    style={{ padding: '7px 10px', fontSize: '0.78rem' }}
                     title="Link to manual trade to avoid duplicate"
                   >
                     <LinkIcon size={13} />
@@ -930,21 +846,21 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
       )}
 
       {/* 5. Live Open Positions Table */}
-      <div className="dashboard-panel" style={{ padding: '20px', borderRadius: '14px', background: 'var(--bg-card)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
+      <div className="dashboard-panel mt5-positions-panel">
+        <div className="mt5-section-bar" style={{ marginBottom: '14px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Activity size={18} color="var(--profit)" />
-            <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: '800', color: 'var(--text-white)' }}>
+            <Activity size={17} color="var(--profit)" />
+            <h3 className="mt5-section-title">
               Live Open Positions ({openPositions.length})
             </h3>
           </div>
-          <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+          <span className="mt5-section-meta">
             Polled from MT5 terminal • Read-only snapshot
           </span>
         </div>
 
         <div className="table-responsive">
-          <table className="trades-table" style={{ width: '100%' }}>
+          <table className="trades-table mt5-positions-table" style={{ width: '100%' }}>
             <thead>
               <tr>
                 <th>Ticket</th>
@@ -963,7 +879,7 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
             <tbody>
               {openPositions.length === 0 ? (
                 <tr>
-                  <td colSpan="11" style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
+                  <td colSpan="11" className="mt5-empty-cell">
                     {activeAccount?.status === 'connected'
                       ? 'No open positions on MT5 terminal right now. Waiting for next execution.'
                       : 'Terminal is currently disconnected or in standby. Check connector status.'}
@@ -972,37 +888,36 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
               ) : (
                 openPositions.map(pos => (
                   <tr key={pos.ticket}>
-                    <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                    <td className="mt5-cell-num" style={{ color: 'var(--text-secondary)' }}>
                       #{pos.ticket}
                     </td>
                     <td>
-                      <span style={{ fontWeight: '800', color: 'var(--accent-cyan)' }}>{pos.symbol}</span>
+                      <span className="mt5-cell-symbol">{pos.symbol}</span>
                     </td>
                     <td>
-                      <span className={`badge ${pos.direction === 'Sell' ? 'badge-loss' : 'badge-win'}`} style={{ fontSize: '0.68rem', padding: '1px 6px' }}>
+                      <span className={`badge ${pos.direction === 'Sell' ? 'badge-loss' : 'badge-win'}`} style={{ fontSize: '0.67rem', padding: '2px 7px' }}>
                         {pos.direction?.toUpperCase()}
                       </span>
                     </td>
-                    <td style={{ fontFamily: 'var(--font-mono)' }}>{pos.volume}</td>
-                    <td style={{ fontFamily: 'var(--font-mono)' }}>{pos.price}</td>
-                    <td style={{ fontFamily: 'var(--font-mono)', fontWeight: '700', color: 'var(--text-white)' }}>{pos.currentPrice}</td>
-                    <td style={{ fontFamily: 'var(--font-mono)', color: pos.sl ? 'var(--text-secondary)' : 'var(--text-muted)' }}>
+                    <td className="mt5-cell-num">{pos.volume}</td>
+                    <td className="mt5-cell-num">{pos.price}</td>
+                    <td className="mt5-cell-num" style={{ fontWeight: '600', color: 'var(--text-white)' }}>{pos.currentPrice}</td>
+                    <td className="mt5-cell-num" style={{ color: pos.sl ? 'var(--text-secondary)' : 'var(--text-muted)' }}>
                       {pos.sl || 'None'}
                     </td>
-                    <td style={{ fontFamily: 'var(--font-mono)', color: pos.tp ? 'var(--text-secondary)' : 'var(--text-muted)' }}>
+                    <td className="mt5-cell-num" style={{ color: pos.tp ? 'var(--text-secondary)' : 'var(--text-muted)' }}>
                       {pos.tp || 'None'}
                     </td>
-                    <td style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
+                    <td className="mt5-cell-num" style={{ color: 'var(--text-muted)' }}>
                       {format(pos.swap || 0, { showSign: false, decimals: 2 })}
                     </td>
-                    <td style={{
-                      fontFamily: 'var(--font-mono)',
-                      fontWeight: '800',
+                    <td className="mt5-cell-num" style={{
+                      fontWeight: '700',
                       color: (pos.profit || 0) >= 0 ? 'var(--profit)' : 'var(--loss)'
                     }}>
                       {format(pos.profit || 0, { showSign: true, decimals: currency === 'JPY' ? 0 : 2 })}
                     </td>
-                    <td style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                    <td className="mt5-cell-num" style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
                       {pos.openTimeUTC ? new Date(pos.openTimeUTC).toLocaleTimeString() : '-'}
                     </td>
                   </tr>
@@ -1017,7 +932,12 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
       {/* MODAL 0: Direct Cloud MT5 Web Login (No Download / No VPS)             */}
       {/* ---------------------------------------------------------------------- */}
       {isCloudModalOpen && (
-        <div className="modal-backdrop">
+        <div
+          className="modal-overlay"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsCloudModalOpen(false);
+          }}
+        >
           <div className="modal-content" style={{ maxWidth: '540px', padding: '26px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -1025,10 +945,10 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
                   <CloudLightning size={20} />
                 </div>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: '800', color: 'var(--text-white)' }}>
+                  <h3 style={{ margin: 0, fontSize: '1.14rem', fontWeight: '700', letterSpacing: '-0.015em', color: 'var(--text-white)' }}>
                     Connect MT5 Cloud API
                   </h3>
-                  <span style={{ fontSize: '0.74rem', color: 'var(--accent-cyan)', fontWeight: '700' }}>
+                  <span style={{ fontSize: '0.75rem', color: 'var(--accent-cyan)', fontWeight: '600' }}>
                     Direct Web Login • No Download • No VPS
                   </span>
                 </div>
@@ -1036,26 +956,6 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
               <button onClick={() => setIsCloudModalOpen(false)} className="btn-ghost" style={{ padding: '4px' }}>
                 <X size={18} />
               </button>
-            </div>
-
-            {/* Fund Safety Guarantee Callout */}
-            <div style={{
-              background: 'rgba(16, 185, 129, 0.08)',
-              border: '1px solid rgba(16, 185, 129, 0.3)',
-              borderRadius: '10px',
-              padding: '12px 14px',
-              marginBottom: '18px',
-              display: 'flex',
-              alignItems: 'flex-start',
-              gap: '10px'
-            }}>
-              <ShieldCheck size={18} color="var(--profit)" style={{ flexShrink: 0, marginTop: '2px' }} />
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: '1.45' }}>
-                <strong style={{ color: 'var(--profit)' }}>100% Fund Safety Guarantee:</strong>
-                <p style={{ margin: '3px 0 0 0' }}>
-                  Please enter your <strong>Investor (Read-Only) Password</strong>. TradeJourn can only read account balance and closed trade records. It is mathematically impossible to place trades or execute withdrawals.
-                </p>
-              </div>
             </div>
 
             {cloudError && (
@@ -1236,12 +1136,12 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
       {/* MODAL 2: Complete MT5 Trade Journal Modal                              */}
       {/* ---------------------------------------------------------------------- */}
       {journalModalTrade && (
-        <div className="modal-backdrop">
+        <div className="modal-overlay">
           <div className="modal-content" style={{ maxWidth: '640px', padding: '24px', maxHeight: '90vh', overflowY: 'auto' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <BookOpen size={18} color="var(--accent-cyan)" />
-                <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: '800', color: 'var(--text-white)' }}>
+                <h3 style={{ margin: 0, fontSize: '1.12rem', fontWeight: '700', letterSpacing: '-0.015em', color: 'var(--text-white)' }}>
                   Complete MT5 Trade Journal
                 </h3>
               </div>
@@ -1262,22 +1162,22 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
               marginBottom: '16px'
             }}>
               <div>
-                <span style={{ fontSize: '0.66rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Instrument</span>
-                <p style={{ margin: 0, fontWeight: '800', color: 'var(--accent-cyan)' }}>{journalModalTrade.instrument} ({journalModalTrade.direction})</p>
+                <span style={{ fontSize: '0.66rem', fontWeight: '600', letterSpacing: '0.05em', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Instrument</span>
+                <p style={{ margin: '2px 0 0', fontWeight: '700', color: 'var(--accent-cyan)' }}>{journalModalTrade.instrument} ({journalModalTrade.direction})</p>
               </div>
               <div>
-                <span style={{ fontSize: '0.66rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Realized Net P&amp;L</span>
-                <p style={{ margin: 0, fontWeight: '800', color: journalModalTrade.takeProfitUSD >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
+                <span style={{ fontSize: '0.66rem', fontWeight: '600', letterSpacing: '0.05em', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Realized Net P&amp;L</span>
+                <p style={{ margin: '2px 0 0', fontWeight: '700', fontVariantNumeric: 'tabular-nums', color: journalModalTrade.takeProfitUSD >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
                   {format(journalModalTrade.takeProfitUSD, { showSign: true, decimals: currency === 'JPY' ? 0 : 2 })}
                 </p>
               </div>
               <div>
-                <span style={{ fontSize: '0.66rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Volume / Lots</span>
-                <p style={{ margin: 0, fontWeight: '800', color: 'var(--text-white)' }}>{journalModalTrade.lotSize || 0.1} Lots</p>
+                <span style={{ fontSize: '0.66rem', fontWeight: '600', letterSpacing: '0.05em', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Volume / Lots</span>
+                <p style={{ margin: '2px 0 0', fontWeight: '700', fontVariantNumeric: 'tabular-nums', color: 'var(--text-white)' }}>{journalModalTrade.lotSize || 0.1} Lots</p>
               </div>
               <div>
-                <span style={{ fontSize: '0.66rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Broker Ticket</span>
-                <p style={{ margin: 0, fontWeight: '700', color: 'var(--text-secondary)' }}>#{journalModalTrade.mt5PositionId}</p>
+                <span style={{ fontSize: '0.66rem', fontWeight: '600', letterSpacing: '0.05em', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Broker Ticket</span>
+                <p style={{ margin: '2px 0 0', fontWeight: '600', fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)' }}>#{journalModalTrade.mt5PositionId}</p>
               </div>
             </div>
 
@@ -1507,7 +1407,7 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
       {/* Lightbox for MT5 journal screenshot */}
       {journalLightboxImage && (
         <div
-          className="modal-backdrop"
+          className="modal-overlay"
           style={{ zIndex: 130000, background: 'rgba(0,0,0,0.92)' }}
           onClick={() => setJournalLightboxImage(null)}
         >
@@ -1543,7 +1443,7 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
       {/* MODAL 3: Link MT5 Position to Existing Manual Trade                     */}
       {/* ---------------------------------------------------------------------- */}
       {linkModalTrade && (
-        <div className="modal-backdrop">
+        <div className="modal-overlay">
           <div className="modal-content" style={{ maxWidth: '480px', padding: '24px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1600,11 +1500,11 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
       {/* MODAL 4: Disconnect Account Modal                                      */}
       {/* ---------------------------------------------------------------------- */}
       {disconnectModalOpen && (
-        <div className="modal-backdrop">
+        <div className="modal-overlay">
           <div className="modal-content" style={{ maxWidth: '440px', padding: '24px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: 'var(--loss)', marginBottom: '12px' }}>
-              <AlertOctagon size={22} />
-              <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: '800' }}>Disconnect MT5 Account?</h3>
+              <AlertOctagon size={20} />
+              <h3 style={{ margin: 0, fontSize: '1.12rem', fontWeight: '700', letterSpacing: '-0.015em' }}>Disconnect MT5 Account?</h3>
             </div>
 
             <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: '1.5', margin: '0 0 16px 0' }}>
@@ -1649,13 +1549,18 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
       {/* MODAL 5: VPS & Desktop MT5 Connector Setup (Windows / VPS 24/7)         */}
       {/* ---------------------------------------------------------------------- */}
       {connectorConfigModalOpen && connectorConfig && (
-        <div className="modal-backdrop">
+        <div
+          className="modal-overlay"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setConnectorConfigModalOpen(false);
+          }}
+        >
           <div className="modal-content" style={{ maxWidth: '720px', maxHeight: '90vh', overflowY: 'auto', padding: '26px' }}>
             {/* Header */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Server size={22} color="var(--accent-cyan)" />
-                <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: '800', color: 'var(--text-white)' }}>
+                <Server size={20} color="var(--accent-cyan)" />
+                <h3 style={{ margin: 0, fontSize: '1.14rem', fontWeight: '700', letterSpacing: '-0.015em', color: 'var(--text-white)' }}>
                   VPS &amp; Windows MT5 Connector Setup (24/7 Free Sync)
                 </h3>
               </div>
@@ -1852,29 +1757,30 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
               color: 'var(--text-secondary)',
               marginBottom: '18px'
             }}>
-              <strong style={{ color: 'var(--text-white)', display: 'block', marginBottom: '12px', fontSize: '0.86rem' }}>
-                🚀 Step 3: Run Connector on Windows / VPS
+              <strong style={{ color: 'var(--text-white)', display: 'flex', alignItems: 'center', gap: '7px', marginBottom: '12px', fontSize: '0.86rem', fontWeight: '700' }}>
+                <Terminal size={15} color="var(--accent-cyan)" />
+                <span>Step 3: Run Connector on Windows / VPS</span>
               </strong>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
-                  <span style={{ background: 'rgba(14, 165, 233, 0.15)', color: 'var(--accent-cyan)', padding: '2px 8px', borderRadius: '6px', fontWeight: '800', fontSize: '0.74rem' }}>1</span>
+                  <span style={{ background: 'rgba(14, 165, 233, 0.14)', color: 'var(--accent-cyan)', padding: '2px 8px', borderRadius: '6px', fontWeight: '700', fontSize: '0.72rem' }}>1</span>
                   <span>
                     <strong>Open Broker MT5 Terminal:</strong> Keep your broker MT5 desktop terminal open on your Windows PC or VPS and logged in to account <strong style={{ color: 'var(--text-white)' }}>#{connectorForm.login || 'your_login'}</strong>. <em>(No need to open MetaEditor at all).</em>
                   </span>
                 </div>
 
                 <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
-                  <span style={{ background: 'rgba(14, 165, 233, 0.15)', color: 'var(--accent-cyan)', padding: '2px 8px', borderRadius: '6px', fontWeight: '800', fontSize: '0.74rem' }}>2</span>
+                  <span style={{ background: 'rgba(14, 165, 233, 0.14)', color: 'var(--accent-cyan)', padding: '2px 8px', borderRadius: '6px', fontWeight: '700', fontSize: '0.72rem' }}>2</span>
                   <span>
                     <strong>Extract Zip &amp; Place config.json:</strong> Extract <code style={{ color: 'var(--accent-cyan)' }}>tradejourn-mt5-connector.zip</code> and place the downloaded <code style={{ color: 'var(--profit)' }}>config.json</code> inside that same folder.
                   </span>
                 </div>
 
                 <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
-                  <span style={{ background: 'rgba(16, 185, 129, 0.15)', color: 'var(--profit)', padding: '2px 8px', borderRadius: '6px', fontWeight: '800', fontSize: '0.74rem' }}>3</span>
+                  <span style={{ background: 'rgba(16, 185, 129, 0.14)', color: 'var(--profit)', padding: '2px 8px', borderRadius: '6px', fontWeight: '700', fontSize: '0.72rem' }}>3</span>
                   <span>
-                    <strong>Run Connector:</strong> Double-click <code style={{ color: 'var(--profit)', fontWeight: 'bold' }}>run_connector.bat</code> inside the extracted folder! It will automatically establish a connection to your MT5 terminal and start syncing trades with TradeJourn.
+                    <strong>Run Connector:</strong> Double-click <code style={{ color: 'var(--profit)', fontWeight: '600' }}>run_connector.bat</code> inside the extracted folder! It will automatically establish a connection to your MT5 terminal and start syncing trades with TradeJourn.
                   </span>
                 </div>
               </div>
@@ -1882,14 +1788,20 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
               {/* Python Notice */}
               <div style={{
                 marginTop: '12px',
-                padding: '8px 12px',
+                padding: '9px 12px',
                 background: 'rgba(234, 179, 8, 0.08)',
                 border: '1px solid rgba(234, 179, 8, 0.25)',
                 borderRadius: '8px',
-                fontSize: '0.74rem',
-                color: '#eab308'
+                fontSize: '0.75rem',
+                color: '#eab308',
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '8px'
               }}>
-                <strong>📌 Python Prerequisite:</strong> If Python is not installed on your PC or VPS, <a href="https://www.python.org/downloads/" target="_blank" rel="noreferrer" style={{ color: 'var(--accent-cyan)', textDecoration: 'underline' }}>download Python 3.10+</a>. Be sure to check <strong>&ldquo;Add python.exe to PATH&rdquo;</strong> during installation.
+                <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: '2px' }} />
+                <span>
+                  <strong>Python Prerequisite:</strong> If Python is not installed on your PC or VPS, <a href="https://www.python.org/downloads/" target="_blank" rel="noreferrer" style={{ color: 'var(--accent-cyan)', textDecoration: 'underline' }}>download Python 3.10+</a>. Be sure to check <strong>&ldquo;Add python.exe to PATH&rdquo;</strong> during installation.
+                </span>
               </div>
             </div>
 
@@ -1900,16 +1812,17 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
               borderRadius: '10px',
               padding: '12px 14px',
               marginBottom: '16px',
-              fontSize: '0.76rem'
+              fontSize: '0.77rem'
             }}>
-              <strong style={{ color: 'var(--text-white)', display: 'block', marginBottom: '8px' }}>
-                📖 config.json Fields Reference:
+              <strong style={{ color: 'var(--text-white)', display: 'flex', alignItems: 'center', gap: '7px', marginBottom: '8px', fontWeight: '700' }}>
+                <BookOpen size={14} color="var(--accent-cyan)" />
+                <span>config.json Fields Reference</span>
               </strong>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '8px', color: 'var(--text-secondary)' }}>
-                <div><code style={{ color: 'var(--profit)' }}>api_key_id</code> &amp; <code style={{ color: 'var(--profit)' }}>api_secret</code>: 🔒 <em>TradeJourn security keys. <strong>Do not share or modify.</strong></em></div>
-                <div><code style={{ color: 'var(--accent-cyan)' }}>mt5.login</code>: 👤 <em>Your MT5 account login number.</em></div>
-                <div><code style={{ color: 'var(--accent-cyan)' }}>mt5.server</code>: 🌐 <em>Your broker's server name (e.g., Exness-MT5Real9, FTMO-Demo).</em></div>
-                <div><code style={{ color: 'var(--accent-cyan)' }}>mt5.password</code>: 🔑 <em>Your Investor Password (Read-Only).</em></div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><Lock size={13} color="var(--profit)" style={{ flexShrink: 0 }} /><span><code style={{ color: 'var(--profit)' }}>api_key_id</code> &amp; <code style={{ color: 'var(--profit)' }}>api_secret</code>: TradeJourn security keys. <strong>Do not share or modify.</strong></span></div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><Sliders size={13} color="var(--accent-cyan)" style={{ flexShrink: 0 }} /><span><code style={{ color: 'var(--accent-cyan)' }}>mt5.login</code>: Your MT5 account login number.</span></div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><Globe size={13} color="var(--accent-cyan)" style={{ flexShrink: 0 }} /><span><code style={{ color: 'var(--accent-cyan)' }}>mt5.server</code>: Your broker&apos;s server name (e.g., Exness-MT5Real9, FTMO-Demo).</span></div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><Shield size={13} color="var(--accent-cyan)" style={{ flexShrink: 0 }} /><span><code style={{ color: 'var(--accent-cyan)' }}>mt5.password</code>: Your Investor Password (Read-Only).</span></div>
               </div>
             </div>
 
@@ -1958,12 +1871,12 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
       {/* MODAL 6: Edit Account Balance & Capital Settings                        */}
       {/* ---------------------------------------------------------------------- */}
       {isEditCapitalOpen && activeAccount && (
-        <div className="modal-backdrop">
+        <div className="modal-overlay">
           <div className="modal-content" style={{ maxWidth: '440px', padding: '24px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <DollarSign size={20} color="var(--accent-cyan)" />
-                <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: '800', color: 'var(--text-white)' }}>
+                <DollarSign size={19} color="var(--accent-cyan)" />
+                <h3 style={{ margin: 0, fontSize: '1.12rem', fontWeight: '700', letterSpacing: '-0.015em', color: 'var(--text-white)' }}>
                   Edit Account Capital
                 </h3>
               </div>

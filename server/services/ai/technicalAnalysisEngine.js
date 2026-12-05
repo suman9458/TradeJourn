@@ -398,16 +398,79 @@ function detectOrderBlocksAndZones(candles) {
 }
 
 /**
- * Generate Structured Professional Market Outlook
- * Enforces verified data transparency, multi-scenario planning,
- * exact invalidation levels, and non-promissory risk disclosures.
+ * Format prices cleanly according to instrument scale (no noisy 4-decimal trailing digits on Gold/BTC)
  */
-function generateStructuredOutlook(marketData) {
+function formatMarketPrice(val, symbol = '') {
+  if (val === null || val === undefined || Number.isNaN(Number(val))) return 'N/A';
+  const n = Number(val);
+  const sym = (symbol || '').toUpperCase();
+  if (/JPY/.test(sym)) return Number(n.toFixed(3)).toString();
+  if (Math.abs(n) < 20) return n.toFixed(4);
+  if (Math.abs(n) < 500) return Number(n.toFixed(2)).toString();
+  return Number(n.toFixed(1)).toString();
+}
+
+function getHumanInstrumentName(symbol = '') {
+  const map = {
+    XAUUSD: 'Gold (XAUUSD)',
+    XAGUSD: 'Silver (XAGUSD)',
+    BTCUSD: 'Bitcoin (BTCUSD)',
+    ETHUSD: 'Ethereum (ETHUSD)',
+    US30: 'Dow Jones (US30)',
+    NAS100: 'Nasdaq 100 (NAS100)'
+  };
+  const key = (symbol || 'Instrument').toUpperCase();
+  return map[key] || key;
+}
+
+/**
+ * Resolve true overhead resistance (> price) and underlying support (< price)
+ */
+function resolveKeyLevels({ price, swingHighs, swingLows, bb, high24h, low24h, candles, atrValue }) {
+  const minGap = Math.max(atrValue * 0.15, price * 0.0005);
+
+  const aboveCandidates = [
+    ...swingHighs.map(h => h.price),
+    bb?.upper,
+    high24h,
+    ...(candles ? [Math.max(...candles.slice(-20).map(c => c.high))] : [])
+  ].filter(v => typeof v === 'number' && !Number.isNaN(v) && v > price + minGap);
+
+  const belowCandidates = [
+    ...swingLows.map(l => l.price),
+    bb?.lower,
+    low24h,
+    ...(candles ? [Math.min(...candles.slice(-20).map(c => c.low))] : [])
+  ].filter(v => typeof v === 'number' && !Number.isNaN(v) && v < price - minGap);
+
+  // Closest overhead resistance and closest underlying support
+  aboveCandidates.sort((a, b) => a - b);
+  belowCandidates.sort((a, b) => b - a);
+
+  const nearestResistance = aboveCandidates.length > 0
+    ? aboveCandidates[0]
+    : (high24h && high24h > price ? high24h : price + atrValue * 1.2);
+
+  const nearestSupport = belowCandidates.length > 0
+    ? belowCandidates[0]
+    : (low24h && low24h < price ? low24h : price - atrValue * 1.2);
+
+  return { nearestResistance, nearestSupport };
+}
+
+/**
+ * Generate Concise, Human-Like Market Analysis Outlook
+ * Preserves verified feed transparency, key levels above/below price,
+ * both directional scenarios with invalidations, and non-promissory risk guidance.
+ */
+function generateStructuredOutlook(marketData, options = {}) {
+  const isHi = options?.language === 'hinglish';
+  const label = getHumanInstrumentName(marketData?.symbol);
+
   if (!marketData || marketData.status === 'UNAVAILABLE' || !marketData.candles || marketData.candles.length === 0) {
-    return `### Market Analysis: ${marketData?.symbol || 'Instrument'}
-• **Data Status:** External market feed is currently unavailable or market is closed for the weekend/session.
-• **Limitation Disclosure:** TradeJourn never fabricates, hallucinates, or estimates live prices when an external feed is offline.
-• **Guidance:** Review your playbook rules, risk management protocols, or position sizing formulas. Fresh technical structure will populate once liquid market hours resume.`;
+    return isHi
+      ? `**${label}**: Live market feed abhi unavailable ya closed hai, isliye main bina verified data ke price levels guess nahi karunga. Market reopen hone par dubara poochhein—tab tak apni playbook aur 1%–2% risk plan ready rakhein.`
+      : `**${label}**: External market feed is currently unavailable or closed for the weekend, so I won't guess or fabricate prices. Check back once liquid market hours resume—until then, stick to your playbook and risk rules.`;
   }
 
   const {
@@ -421,9 +484,7 @@ function generateStructuredOutlook(marketData) {
     source,
     timestamp,
     timeframe = '1h',
-    session,
     status = 'LIVE',
-    isCached,
     cacheAgeSeconds,
     candleIntegrity,
     isVerifiedExternal
@@ -441,72 +502,95 @@ function generateStructuredOutlook(marketData) {
   const divergence = detectRSIDivergence(candles);
   const obData = detectOrderBlocksAndZones(candles);
 
-  const nearestResistance = swingHighs.length ? swingHighs[swingHighs.length - 1].price : (high24h || Number((price * 1.008).toFixed(4)));
-  const nearestSupport = swingLows.length ? swingLows[swingLows.length - 1].price : (low24h || Number((price * 0.992).toFixed(4)));
+  const atrValue = atr || Number((price * 0.005).toFixed(4));
+  const { nearestResistance, nearestSupport } = resolveKeyLevels({
+    price,
+    swingHighs,
+    swingLows,
+    bb,
+    high24h,
+    low24h,
+    candles,
+    atrValue
+  });
 
-  const rsiCondition = rsi ? (rsi > 70 ? `Overbought (${rsi})` : rsi < 30 ? `Oversold (${rsi})` : `Neutral Momentum (${rsi})`) : 'N/A';
-  const momentum = macd ? `${macd.momentum} (Histogram: ${macd.histogram})` : 'Neutral';
+  const fmt = v => formatMarketPrice(v, symbol);
+  const priceStr = fmt(price);
+  const resStr = fmt(nearestResistance);
+  const supStr = fmt(nearestSupport);
+  const bullTargetStr = fmt(nearestResistance + atrValue * 1.2);
+  const bearTargetStr = fmt(nearestSupport - atrValue * 1.2);
+  const changeStr = `${change24h >= 0 ? '+' : ''}${Number(change24h).toFixed(2)}%`;
 
-  // Format Data Feed Status Badge
-  let statusBadge = `[STATUS: ${status}]`;
-  if (status === 'DELAYED') {
-    statusBadge = `[STATUS: DELAYED (~15m)]`;
-  } else if (status === 'CACHED') {
-    statusBadge = `[STATUS: CACHED (${cacheAgeSeconds || '<30'}s old)]`;
-  } else if (status === 'LIVE') {
-    statusBadge = `[STATUS: VERIFIED LIVE]`;
-  } else if (status === 'MARKET_CLOSED') {
-    statusBadge = `[STATUS: MARKET CLOSED (Weekend)]`;
+  // Honest concise feed badge
+  let statusText = 'Live';
+  if (status === 'DELAYED') statusText = 'Delayed ~15m';
+  else if (status === 'CACHED') statusText = `Cached (${cacheAgeSeconds || '<30'}s)`;
+  else if (status === 'LIVE') statusText = 'Verified Live';
+  else if (status === 'MARKET_CLOSED') statusText = 'Weekend Closed';
+
+  const providerName = provider || source || 'External Feed';
+  const verifyTag = isVerifiedExternal ? 'Verified Provider' : 'Offline Sandbox';
+  const timeStr = timestamp ? new Date(timestamp).toUTCString() : 'N/A';
+
+  // Pick single most actionable SMC clue (no raw snake_case enum spam)
+  const biasWord = structure.trend === 'BULLISH' ? (isHi ? 'bullish' : 'bullish')
+    : structure.trend === 'BEARISH' ? (isHi ? 'bearish' : 'bearish')
+    : (isHi ? 'sideways/neutral' : 'range-bound');
+  const eqVal = obData.dealingRange ? fmt(obData.dealingRange.equilibrium) : null;
+  const inPremium = obData.dealingRange && price > obData.dealingRange.equilibrium;
+
+  let rsiNote = '';
+  if (rsi) {
+    if (rsi > 70) rsiNote = isHi ? `RSI ${rsi} (overbought)` : `RSI ${rsi} (stretched/overbought)`;
+    else if (rsi < 30) rsiNote = isHi ? `RSI ${rsi} (oversold)` : `RSI ${rsi} (oversold)`;
+    else rsiNote = `RSI ${rsi}`;
   }
 
-  const providerName = provider || source || 'External Market Feed';
-  const dataTimeStr = timestamp ? new Date(timestamp).toUTCString() : 'N/A';
+  // Pick at most ONE closest relevant FVG / OB / Sweep note in plain human wording
+  let zoneNote = '';
+  const nearbyFvg = fvgs.slice().reverse().find(f => f.top <= price + atrValue && f.bottom >= price - atrValue * 3);
+  if (liquiditySweep.detected) {
+    const dir = liquiditySweep.type.includes('BUY') ? (isHi ? 'resistance ke upar liquidity sweep' : 'liquidity sweep above swing high') : (isHi ? 'support ke neeche liquidity sweep' : 'liquidity sweep below swing low');
+    zoneNote = isHi ? ` Recent candle me **${dir}** (${fmt(liquiditySweep.level)}) dikha hai.` : ` Watch the recent **${dir}** around **${fmt(liquiditySweep.level)}**.`;
+  } else if (nearbyFvg) {
+    const kind = nearbyFvg.type === 'BULLISH_FVG' ? (isHi ? 'bullish FVG demand' : 'bullish FVG demand zone') : (isHi ? 'bearish FVG supply' : 'bearish FVG supply zone');
+    zoneNote = isHi
+      ? ` Paas me **${kind}** (${fmt(nearbyFvg.bottom)}–${fmt(nearbyFvg.top)}) active hai.`
+      : ` Keep an eye on the nearby **${kind}** (**${fmt(nearbyFvg.bottom)}–${fmt(nearbyFvg.top)}**).`;
+  } else if (divergence) {
+    zoneNote = isHi ? ` Momentum me ${divergence.type === 'BEARISH_DIVERGENCE' ? 'bearish' : 'bullish'} RSI divergence dikh raha hai.` : ` ${divergence.description}`;
+  }
 
-  // Calculate target levels based on ATR and swing levels
-  const atrValue = atr || Number((price * 0.005).toFixed(4));
-  const bullishTarget = Number((nearestResistance + (atrValue * 1.5)).toFixed(4));
-  const bearishTarget = Number((nearestSupport - (atrValue * 1.5)).toFixed(4));
+  const gapNotice = candleIntegrity?.hasGaps ? ` *(${candleIntegrity.gaps.length} feed candle gap detected.)*` : '';
+  const macdLean = macd ? (macd.histogram > 0 ? 'MACD positive' : 'MACD soft') : '';
+  const momentumBit = [rsiNote, macdLean].filter(Boolean).join(', ');
 
-  return `📊 INSTITUTIONAL MARKET OUTLOOK: ${symbol} (${timeframe})
-• Current Price: ${price} (${change24h >= 0 ? '+' : ''}${change24h}%) ${statusBadge}
-• Data Feed: ${providerName} | Timestamp: ${dataTimeStr}
-• Feed Verification: ${isVerifiedExternal ? 'Verified External Provider' : 'Offline Verified Sandbox'}
-• Active Session: ${session || 'Global Trading Session'}
-${candleIntegrity?.hasGaps ? `• ⚠️ Data Feed Notice: Detected ${candleIntegrity.gaps.length} missing candle interval(s) in external feed.` : ''}
-${status === 'DELAYED' ? `• ℹ️ Latency Notice: Quotes are delayed by ~15 minutes (Public delayed feed). Institutional direct execution requires TWELVE_DATA_API_KEY.` : ''}
+  if (isHi) {
+    const zoneLabel = eqVal ? (inPremium ? `Premium zone (${eqVal} equilibrium se upar)` : `Discount zone (${eqVal} equilibrium se neeche)`) : '';
+    return `**${label} (${timeframe}) — ${priceStr}** (${changeStr}) · *${statusText} (${providerName}, ${verifyTag} · ${timeStr})*${gapNotice}
 
-🏛️ MARKET STRUCTURE & TREND:
-• Primary Trend: ${structure.trend} (${structure.structure})
-${obData.dealingRange ? `• Dealing Range: ${obData.dealingRange.pricingZone} (50% Equilibrium: ${obData.dealingRange.equilibrium})` : ''}
-• Break of Structure (BOS): ${bosData.currentStatus}
-${divergence ? `• Divergence: ⚠️ ${divergence.description}` : ''}
-${liquiditySweep.detected ? `• Liquidity Sweep: ⚡ ${liquiditySweep.implication} (Level: ${liquiditySweep.level})` : ''}
+Abhi bias **${biasWord}** hai (${structure.structure})${zoneLabel ? `, price **${zoneLabel}** me hai` : ''}${momentumBit ? ` with ${momentumBit}` : ''}.${zoneNote}
 
-🔬 QUANTITATIVE INDICATOR READINGS:
-• RSI (14): ${rsiCondition}
-• MACD (12, 26, 9): ${momentum}
-• ATR (14): ${atr || 'N/A'} (Average True Range volatility)
-${bb ? `• Bollinger Bands (20, 2): Upper ${bb.upper} | Middle ${bb.middle} | Lower ${bb.lower}` : ''}
-${fvgs.length > 0 ? `• Fair Value Gaps (FVG): ${fvgs.map(f => `${f.type} [${f.bottom} - ${f.top}]`).join(', ')}` : ''}
-${obData.orderBlocks.length > 0 ? `• Institutional Order Blocks: ${obData.orderBlocks.map(ob => `${ob.type} [${ob.bottom} - ${ob.top}]`).join(', ')}` : ''}
+• **Key Levels:** Support **${supStr}** | Resistance **${resStr}**
+• **Bullish Case:** **${supStr}** hold hone ya **${resStr}** ke upar clean 1h close par next target **${bullTargetStr}** (invalid agar **${supStr}** ke neeche close ho).
+• **Bearish Case:** **${resStr}** se rejection ya **${supStr}** breakdown par **${bearTargetStr}** tak slide ho sakta hai (invalid agar **${resStr}** ke upar close de).
 
-🔑 KEY STRUCTURAL LEVELS:
-• Nearest Technical Resistance: ${nearestResistance}
-• Nearest Technical Support: ${nearestSupport}
+*Risk Note: Ye probabilistic levels hain, profit guarantee nahi hai — max 1%–2% capital risk aur hard stop-loss follow karein.*`;
+  }
 
-📈 SCENARIO A (BULLISH EXPANSION):
-• Trigger / Confirmation: Sustained candle close above resistance at ${nearestResistance} with bullish momentum/volume confirmation.
-• Objective Upside Target: ${bullishTarget}
-• Invalidation Condition: Thesis is strictly INVALIDATED if price closes below support at ${nearestSupport}.
+  const rangePhrase = eqVal ? ` in **${inPremium ? 'Premium' : 'Discount'}** (${inPremium ? 'above' : 'below'} the **${eqVal}** equilibrium)` : '';
+  const statusSuffix = status === 'MARKET_CLOSED' ? ' once markets reopen' : '';
 
-📉 SCENARIO B (BEARISH REVERSAL / BREAKDOWN):
-• Trigger / Confirmation: Rejection at ${nearestResistance} or a confirmed candle close below support at ${nearestSupport}.
-• Objective Downside Target: ${bearishTarget}
-• Invalidation Condition: Thesis is strictly INVALIDATED if price expands and closes above resistance at ${nearestResistance}.
+  return `**${label} (${timeframe}) — ${priceStr}** (${changeStr}) · *${statusText} (${providerName}, ${verifyTag} · ${timeStr})*${gapNotice}
 
-⚠️ RISK DISCLOSURE & EXECUTION RULES:
-• Non-Promissory Disclosure: This technical analysis models structural probabilities and key inflection levels. It does NOT promise or guarantee a profitable outcome or financial return.
-• Capital Protection: Always risk a maximum of 1% to 2% of account equity per trade. Ensure stop-loss orders are placed before entering the market.`;
+Structure is leaning **${biasWord}** (${structure.structure})${rangePhrase}${momentumBit ? `, with ${momentumBit}` : ''}.${zoneNote}
+
+• **Key Levels:** Support **${supStr}** | Resistance **${resStr}**
+• **Bullish Plan:** Holding **${supStr}** or closing cleanly above **${resStr}** opens **${bullTargetStr}**; invalidated on a close below **${supStr}**.
+• **Bearish Plan:** Rejecting near **${resStr}** or breaking below **${supStr}** exposes **${bearTargetStr}**; invalidated on a close above **${resStr}**.
+
+*Risk note: Probabilistic scenarios only—never a guaranteed return. Risk 1%–2% max with a hard stop-loss${statusSuffix}.*`;
 }
 
 module.exports = {

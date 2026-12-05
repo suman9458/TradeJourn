@@ -674,7 +674,7 @@ describe('TradeJourn Personal Trading Analytics - Deterministic Verification Sui
     assert.equal(response.success, true);
     assert.ok(response.answer.includes('50%'));
     assert.ok(response.answer.includes('$1,262'));
-    assert.ok(response.answer.includes('Suggested Follow-ups') || response.answer.includes('Next Steps'));
+    assert.doesNotMatch(response.answer, /Suggested\s+(?:Follow-ups?|Next\s+Steps?)/i);
   });
 
   test('12. Strategy comparison query routes and formats comparative synthesis', async () => {

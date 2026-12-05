@@ -1,5 +1,26 @@
 import React, { useState, useMemo } from 'react';
-import { Calendar, CalendarDays, CalendarRange, CalendarCheck, ThumbsUp, ThumbsDown, Sparkles, AlertTriangle } from 'lucide-react';
+import {
+  Calendar,
+  CalendarDays,
+  CalendarRange,
+  CalendarCheck,
+  ThumbsUp,
+  ThumbsDown,
+  Sparkles,
+  AlertTriangle,
+  BarChart3,
+  TrendingUp,
+  TrendingDown,
+  DollarSign,
+  Award,
+  Clock,
+  Compass,
+  Target,
+  ShieldCheck,
+  ShieldAlert,
+  AlertOctagon,
+  Ban
+} from 'lucide-react';
 import { useCurrency } from '../context/CurrencyContext';
 
 const getTradeProfitUSD = (t) => {
@@ -271,13 +292,13 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
   });
   const topNegativeEmotion = Object.entries(emotionMap).sort((a, b) => b[1] - a[1])[0]?.[0] || 'FOMO / Impatience';
 
-  // PART 1: 5 Dedicated Topic Boxes (Institutional Quant Edge & Expectancy)
+  // PART 1: 4 Dedicated Topic Boxes (Institutional Quant Edge & Expectancy)
   const points = [
     {
       num: 1,
       title: 'Mathematical Expectancy & Win Density',
       tag: `Quant Audit • ${total || 8} Executions`,
-      icon: '📊',
+      Icon: BarChart3,
       metrics: [
         { label: 'Realized Win Rate', val: `${winRate.toFixed(1)}%`, color: winRate >= 50 ? 'var(--profit)' : 'var(--loss)' },
         { label: 'Net Realized Alpha', val: fmt(totalProfitUSD), color: totalProfitUSD >= 0 ? 'var(--profit)' : 'var(--loss)' },
@@ -296,7 +317,7 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
       num: 2,
       title: 'Dominant Session Performance',
       tag: `Dominant: ${bestSessionName} Session`,
-      icon: '🚀',
+      Icon: Compass,
       metrics: [
         { label: 'Session Net Profit', val: fmt(bestSessionProfit), color: 'var(--profit)' },
         { label: 'Optimal Window', val: `${bestSessionName} Session` },
@@ -313,7 +334,7 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
       num: 3,
       title: 'High-Probability Setup Precision',
       tag: 'Grade A+ Setups',
-      icon: '🎯',
+      Icon: Target,
       metrics: [
         { label: 'A+ Target Hit Rate', val: `${aPlusWinRate}%`, color: 'var(--profit)' },
         { label: 'Sample Volume', val: `${aPlusCount} Trades` },
@@ -329,7 +350,7 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
       num: 4,
       title: 'Execution Discipline & Risk Governance',
       tag: `${disciplinePct}% Process Compliance`,
-      icon: '🛡️',
+      Icon: ShieldCheck,
       metrics: [
         { label: 'Process Compliance', val: `${disciplinePct}%`, color: disciplinePct >= 75 ? 'var(--profit)' : 'var(--loss)' },
         { label: 'Ledger Benchmark', val: `${avgDiscipline}/100` },
@@ -338,27 +359,6 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
       desc: (
         <>
           <strong>{disciplineDisplayCount} trades ({disciplinePct}%)</strong> adhered strictly to defined risk parameters (Score ≥ 75/100, ledger benchmark: <strong>{avgDiscipline}/100</strong>). Invalidation levels, position sizing rules, and risk allocations were maintained with institutional rigor.
-        </>
-      )
-    },
-    {
-      num: 5,
-      title: 'Strategic Portfolio Verdict & Compounding Directive',
-      tag: tone === 'positive' ? 'Institutional Scaling Approved' : 'Risk Recovery Focus',
-      icon: '💡',
-      fullWidth: true,
-      metrics: [
-        { label: 'System Verdict', val: tone === 'positive' ? 'Positive Edge Verified' : 'Expectancy Drag Detected', color: tone === 'positive' ? 'var(--profit)' : 'var(--loss)' },
-        { label: 'Capital Rule', val: '1% Strict Risk / Trade' },
-        { label: 'Compounding Mandate', val: tone === 'positive' ? `Prioritize ${bestSessionName} A+` : 'Freeze Size & Refine Exits' }
-      ],
-      desc: tone === 'positive' ? (
-        <>
-          <strong>Mathematical edge verified.</strong> Capital growth trajectory demonstrates solid statistical robustness. Proceed with planned compounding by prioritizing <strong>{bestSessionName} session A+ setups</strong> while enforcing non-negotiable 1% max capital risk per position.
-        </>
-      ) : (
-        <>
-          <strong>Expectancy variance detected.</strong> Trade distribution shows execution friction and early exit leakage. Enforce an immediate position-size freeze, cut sub-optimal setups, and rebuild Sharpe stability via strict 1% fixed-risk parameters.
         </>
       )
     }
@@ -370,7 +370,7 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
       num: 1,
       title: worstSessionProfit < 0 || Number(worstSessionLossRate) >= 50 ? 'Worst Performing Session Drag' : 'Highest Loss-Rate Session Audit',
       tag: `${worstSessionName} Session ${worstSessionProfit < 0 ? 'Drag' : 'Audit'}`,
-      icon: worstSessionProfit < 0 ? '📉' : '⏱️',
+      Icon: worstSessionProfit < 0 ? TrendingDown : Clock,
       risk: worstSessionProfit < 0 || Number(worstSessionLossRate) >= 50,
       metrics: [
         {
@@ -408,7 +408,7 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
       num: 2,
       title: 'Setup Precision vs Low-Yield Drag',
       tag: `${worstSetupName} Setups`,
-      icon: '🎯',
+      Icon: Target,
       risk: true,
       metrics: [
         { label: 'Sub-Optimal Loss Rate', val: `${worstSetupLossRate}%`, color: 'var(--loss)' },
@@ -426,7 +426,7 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
       num: 3,
       title: 'Bad Behaviour, Mistakes & Process Compliance Leaks',
       tag: `${lowDisciplineCount} Violations Logged`,
-      icon: '🛑',
+      Icon: AlertOctagon,
       risk: true,
       metrics: [
         { label: 'Violations Logged', val: `${lowDisciplineCount} (${lowDisciplinePct}%)`, color: 'var(--loss)' },
@@ -444,7 +444,7 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
   const avoidanceProtocol = {
     title: 'Actionable AI Avoidance Protocol & Execution Matrix',
     tag: 'Mandatory Capital Shield',
-    icon: '🚫',
+    Icon: ShieldAlert,
     risk: true,
     fullWidth: true,
     desc: (
@@ -452,7 +452,10 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
         <div className="ai-avoidance-boxes-grid">
           <div className="ai-avoidance-pill session">
             <div className="ai-avoidance-pill-header">
-              <span className="pill-badge">🚫 SESSIONS TO AVOID</span>
+              <span className="pill-badge">
+                <Ban size={11} />
+                SESSIONS TO AVOID
+              </span>
             </div>
             <div className="ai-avoidance-pill-val">
               {worstSessionCount > 0
@@ -462,10 +465,10 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
             <div className="ai-avoidance-pill-stat">
               {worstSessionCount > 0 ? (
                 <>
-                  <span style={{ color: Number(worstSessionLossRate) >= 50 ? 'var(--loss)' : 'inherit', fontWeight: '700' }}>
+                  <span style={{ color: Number(worstSessionLossRate) >= 50 ? 'var(--loss)' : 'inherit', fontWeight: '600' }}>
                     {worstSessionLossRate}% loss rate
                   </span>
-                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginLeft: '6px' }}>
+                  <span className="ai-avoidance-pill-count">
                     ({worstSessionCount} Trade{worstSessionCount === 1 ? '' : 's'})
                   </span>
                 </>
@@ -477,7 +480,10 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
 
           <div className="ai-avoidance-pill day">
             <div className="ai-avoidance-pill-header">
-              <span className="pill-badge">🚫 DAYS TO AVOID</span>
+              <span className="pill-badge">
+                <Ban size={11} />
+                DAYS TO AVOID
+              </span>
             </div>
             <div className="ai-avoidance-pill-val">
               {worstDayCount === 0 ? (
@@ -493,19 +499,19 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
                 <span style={{ color: 'var(--text-muted)' }}>No audit data</span>
               ) : hasDayToAvoid ? (
                 <>
-                  <span style={{ color: 'var(--loss)', fontWeight: '700' }}>
+                  <span style={{ color: 'var(--loss)', fontWeight: '600' }}>
                     {worstDayLossRate}% loss rate
                   </span>
-                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginLeft: '6px' }}>
+                  <span className="ai-avoidance-pill-count">
                     ({worstDayCount} Trade{worstDayCount === 1 ? '' : 's'})
                   </span>
                 </>
               ) : (
                 <>
-                  <span style={{ color: 'var(--profit)', fontWeight: '700' }}>
+                  <span style={{ color: 'var(--profit)', fontWeight: '600' }}>
                     {worstDayLossRate}% loss rate
                   </span>
-                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginLeft: '6px' }}>
+                  <span className="ai-avoidance-pill-count">
                     ({worstDayCount} Trade{worstDayCount === 1 ? '' : 's'})
                   </span>
                 </>
@@ -515,7 +521,10 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
 
           <div className="ai-avoidance-pill setup">
             <div className="ai-avoidance-pill-header">
-              <span className="pill-badge">🚫 SETUPS TO AVOID</span>
+              <span className="pill-badge">
+                <Ban size={11} />
+                SETUPS TO AVOID
+              </span>
             </div>
             <div className="ai-avoidance-pill-val">
               {worstSetupCount === 0 ? 'None Detected' : hasSetupToAvoid ? worstSetupName : 'None Detected'}
@@ -525,15 +534,15 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
                 <span style={{ color: 'var(--text-muted)' }}>No audit data</span>
               ) : hasSetupToAvoid ? (
                 <>
-                  <span style={{ color: 'var(--loss)', fontWeight: '700' }}>
+                  <span style={{ color: 'var(--loss)', fontWeight: '600' }}>
                     {worstSetupLossRate}% loss rate
                   </span>
-                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginLeft: '6px' }}>
+                  <span className="ai-avoidance-pill-count">
                     ({worstSetupCount} Trade{worstSetupCount === 1 ? '' : 's'})
                   </span>
                 </>
               ) : (
-                <span style={{ color: 'var(--profit)', fontWeight: '700' }}>
+                <span style={{ color: 'var(--profit)', fontWeight: '600' }}>
                   All setups profitable
                 </span>
               )}
@@ -698,39 +707,45 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
     )
   );
 
+  const AvoidanceIcon = analysisData.avoidanceProtocol?.Icon || ShieldAlert;
+
   return (
-    <div style={{ display: 'grid', gap: '22px' }}>
+    <div className="reviews-page" style={{ display: 'grid', gap: '22px' }}>
       {/* 1. Review Timeframe Switcher (Daily, Weekly, Monthly, 1 Year) */}
       <div className="reviews-timeframe-bar">
         <button
+          type="button"
           className={subTab === 'daily' ? 'btn-primary' : 'btn-secondary'}
           onClick={() => setSubTab('daily')}
         >
-          <Calendar size={15} />
+          <Calendar size={14} />
           <span className="review-btn-full">Daily Performance Review</span>
           <span className="review-btn-short">Daily</span>
         </button>
         <button
+          type="button"
           className={subTab === 'weekly' ? 'btn-primary' : 'btn-secondary'}
           onClick={() => setSubTab('weekly')}
         >
-          <CalendarDays size={15} />
+          <CalendarDays size={14} />
           <span className="review-btn-full">Weekly Rolling Audit (7 Days)</span>
           <span className="review-btn-short">Weekly (7D)</span>
         </button>
         <button
+          type="button"
           className={subTab === 'monthly' ? 'btn-primary' : 'btn-secondary'}
           onClick={() => setSubTab('monthly')}
         >
-          <CalendarRange size={15} />
+          <CalendarRange size={14} />
           <span className="review-btn-full">Monthly Macro Audit (30 Days)</span>
           <span className="review-btn-short">Monthly (30D)</span>
         </button>
         <button
+          type="button"
           className={subTab === 'yearly' ? 'btn-primary' : 'btn-secondary'}
           onClick={() => setSubTab('yearly')}
         >
-          <CalendarCheck size={15} />
+          <CalendarCheck size={14} />
           <span className="review-btn-full">1 Year Macro Audit (365 Days)</span>
           <span className="review-btn-short">1 Year (365D)</span>
         </button>
@@ -740,29 +755,44 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
         {/* 2. Top 5 KPI Cards (Responsive 2x2+1 grid on mobile) */}
         <div className="reviews-kpi-grid">
           <div className="kpi-card neutral">
-            <div className="kpi-top"><span>Period Volume</span><span className="kpi-emoji">📊</span></div>
+            <div className="kpi-top">
+              <span>Period Volume</span>
+              <div className="kpi-icon"><BarChart3 size={15} /></div>
+            </div>
             <div className="kpi-value">{reviewData.tradeCount || 0}</div>
-            <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>Completed executions</p>
+            <p className="kpi-sub">Completed executions</p>
           </div>
           <div className="kpi-card positive">
-            <div className="kpi-top"><span>Realized Win Rate</span><span className="kpi-emoji">📈</span></div>
+            <div className="kpi-top">
+              <span>Realized Win Rate</span>
+              <div className="kpi-icon"><TrendingUp size={15} /></div>
+            </div>
             <div className="kpi-value">{(reviewData.winRate || 0).toFixed(1)}%</div>
-            <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>Target hit consistency</p>
+            <p className="kpi-sub">Target hit consistency</p>
           </div>
           <div className={`kpi-card ${totalProfitUSD >= 0 ? 'positive' : 'negative'}`}>
-            <div className="kpi-top"><span>Net Period Profit</span><span className="kpi-emoji">💰</span></div>
+            <div className="kpi-top">
+              <span>Net Period Profit</span>
+              <div className="kpi-icon"><DollarSign size={15} /></div>
+            </div>
             <div className="kpi-value">{formatUSD(totalProfitUSD)}</div>
-            <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>{formatUSD(avgProfitUSD)} avg / trade</p>
+            <p className="kpi-sub">{formatUSD(avgProfitUSD)} avg / trade</p>
           </div>
           <div className="kpi-card positive">
-            <div className="kpi-top"><span>Discipline Rating</span><span className="kpi-emoji">⭐</span></div>
+            <div className="kpi-top">
+              <span>Discipline Rating</span>
+              <div className="kpi-icon"><Award size={15} /></div>
+            </div>
             <div className="kpi-value">{Math.round(reviewData.avgDiscipline || 100)}/100</div>
-            <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>Process compliance</p>
+            <p className="kpi-sub">Process compliance</p>
           </div>
           <div className="kpi-card warning">
-            <div className="kpi-top"><span>Early Exit Drag</span><span className="kpi-emoji">⏱️</span></div>
+            <div className="kpi-top">
+              <span>Early Exit Drag</span>
+              <div className="kpi-icon"><Clock size={15} /></div>
+            </div>
             <div className="kpi-value">{reviewData.earlyExits || 0} ({(reviewData.earlyExitPct || 0).toFixed(0)}%)</div>
-            <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>Unrealized edge</p>
+            <p className="kpi-sub">Unrealized edge</p>
           </div>
         </div>
 
@@ -772,14 +802,14 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
             <div>
               <div className="ai-box-header">
                 <div className="ai-box-badge-row">
-                  <div className="ai-box-icon risk">{analysisData.avoidanceProtocol.icon}</div>
+                  <div className="ai-box-icon risk"><AvoidanceIcon size={16} /></div>
                   <h5 className="ai-box-title">{analysisData.avoidanceProtocol.title}</h5>
                 </div>
                 <span className="ai-box-tag risk">{analysisData.avoidanceProtocol.tag}</span>
               </div>
             </div>
 
-            <div className="ai-box-desc" style={{ marginTop: '10px' }}>
+            <div className="ai-box-desc" style={{ marginTop: '6px' }}>
               {analysisData.avoidanceProtocol.desc}
             </div>
           </div>
@@ -790,104 +820,121 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
           <div className="ai-section-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <div className="ai-pulse-icon">
-                <Sparkles size={18} />
+                <Sparkles size={17} />
               </div>
               <div>
                 <h4 className="ai-section-title">
                   AI Trading Edge Intelligence
                 </h4>
+                <span className="ai-section-subtitle">
+                  Quantitative Performance Breakdown • Strategy &amp; Discipline Audit
+                </span>
               </div>
+            </div>
+            <div className={`ai-expectancy-badge ${analysisData.tone === 'positive' ? 'positive' : 'negative'}`}>
+              {analysisData.tone === 'positive' ? <TrendingUp size={13} /> : <TrendingDown size={13} />}
+              <span>{analysisData.tone === 'positive' ? 'Positive Edge Audit' : 'Expectancy Review'}</span>
             </div>
           </div>
 
           {/* Dedicated Topic Boxes Grid */}
-          <div className="ai-topics-grid">
-            {analysisData.points.map((pt) => (
-              <div key={pt.num} className={`ai-topic-box ${pt.fullWidth ? 'full-width' : ''}`}>
-                <div>
-                  <div className="ai-box-header">
-                    <div className="ai-box-badge-row">
-                      <div className="ai-box-icon">{pt.icon}</div>
-                      <h5 className="ai-box-title">{pt.title}</h5>
+          <div className="ai-topics-grid cols-2">
+            {analysisData.points.map((pt) => {
+              const BoxIcon = pt.Icon;
+              const colsClass = pt.metrics?.length === 4 || pt.metrics?.length === 2 ? 'cols-2' : 'cols-3';
+              return (
+                <div key={pt.num} className={`ai-topic-box ${pt.fullWidth ? 'full-width' : ''}`}>
+                  <div>
+                    <div className="ai-box-header">
+                      <div className="ai-box-badge-row">
+                        <div className="ai-box-icon"><BoxIcon size={16} /></div>
+                        <h5 className="ai-box-title">{pt.title}</h5>
+                      </div>
+                      <span className="ai-box-tag">{pt.tag}</span>
                     </div>
-                    <span className="ai-box-tag">{pt.tag}</span>
+
+                    {pt.metrics && pt.metrics.length > 0 && (
+                      <div className={`ai-box-metrics-row ${colsClass}`} style={{ marginTop: '12px' }}>
+                        {pt.metrics.map((m, idx) => (
+                          <div key={idx} className="ai-box-metric-item">
+                            <span className="label">{m.label}</span>
+                            <span className="val" style={m.color ? { color: m.color } : {}}>
+                              {m.val}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
-                  {pt.metrics && pt.metrics.length > 0 && (
-                    <div className="ai-box-metrics-row" style={{ marginTop: '12px' }}>
-                      {pt.metrics.map((m, idx) => (
-                        <div key={idx} className="ai-box-metric-item">
-                          <span className="label">{m.label}</span>
-                          <span className="val" style={m.color ? { color: m.color } : {}}>
-                            {m.val}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  <div className="ai-box-desc" style={{ marginTop: '4px' }}>
+                    {pt.desc}
+                  </div>
                 </div>
-
-                <div className="ai-box-desc" style={{ marginTop: '10px' }}>
-                  {pt.desc}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 
         {/* PART 2: Risk Leakage & Behavioral Friction Diagnostics (Dedicated Topic Boxes) */}
         <div className="ai-section-container">
           <div className="ai-section-header risk">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <div className="ai-pulse-icon risk">
-                <AlertTriangle size={18} />
+                <AlertTriangle size={17} />
               </div>
               <div>
                 <h4 className="ai-section-title">
                   Risk Leakage & Behavioral Friction Diagnostics
                 </h4>
                 <span className="ai-section-subtitle risk">
-                  🛡️ Capital Protection Protocol • Weakness Detection & Elimination Audit
+                  <ShieldAlert size={13} />
+                  Capital Protection Protocol • Weakness Detection &amp; Elimination Audit
                 </span>
               </div>
             </div>
             <div className="ai-expectancy-badge negative">
-              ⚠️ Capital Leakage & Risk Audit
+              <AlertTriangle size={13} />
+              <span>Capital Leakage &amp; Risk Audit</span>
             </div>
           </div>
 
           {/* Dedicated Risk Topic Boxes Grid */}
           <div className="ai-topics-grid">
-            {analysisData.riskPoints.map((pt) => (
-              <div key={pt.num} className={`ai-topic-box risk ${pt.fullWidth ? 'full-width' : ''}`}>
-                <div>
-                  <div className="ai-box-header">
-                    <div className="ai-box-badge-row">
-                      <div className="ai-box-icon risk">{pt.icon}</div>
-                      <h5 className="ai-box-title">{pt.title}</h5>
+            {analysisData.riskPoints.map((pt) => {
+              const BoxIcon = pt.Icon;
+              const colsClass = pt.metrics?.length === 4 || pt.metrics?.length === 2 ? 'cols-2' : 'cols-3';
+              return (
+                <div key={pt.num} className={`ai-topic-box risk ${pt.fullWidth ? 'full-width' : ''}`}>
+                  <div>
+                    <div className="ai-box-header">
+                      <div className="ai-box-badge-row">
+                        <div className="ai-box-icon risk"><BoxIcon size={16} /></div>
+                        <h5 className="ai-box-title">{pt.title}</h5>
+                      </div>
+                      <span className="ai-box-tag risk">{pt.tag}</span>
                     </div>
-                    <span className="ai-box-tag risk">{pt.tag}</span>
+
+                    {pt.metrics && pt.metrics.length > 0 && (
+                      <div className={`ai-box-metrics-row ${colsClass}`} style={{ marginTop: '12px' }}>
+                        {pt.metrics.map((m, idx) => (
+                          <div key={idx} className="ai-box-metric-item">
+                            <span className="label">{m.label}</span>
+                            <span className="val" style={m.color ? { color: m.color } : {}}>
+                              {m.val}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
-                  {pt.metrics && pt.metrics.length > 0 && (
-                    <div className="ai-box-metrics-row" style={{ marginTop: '12px' }}>
-                      {pt.metrics.map((m, idx) => (
-                        <div key={idx} className="ai-box-metric-item">
-                          <span className="label">{m.label}</span>
-                          <span className="val" style={m.color ? { color: m.color } : {}}>
-                            {m.val}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  <div className="ai-box-desc" style={{ marginTop: '4px' }}>
+                    {pt.desc}
+                  </div>
                 </div>
-
-                <div className="ai-box-desc" style={{ marginTop: '10px' }}>
-                  {pt.desc}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 
@@ -895,29 +942,29 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
         {(reviewData.bestTrade || reviewData.worstTrade) && (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '18px' }}>
             <div className="dashboard-panel review-highlight-card best" style={{ marginBottom: 0 }}>
-              <h4 style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--profit)', fontSize: '0.95rem', marginBottom: '14px', fontWeight: '800' }}>
-                <ThumbsUp size={18} />
-                Highlight: Best Trade of Period
+              <h4 className="review-highlight-header" style={{ color: 'var(--profit)' }}>
+                <ThumbsUp size={15} />
+                <span>Highlight: Best Trade of Period</span>
               </h4>
               {hasWinningTrade ? (
                 <div>
-                  <p style={{ fontWeight: '800', fontSize: '1.2rem', color: 'var(--text-white)' }}>{reviewData.bestTrade.tradeName}</p>
-                  <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', margin: '4px 0 10px' }}>
+                  <p className="review-highlight-title">{reviewData.bestTrade.tradeName}</p>
+                  <p className="review-highlight-meta">
                     {reviewData.bestTrade.date} • {reviewData.bestTrade.instrument} • {reviewData.bestTrade.session}
                   </p>
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' }}>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontWeight: '800', color: 'var(--profit)', fontSize: '1.4rem' }}>
+                  <div className="review-highlight-metrics">
+                    <span className="review-highlight-pnl" style={{ color: 'var(--profit)' }}>
                       {formatUSD(getTradeProfitUSD(reviewData.bestTrade))}
                     </span>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontWeight: '700', color: 'var(--accent-cyan)', fontSize: '0.95rem' }}>
-                      ({formatPipsStr(reviewData.bestTrade)})
+                    <span className="review-highlight-pips positive">
+                      {formatPipsStr(reviewData.bestTrade)}
                     </span>
                   </div>
                 </div>
               ) : (
-                <div style={{ padding: '6px 0' }}>
-                  <p style={{ fontWeight: '700', fontSize: '1.05rem', color: 'var(--text-white)' }}>No Winning Trades</p>
-                  <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                <div style={{ padding: '4px 0' }}>
+                  <p className="review-highlight-title" style={{ fontSize: '1.02rem' }}>No Winning Trades</p>
+                  <p className="review-highlight-meta" style={{ marginBottom: 0 }}>
                     No profitable executions logged in this period.
                   </p>
                 </div>
@@ -927,38 +974,39 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
             <div className={`dashboard-panel review-highlight-card ${hasLosingTrade ? 'worst' : 'clean'}`} style={{ marginBottom: 0 }}>
               {hasLosingTrade ? (
                 <>
-                  <h4 style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--loss)', fontSize: '0.95rem', marginBottom: '14px', fontWeight: '800' }}>
-                    <ThumbsDown size={18} />
-                    Friction: Worst Trade of Period
+                  <h4 className="review-highlight-header" style={{ color: 'var(--loss)' }}>
+                    <ThumbsDown size={15} />
+                    <span>Friction: Worst Trade of Period</span>
                   </h4>
                   <div>
-                    <p style={{ fontWeight: '800', fontSize: '1.2rem', color: 'var(--text-white)' }}>{reviewData.worstTrade.tradeName}</p>
-                    <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', margin: '4px 0 10px' }}>
+                    <p className="review-highlight-title">{reviewData.worstTrade.tradeName}</p>
+                    <p className="review-highlight-meta">
                       {reviewData.worstTrade.date} • {reviewData.worstTrade.instrument} • {reviewData.worstTrade.session}
                     </p>
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' }}>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontWeight: '800', color: 'var(--loss)', fontSize: '1.4rem' }}>
+                    <div className="review-highlight-metrics">
+                      <span className="review-highlight-pnl" style={{ color: 'var(--loss)' }}>
                         {formatUSD(getTradeProfitUSD(reviewData.worstTrade))}
                       </span>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontWeight: '700', color: 'var(--loss)', opacity: 0.9, fontSize: '0.95rem' }}>
-                        ({formatPipsStr(reviewData.worstTrade)})
+                      <span className="review-highlight-pips negative">
+                        {formatPipsStr(reviewData.worstTrade)}
                       </span>
                     </div>
                   </div>
                 </>
               ) : (
                 <>
-                  <h4 style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--profit)', fontSize: '0.95rem', marginBottom: '14px', fontWeight: '800' }}>
-                    <Sparkles size={18} />
-                    Zero Friction: No Losses Logged
+                  <h4 className="review-highlight-header" style={{ color: 'var(--profit)' }}>
+                    <Sparkles size={15} />
+                    <span>Zero Friction: No Losses Logged</span>
                   </h4>
                   <div>
-                    <p style={{ fontWeight: '800', fontSize: '1.15rem', color: 'var(--text-white)' }}>100% Capital Preservation</p>
-                    <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', margin: '4px 0 10px' }}>
-                      Zero losing trades recorded in this period. Every execution closed in profit or breakeven!
+                    <p className="review-highlight-title" style={{ fontSize: '1.08rem' }}>100% Capital Preservation</p>
+                    <p className="review-highlight-meta">
+                      Zero losing trades recorded in this period. Every execution closed in profit or breakeven.
                     </p>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'rgba(0, 245, 155, 0.1)', border: '1px solid rgba(0, 245, 155, 0.25)', padding: '5px 12px', borderRadius: '6px', color: 'var(--profit)', fontSize: '0.82rem', fontWeight: '700' }}>
-                      🛡️ Zero Negative Friction
+                    <div className="review-zero-friction-badge">
+                      <ShieldCheck size={14} />
+                      <span>Zero Negative Friction</span>
                     </div>
                   </div>
                 </>

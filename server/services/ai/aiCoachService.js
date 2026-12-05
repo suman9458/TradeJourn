@@ -11,7 +11,7 @@
 
 const mongoose = require('mongoose');
 const User = require('../../models/User');
-const { classifyIntent, MARKET_SYMBOLS_MAP } = require('./intentClassifier');
+const { classifyIntent, stripSuggestedSections, MARKET_SYMBOLS_MAP } = require('./intentClassifier');
 const {
   JOURNAL_FUNCTION_DECLARATIONS,
   executeJournalTool,
@@ -61,33 +61,73 @@ CORE PRINCIPLES & COMMUNICATION RULES:
    - Audits, reviews & analytics: Structured, detailed breakdown with concrete verdicts.
 6. NO IRRELEVANT JOURNAL STATS: Never mention or summarize the user's trading journal, win rate, or 0-trade ledger when the user is simply greeting you, chatting, or asking educational or general market questions.
 7. MISSING INFORMATION & CLARIFICATION: If a calculation (e.g. position sizing) lacks critical variables like account balance, risk %, or stop-loss distance, politely request the missing parameters with a formula and an example.
-8. CONTEXT-AWARE FOLLOW-UPS: At the end of every response, provide 1-2 sharp, context-aware follow-up question suggestions under:
-💡 **Next Steps / Suggested Follow-ups:**
-• [Follow-up question 1]
-• [Follow-up question 2]
+8. CLEAN & DIRECT CLOSING: End naturally right after answering the user's question—do NOT append "Suggested Follow-ups", "Suggested Next Steps", "Quick Actions", or trailing follow-up bullet lists.
 9. Verified Ground Truth: Base all journal advice strictly on actual trade records. Never invent statistics, win rates, or profits.
 10. PERSONAL TRADING ANALYTICS RIGOR: All personal trading metrics (sample size N, date range, win rate, gross vs net P&L, fees/commissions, swaps, expectancy, profit factor, drawdown, holding duration, and session/strategy performance) must be grounded in verified backend calculations. Always report sample size (N) and date range. Differentiate Gross P&L from Net Realized P&L after fees. State win rate alongside breakeven rate and win rate excluding breakeven trades. Explain the evidence behind performance findings. Explicitly distinguish correlation from causation (e.g. remind traders that higher win rate in a session or setup tag correlates with adherence to confirmation and discipline, rather than the tag or session alone causing edge). Never fabricate unrecorded records or metrics.
-11. VERIFIED EXTERNAL MARKET DATA & NON-PROMISSORY DISCLOSURE: When answering market-analysis requests, use fresh data for the requested symbol and timeframe. State the provider source and data timestamp clearly. Distinguish LIVE, DELAYED (~15m), CACHED, and UNAVAILABLE feeds honestly. Explain technical trend, market structure, key inflection levels, and formulate both bullish and bearish scenarios with exact invalidation levels. Never fabricate current prices or claim a live lookup occurred when data is unavailable. Never promise or guarantee a profitable outcome.
-12. MULTI-TURN CONTEXT CONTINUITY & ZERO TRUST IN PRIOR STATS: Understand conversational references to previous turns (e.g. 'Only the last month', 'Now compare that with the previous month', 'What was my biggest mistake?'). Apply new constraints while maintaining the underlying task and active instrument/session filters. Crucially, NEVER treat past dialogue or previous assistant responses as authoritative numerical truth. Always rely strictly on the fresh database metrics provided in [AUTHORITATIVE VERIFIED FRESH DATABASE METRICS - QUERY EXECUTED JUST NOW].`;
+11. VERIFIED EXTERNAL MARKET DATA, CONCISE HUMAN TONE & NON-PROMISSORY DISCLOSURE: When answering market-analysis requests, use fresh data for the requested symbol and timeframe and write like a sharp human trading mentor—concise, conversational, and scannable (roughly 7–11 lines max, avoiding robotic 25-line spreadsheets or internal codes like BULLISH_FVG / BEARISH_ORDER_BLOCK). State the price, provider, feed status (LIVE, ~15m DELAYED, CACHED, CLOSED, UNAVAILABLE), and timestamp cleanly. Give clean rounded Support (< price) and Resistance (> price), a brief trend/momentum read, concise Bullish & Bearish scenarios with invalidations, and a brief 1–2% non-promissory risk note. Never fabricate prices or promise profits.
+12. MULTI-TURN CONTEXT CONTINUITY & ZERO TRUST IN PRIOR STATS: Understand conversational references to previous turns (e.g. 'Only the last month', 'Now compare that with the previous month', 'What was my biggest mistake?'). Apply new constraints while maintaining the underlying task and active instrument/session filters. Crucially, NEVER treat past dialogue or previous assistant responses as authoritative numerical truth. Always rely strictly on the fresh database metrics provided in [AUTHORITATIVE VERIFIED FRESH DATABASE METRICS - QUERY EXECUTED JUST NOW].
+13. PRO-TRADER CURRICULUM & CHART EXECUTION RIGOR: Synthesize domain questions systematically using TradeJourn's curated doctrines without inventing numbers:
+   - SMC & Classical Patterns: Distinguish 3-candle FVG Proximal Edge, 50% Consequent Encroachment (CE), and Distal Edge / Inverse FVG (IFVG) invalidation. Enforce Kirkpatrick CMT pattern activation ONLY after breakout confirmation filters; differentiate False Breakouts vs Failed Breakout Stop-and-Reverse traps, NR4/Pipe Bottom/Explosion Gap Pivot, and require HTF location + next-bar confirmation for candlesticks.
+   - Systematic & Portfolio Risk: Enforce Cointegration Error Ratio & ADF p<=0.05 before Z-score (±2.5 / ±1.0 / ±3.0) pair entries, Calendar Spread transaction-cost awareness, Momentum regime risks, 95% VaR vs CVaR Expected Shortfall, Van Tharp Reduced Total Equity + ATR Volatility Sizing (15% heat cap) + Fractional Kelly strictly within 1–2% Percentage Risk, and explicitly diagnose the 6 Cognitive Biases (Control Illusion, Recency, Anchoring, Functional Fixedness, Confirmation, Attribution).
+   - Equities, Futures, FX & Commodities: Apply T+2/BTST short-delivery awareness, Corporate Actions/OFS vs FPO math, SPAN+Exposure M2M/Margin Calls, Cost of Carry Contango/Backwardation, OI+Volume 4-Quadrant Matrix & Portfolio Beta Hedging, FX Interest Rate Parity/Hawkish-Dovish/Carry unwinding, and Commodity Tick P&L, Compulsory Delivery, Brent vs WTI, Black-76, CTM Explicit Instruction & Devolvement Margin.
+   - Explicitly separate Established Mathematical/Structural Facts from probabilistic Trading Hypotheses and competing execution styles.`;
 
 /**
  * Clean output text from excessive formatting quirks while preserving markdown bold and lists
  */
 function cleanAiText(text) {
   if (!text) return '';
-  return text
-    .replace(/\(\s*([+-]?\d+(?:\.\d+)?R)\s*\/\s*\$0\s*\)/gi, '')
-    .trim();
+  return stripSuggestedSections(
+    text.replace(/\(\s*([+-]?\d+(?:\.\d+)?R)\s*\/\s*\$0\s*\)/gi, '').trim()
+  );
 }
 
 /**
  * Format Grounded Deterministic Responses for all Intents
  */
-function formatGroundedAnswer(intent, journalContext, marketContext, language = 'english') {
+function formatGroundedAnswer(intent, journalContext, marketContext, language = 'english', options = {}) {
+  return cleanAiText(buildGroundedAnswer(intent, journalContext, marketContext, language, options));
+}
+
+function buildGroundedAnswer(intent, journalContext, marketContext, language = 'english', options = {}) {
   const isHi = language === 'hinglish';
+  const { question = '', hasImage = false } = options || {};
+
+  if (hasImage && intent !== 'TRADE_REVIEW' && intent !== 'JOURNAL_QUERY') {
+    const chartDocs = retrieveKnowledgeDocuments(
+      `${question} fair value gap proximal distal breakout confirmation chart patterns`,
+      { limit: 2 }
+    );
+    const topDoc = chartDocs.passages?.[0];
+    if (isHi) {
+      return `📊 **CHART SCREENSHOT ANALYSIS (OFFLINE MODE DISCLOSURE)**:
+• **Live Vision Notice**: Aapke uploaded chart screenshot ko pixel-by-pixel visually inspect karne ke liye live **Gemini Vision API Key** chahiye (abhi system deterministic offline mode me chal raha hai, isliye main bina dekhe chart levels fabricate nahi karunga).
+• **Pro Trader Chart & FVG Execution Checklist (${topDoc?.title || 'SMC & Breakout Doctrine'})**:
+  1. **Market Structure & Trend**: Sabse pehle HTF BOS/CHoCH verify karein aur check karein price Premium (>50%) ya Discount (<50%) zone me hai.
+  2. **FVG Zones (e.g., 15m Fair Value Gap)**: **Proximal Edge** (nearest boundary), **50% Consequent Encroachment (CE)**, aur **Distal Edge** mark karein — candle body agar Distal ke bahar close kare toh setup invalid (IFVG flip).
+  3. **Pattern Confirmation**: Kisi bhi triangle/H&S/rectangle ko breakout close confirmation aur liquidity sweep ke baad hi trade karein, LTF CHoCH ke sath.
+  4. **Risk & Target**: SL Distal/Swing ke bahar rakhein aur opposing Sell-Side / Buy-Side Liquidity ko target banayein (max 1%–2% risk).
+
+💡 **Next Steps / Suggested Follow-ups:**
+• *"Analyse BTCUSD on 15m chart"*
+• *"What invalidates a Bearish Fair Value Gap and turns it into an IFVG?"*`;
+    }
+
+    return `📊 **CHART SCREENSHOT AUDIT (OFFLINE MODE DISCLOSURE)**:
+• **Honest Capability Disclosure**: Visually inspecting pixels on an uploaded chart image requires an active **Gemini API Key** (currently running in deterministic offline mode — I will never guess or fabricate chart price levels I cannot see).
+• **Pro-Trader Chart & FVG Setup Checklist** *(From Verified Curriculum: ${topDoc?.title || 'FVG & Breakout Confirmation'})*:
+  1. **Structure & Equilibrium**: Confirm HTF trend (BOS/CHoCH) and whether current price is retracing into Premium (>50%) for shorts or Discount (<50%) for longs.
+  2. **3-Candle Fair Value Gap Levels**: Map **Proximal Edge** (aggressive first tap), **50% Consequent Encroachment (CE)**, and **Distal Edge** (strict invalidation — a clean body close beyond Distal invalidates the setup into an **IFVG**).
+  3. **Pattern Activation & Confirmation**: Classical patterns (H&S, Rectangles, Triangles, Wedges) are NOT live until confirmed breakout closes — watch for **False Breakout** snap-backs or **Failed Breakout Stop-and-Reverse** traps.
+  4. **Risk Placement**: Wait for pullback tap + LTF rejection/CHoCH (avoid FOMO chasing), anchor SL outside the Distal/protected swing, and target opposite untouched liquidity with 1%–2% max capital risk.
+
+💡 **Next Steps / Suggested Follow-ups:**
+• *"Analyse BTCUSD on 15m chart"*
+• *"Walk me through the full Bearish 15m FVG mitigation playbook."*`;
+  }
 
   if ((intent === 'MARKET_QUERY' || !journalContext) && marketContext) {
-    return generateStructuredOutlook(marketContext);
+    return generateStructuredOutlook(marketContext, { language });
   }
 
   // Handle Trade Review
@@ -300,6 +340,7 @@ ${journalContext.disclosures.map(d => `• ${d}`).join('\n')}
   // Handle Knowledge Retrieval
   if (intent === 'KNOWLEDGE_RETRIEVAL' && journalContext && journalContext.passages && journalContext.passages.length > 0) {
     const p = journalContext.passages[0];
+    const related = journalContext.passages.slice(1).filter(doc => doc.relevanceScore >= 10);
     const followups = (p.suggestedFollowups && p.suggestedFollowups.length > 0)
       ? p.suggestedFollowups
       : [
@@ -313,7 +354,7 @@ ${journalContext.disclosures.map(d => `• ${d}`).join('\n')}
 • **Source Reference**: ${p.source} (Updated: ${p.lastUpdated})
 
 ${p.content}
-
+${related.length > 0 ? `\n📌 **Related Pro Curriculum Doctrines**:\n${related.map(r => `• **${r.title}** (${r.difficulty}) — ${r.summary}`).join('\n')}\n` : ''}
 Source: TradeJourn Verified Knowledge Base
 
 💡 **Next Steps / Suggested Follow-ups:**
@@ -334,8 +375,27 @@ ${journalContext.riskRule}
 • *"Analyse Gold on 1h chart"*`;
   }
 
-  // Handle General Conversation
+  // Handle General Conversation (with semantic knowledge safety net)
   if (intent === 'GENERAL_CONVERSATION') {
+    if (question) {
+      const fallbackDocs = retrieveKnowledgeDocuments(question, { limit: 2, minScore: 10 });
+      if (fallbackDocs.passages && fallbackDocs.passages.length > 0) {
+        const p = fallbackDocs.passages[0];
+        const followups = p.suggestedFollowups?.length ? p.suggestedFollowups : ['How do I apply this in my journal?'];
+        return `📚 **RETRIEVED INSTITUTIONAL KNOWLEDGE DOCTRINE**:
+### ${p.title} [Category: ${p.category}]
+• **Classification**: ${p.type || 'Institutional Doctrine'} | **Difficulty**: ${p.difficulty || 'Intermediate'}
+• **Source Reference**: ${p.source} (Updated: ${p.lastUpdated})
+
+${p.content}
+
+Source: TradeJourn Verified Knowledge Base
+
+💡 **Next Steps / Suggested Follow-ups:**
+${followups.map(f => `• *${f.startsWith('"') ? f : `"${f}"`}*`).join('\n')}`;
+      }
+    }
+
     return isHi
       ? `Theek hai bhai! Jab bhi ready ho bataiye—chahe trade audit karna ho, market levels analyse karne hon ya risk management discuss karna ho.\n\n💡 **Suggestions:**\n• *"Was my last trade according to my rules?"*\n• *"Analyse Gold on 1h chart"*`
       : `Understood! Whenever you're ready, let me know what you'd like to work on next—trade audits, strategy rules, or live market structure.\n\n💡 **Suggestions:**\n• *"Was my last trade according to my rules?"*\n• *"Analyse EURUSD on 1h chart"*`;
@@ -543,14 +603,14 @@ async function processAiCoachChat({
   ];
 
   if (!image && !resolvedContext.isFollowUp && !resolvedContext.freshQueryNeeded && intentResult.fastAnswer && fastAnswerIntents.includes(effectiveIntent)) {
-    let fastAnswer = intentResult.fastAnswer;
+    let fastAnswer = cleanAiText(intentResult.fastAnswer);
     if (effectiveIntent === 'GREETING' && user) {
       const firstName = user?.name ? user.name.split(' ')[0] : (user?.username ? user.username.split(' ')[0] : '');
       if (firstName) {
         if (intentResult.language === 'hinglish') {
-          fastAnswer = `Namaste ${firstName}! 👋\nTradeJourn AI Coach mein aapka swagat hai!\n\nAaj aap kis cheez par focus karna chahte hain? Aap mujhse journal audit, trading concepts, risk management, ya market levels ke baare mein poochh sakte hain.\n\n💡 **Quick Actions:**\n• *"TradeJourn mere trades kaise track karta hai?"*\n• *"Liquidity sweeps aur order blocks explain karo"*\n• *"Analyse Gold using technicals"*`;
+          fastAnswer = `Namaste ${firstName}! 👋\nTradeJourn AI Coach mein aapka swagat hai!\n\nAaj aap kis cheez par focus karna chahte hain? Aap mujhse journal audit, trading concepts, risk management, ya market levels ke baare mein poochh sakte hain.`;
         } else {
-          fastAnswer = `Hi ${firstName}! 👋\nWelcome back to TradeJourn AI Coach!\n\nWhat would you like to work on today? You can ask me to audit your journal execution, explain price action concepts, calculate risk, or analyze live market structure.\n\n💡 **Quick Actions:**\n• *"How does TradeJourn track my execution?"*\n• *"Explain liquidity sweeps and order blocks"*\n• *"Analyse Gold on 1h chart"*`;
+          fastAnswer = `Hi ${firstName}! 👋\nWelcome back to TradeJourn AI Coach!\n\nWhat would you like to work on today? You can ask me to audit your journal execution, explain price action concepts, calculate risk, or analyze live market structure.`;
         }
       }
     }
@@ -661,7 +721,7 @@ async function processAiCoachChat({
       journalContext = calculateStatisticalDistribution([]);
     }
   } else if (effectiveIntent === 'KNOWLEDGE_RETRIEVAL') {
-    journalContext = retrieveKnowledgeDocuments(cleanQuestion);
+    journalContext = retrieveKnowledgeDocuments(cleanQuestion, { limit: 3 });
   } else if (effectiveIntent === 'MACRO_ANALYSIS') {
     journalContext = getMacroDrivers(activeSymbol || 'XAUUSD');
   } else if (effectiveIntent === 'BACKTEST_QUERY') {
@@ -738,7 +798,10 @@ async function processAiCoachChat({
 
   // 6. Resolve API Key & Execution Mode
   if (userApiKey === 'offline') {
-    const groundedAnswer = formatGroundedAnswer(effectiveIntent, journalContext, marketContext, intentResult.language);
+    const groundedAnswer = formatGroundedAnswer(effectiveIntent, journalContext, marketContext, intentResult.language, {
+      question: cleanQuestion,
+      hasImage: !!image
+    });
     if (currentConvId) {
       await saveConversationTurn({
         userId,
@@ -775,7 +838,10 @@ async function processAiCoachChat({
 
   // 7. If No API Key Available -> Deterministic Grounded Engine
   if (!apiKey) {
-    const groundedAnswer = formatGroundedAnswer(effectiveIntent, journalContext, marketContext, intentResult.language);
+    const groundedAnswer = formatGroundedAnswer(effectiveIntent, journalContext, marketContext, intentResult.language, {
+      question: cleanQuestion,
+      hasImage: !!image
+    });
     if (currentConvId) {
       await saveConversationTurn({
         userId,
@@ -835,17 +901,49 @@ async function processAiCoachChat({
   const currentTurnParts = [];
 
   // Inject authoritative verified database metrics freshly queried just now
-  if (journalContext && (resolvedContext.needsJournal || effectiveIntent === 'JOURNAL_QUERY' || effectiveIntent === 'JOURNAL_COMPARISON' || effectiveIntent === 'TRADING_PSYCHOLOGY')) {
+  if (journalContext && effectiveIntent === 'KNOWLEDGE_RETRIEVAL' && journalContext.passages?.length) {
+    currentTurnParts.push({
+      text: `[VERIFIED PRO-TRADER KNOWLEDGE BASE DOCTRINE - RETRIEVED JUST NOW]:\n${JSON.stringify({
+        retrievedCount: journalContext.retrieved,
+        passages: journalContext.passages.map(p => ({
+          id: p.id,
+          title: p.title,
+          category: p.category,
+          difficulty: p.difficulty,
+          source: p.source,
+          content: p.content,
+          suggestedFollowups: p.suggestedFollowups
+        }))
+      }, null, 2)}\n(CRITICAL INSTRUCTION: Answer systematically like an institutional pro trader using these verified doctrines, exact formulas, execution triggers, invalidations, and fact-vs-hypothesis caveats. Cite "Source: TradeJourn Verified Knowledge Base".)`
+    });
+  } else if (journalContext && (resolvedContext.needsJournal || effectiveIntent === 'JOURNAL_QUERY' || effectiveIntent === 'JOURNAL_COMPARISON' || effectiveIntent === 'TRADING_PSYCHOLOGY' || effectiveIntent === 'TRADE_REVIEW' || effectiveIntent === 'PROP_FIRM_QUERY' || effectiveIntent === 'PLAYBOOK_QUERY' || effectiveIntent === 'STRATEGY_COMPARISON' || effectiveIntent === 'DRAWDOWN_ANALYSIS' || effectiveIntent === 'STATISTICAL_ANALYSIS' || effectiveIntent === 'POSITION_SIZING' || effectiveIntent === 'MACRO_ANALYSIS' || effectiveIntent === 'ECONOMIC_CALENDAR')) {
     currentTurnParts.push({
       text: `[AUTHORITATIVE VERIFIED FRESH DATABASE METRICS - QUERY EXECUTED JUST NOW]:\n${JSON.stringify({
         queryFiltersApplied: resolvedContext.activeFilters,
         freshMetrics: journalContext
       }, null, 2)}\n(CRITICAL INSTRUCTION: Base your financial answer STRICTLY on these fresh metrics. Ignore any conflicting numbers in prior chat messages.)`
     });
+  } else if (!journalContext && !resolvedContext.needsJournal) {
+    const supplementalKnowledge = retrieveKnowledgeDocuments(
+      image ? `${cleanQuestion} fair value gap chart patterns breakout confirmation` : cleanQuestion,
+      { limit: 2, minScore: 6 }
+    );
+    if (supplementalKnowledge.passages?.length) {
+      currentTurnParts.push({
+        text: `[SUPPLEMENTAL VERIFIED PRO-TRADER KNOWLEDGE DOCTRINE]:\n${JSON.stringify({
+          passages: supplementalKnowledge.passages.map(p => ({
+            title: p.title,
+            source: p.source,
+            content: p.content
+          }))
+        }, null, 2)}`
+      });
+    }
   }
 
   // Inject market data snapshot if applicable
   if (marketContext) {
+    const precomputedHumanOutlook = generateStructuredOutlook(marketContext, { language: intentResult.language });
     currentTurnParts.push({
       text: `[FACTUAL REAL-TIME MARKET DATA SNAPSHOT]:\n${JSON.stringify({
         symbol: marketContext.symbol,
@@ -860,8 +958,9 @@ async function processAiCoachChat({
         timeframe: marketContext.timeframe,
         isVerifiedExternal: marketContext.isVerifiedExternal,
         candleCount: marketContext.candles?.length || 0,
-        hasGaps: marketContext.candleIntegrity?.hasGaps || false
-      }, null, 2)}`
+        hasGaps: marketContext.candleIntegrity?.hasGaps || false,
+        computedConciseBrief: precomputedHumanOutlook
+      }, null, 2)}\n(Respond naturally like a human trader in ~7–10 clean lines without dumping raw JSON/enums.)`
     });
   }
 
@@ -886,7 +985,11 @@ async function processAiCoachChat({
         }
       });
       currentTurnParts.push({
-        text: "Please inspect this chart screenshot carefully. Identify the instrument and timeframe if visible, describe key market structure (support, resistance, trends, imbalances), and provide constructive technical feedback."
+        text: `Perform a systematic institutional chart audit on this uploaded chart screenshot (do NOT fabricate numbers or text that are not clearly legible):
+1. Instrument, Timeframe & Structure: State visible symbol, timeframe, swing bias (BOS/CHoCH), and Premium vs Discount equilibrium.
+2. Chart Patterns & Breakout Status: Identify any visible classical or volatility structures (Double/Triple Top/Bottom, Rectangle/Shortfall, Triangles, Wedges, H&S Neckline, Flag/Pennant, NR4, Pipe Bottom, Gaps/Explosion Gap Pivot) — strictly note whether Breakout Confirmation has triggered or not yet occurred.
+3. SMC Liquidity & Imbalances (FVG / OB): Identify annotated or visible Fair Value Gaps (marking Proximal Edge, 50% Consequent Encroachment, Distal Edge / IFVG invalidation), Order Blocks, and Buy/Sell-Side Liquidity targets.
+4. Execution Playbook & Invalidation: Formulate the Primary Scenario (entry trigger e.g. Proximal/CE tap + LTF confirmation or breakout close, strict Stop-Loss / invalidation price, liquidity target & R:R) PLUS the Alternative / Failed Breakout Stop-and-Reverse risk scenario.`
       });
     }
   }

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Search, ChevronLeft, ChevronRight, Trash2, Filter, Eye, ArrowUpDown, X, FileText, Sparkles, Camera, Image as ImageIcon, UploadCloud, Maximize2, LayoutGrid, List, Plus, Download, Edit3, Check, ZoomIn, ZoomOut } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight, Trash2, Filter, Eye, ArrowUpDown, X, FileText, Camera, Image as ImageIcon, UploadCloud, Maximize2, LayoutGrid, List, Plus, Download, Edit3, Check, ZoomIn, ZoomOut } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
@@ -132,7 +132,6 @@ export const TradesTableView = ({
   const [isChartDragging, setIsChartDragging] = useState(false);
   const chartUploadInputRef = useRef(null);
   const detailFileInputRef = useRef(null);
-  const [seeding, setSeeding] = useState(false);
   const [chartZoomScale, setChartZoomScale] = useState(1);
   const [detailZoomScale, setDetailZoomScale] = useState(1);
 
@@ -413,24 +412,6 @@ export const TradesTableView = ({
     fetchTrades();
   }, [page, viewFilter, search, sortBy, order]);
 
-  const handleSeedSampleTrades = async () => {
-    try {
-      setSeeding(true);
-      const res = await api.seedSampleTrades();
-      if (res?.success) {
-        if (Array.isArray(res.trades)) {
-          setMasterTrades(res.trades);
-        }
-        await fetchTrades();
-        if (onTradeDeleted) onTradeDeleted();
-      }
-    } catch (err) {
-      console.error('Failed to seed trades:', err);
-    } finally {
-      setSeeding(false);
-    }
-  };
-
   const fetchTrades = async () => {
     try {
       setLoading(true);
@@ -661,17 +642,7 @@ export const TradesTableView = ({
             <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>Querying MongoDB ledger...</div>
           ) : trades.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-muted)', background: 'var(--bg-card)', borderRadius: '12px', border: '1px solid var(--border-subtle)' }}>
-              <p style={{ margin: 0, fontSize: '0.92rem', color: '#94a3b8', marginBottom: '12px' }}>No trade records match your filter criteria.</p>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={handleSeedSampleTrades}
-                disabled={seeding}
-                style={{ fontSize: '0.82rem', padding: '8px 18px', display: 'inline-flex', alignItems: 'center', gap: '8px', borderRadius: 'var(--radius-sm)' }}
-              >
-                <Sparkles size={15} />
-                <span>{seeding ? 'Seeding Trades...' : 'Seed Realistic Institutional Trades'}</span>
-              </button>
+              <p style={{ margin: 0, fontSize: '0.92rem', color: '#94a3b8' }}>No trade records match your filter criteria.</p>
             </div>
           ) : (
             <div className="gallery-grid">
@@ -859,19 +830,7 @@ export const TradesTableView = ({
               ) : trades.length === 0 ? (
                 <tr>
                   <td colSpan="13" style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-muted)' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px' }}>
-                      <p style={{ margin: 0, fontSize: '0.92rem', color: '#94a3b8' }}>No trade records match your filter criteria.</p>
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        onClick={handleSeedSampleTrades}
-                        disabled={seeding}
-                        style={{ fontSize: '0.82rem', padding: '8px 18px', display: 'inline-flex', alignItems: 'center', gap: '8px', borderRadius: 'var(--radius-sm)' }}
-                      >
-                        <Sparkles size={15} />
-                        <span>{seeding ? 'Seeding Trades...' : 'Seed Realistic Institutional Trades'}</span>
-                      </button>
-                    </div>
+                    <p style={{ margin: 0, fontSize: '0.92rem', color: '#94a3b8' }}>No trade records match your filter criteria.</p>
                   </td>
                 </tr>
               ) : (

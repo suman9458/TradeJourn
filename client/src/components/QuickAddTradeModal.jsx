@@ -16,7 +16,8 @@ import {
   Maximize2,
   Eye,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  ChevronDown
 } from 'lucide-react';
 import { api } from '../services/api';
 import { compressImageFile, processAndUploadChartImage, processAndUploadMultipleImages } from '../utils/imageHelper';
@@ -52,13 +53,16 @@ export const PRESET_INSTRUMENTS = [
   'SOLUSD'
 ];
 
-export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
-  const { currency, symbol, convertFrom } = useCurrency();
-  const todayStr = new Date().toISOString().slice(0, 10);
+const getInitialFormState = () => {
   const now = new Date();
-  const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(Math.round(now.getMinutes() / 15) * 15 % 60).padStart(2, '0')}`;
+  const localYear = now.getFullYear();
+  const localMonth = String(now.getMonth() + 1).padStart(2, '0');
+  const localDay = String(now.getDate()).padStart(2, '0');
+  const todayStr = `${localYear}-${localMonth}-${localDay}`;
+  const roundedMinutes = (Math.round(now.getMinutes() / 15) * 15) % 60;
+  const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(roundedMinutes).padStart(2, '0')}`;
 
-  const [form, setForm] = useState({
+  return {
     tradeName: '',
     date: todayStr,
     time: timeStr,
@@ -80,8 +84,15 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
     mistakes: ['None'],
     notes: '',
     screenshotUrl: '',
-    images: []
-  });
+    images: [],
+    isPropTrade: false
+  };
+};
+
+export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
+  const { currency, symbol, convertFrom } = useCurrency();
+
+  const [form, setForm] = useState(() => getInitialFormState());
 
   const [isOtherInstrument, setIsOtherInstrument] = useState(false);
   const [customInstrument, setCustomInstrument] = useState('');
@@ -92,19 +103,49 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
   const [isPreviewZoomOpen, setIsPreviewZoomOpen] = useState(false);
   const [previewZoomIndex, setPreviewZoomIndex] = useState(0);
   const fileInputRef = useRef(null);
+  const mistakesDropdownRef = useRef(null);
 
+  const [isMistakesDropdownOpen, setIsMistakesDropdownOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  // Sync custom instrument state if form.instrument is not in preset
+  const resetModalState = () => {
+    setForm(getInitialFormState());
+    setIsOtherInstrument(false);
+    setCustomInstrument('');
+    setImageMode('upload');
+    setUrlInput('');
+    setIsDragging(false);
+    setIsCompressing(false);
+    setIsPreviewZoomOpen(false);
+    setPreviewZoomIndex(0);
+    setIsMistakesDropdownOpen(false);
+    setError('');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  // Reset all fields, screenshots, notes, and mistakes every time a new trade modal opens
   useEffect(() => {
     if (isOpen) {
-      if (form.instrument && !PRESET_INSTRUMENTS.includes(form.instrument)) {
-        setIsOtherInstrument(true);
-        setCustomInstrument(form.instrument);
-      }
+      resetModalState();
+    } else {
+      setIsMistakesDropdownOpen(false);
+      setIsPreviewZoomOpen(false);
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isMistakesDropdownOpen) return;
+    const handleClickOutside = (e) => {
+      if (mistakesDropdownRef.current && !mistakesDropdownRef.current.contains(e.target)) {
+        setIsMistakesDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isMistakesDropdownOpen]);
 
   // Paste image directly from clipboard (e.g. TradingView copy screenshot / Snipping tool)
   useEffect(() => {
@@ -371,6 +412,7 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
       setSaving(true);
       const res = await api.createTrade(payload);
       persistLocalOverride(res?.trade);
+      resetModalState();
       if (onTradeSaved) onTradeSaved();
       onClose();
     } catch (err) {
@@ -379,6 +421,7 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
         await api.demoLogin();
         const res = await api.createTrade(payload);
         persistLocalOverride(res?.trade);
+        resetModalState();
         if (onTradeSaved) onTradeSaved();
         onClose();
       } catch (retryErr) {
@@ -797,27 +840,63 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
             </label>
           </div>
 
-          {/* Section 2: Mistakes Checklist */}
+          {/* Section 2: Mistakes Checklist Dropdown */}
           <div>
             <label style={{ marginBottom: '8px' }}>
               <span>Psychological & Execution Mistakes (Check all that occurred)</span>
             </label>
-            <div className="checkbox-grid">
-              {mistakesOptions.map(m => {
-                const isSelected = form.mistakes.includes(m);
+            <div className="mistakes-dropdown" ref={mistakesDropdownRef}>
+              {(() => {
+                const activeMistakes = form.mistakes.filter(m => m !== 'None');
+                const hasMistakes = activeMistakes.length > 0;
                 return (
-                  <label key={m} className="checkbox-pill">
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      onChange={() => handleMistakeToggle(m)}
-                    />
-                    <span style={{ color: isSelected && m !== 'None' ? '#ff6685' : 'inherit', fontWeight: isSelected && m !== 'None' ? '700' : '500' }}>
-                      {m}
+                  <button
+                    type="button"
+                    className={`mistakes-dropdown-trigger ${isMistakesDropdownOpen ? 'open' : ''}`}
+                    onClick={() => setIsMistakesDropdownOpen(prev => !prev)}
+                    aria-expanded={isMistakesDropdownOpen}
+                    aria-haspopup="listbox"
+                  >
+                    <span
+                      className="mistakes-dropdown-value"
+                      style={hasMistakes ? { color: '#ff6685', fontWeight: '700' } : undefined}
+                    >
+                      {hasMistakes ? activeMistakes.join(', ') : 'None'}
                     </span>
-                  </label>
+                    <span className="mistakes-dropdown-right">
+                      {hasMistakes && (
+                        <span className="mistakes-dropdown-count">{activeMistakes.length}</span>
+                      )}
+                      <ChevronDown
+                        size={16}
+                        className={`mistakes-dropdown-chevron ${isMistakesDropdownOpen ? 'open' : ''}`}
+                      />
+                    </span>
+                  </button>
                 );
-              })}
+              })()}
+
+              {isMistakesDropdownOpen && (
+                <div className="mistakes-dropdown-menu" role="listbox" aria-multiselectable="true">
+                  <div className="checkbox-grid">
+                    {mistakesOptions.map(m => {
+                      const isSelected = form.mistakes.includes(m);
+                      return (
+                        <label key={m} className="checkbox-pill">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => handleMistakeToggle(m)}
+                          />
+                          <span style={{ color: isSelected && m !== 'None' ? '#ff6685' : 'inherit', fontWeight: isSelected && m !== 'None' ? '700' : '500' }}>
+                            {m}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 

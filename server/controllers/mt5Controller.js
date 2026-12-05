@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const MT5Account = require('../models/MT5Account');
 const MT5Deal = require('../models/MT5Deal');
 const MT5Position = require('../models/MT5Position');
@@ -220,7 +221,20 @@ exports.reconcileHistory = async (req, res) => {
 exports.getAccounts = async (req, res) => {
   try {
     const userId = req.user._id;
-    const accounts = await MT5Account.find({ userId, isActive: true }).sort({ createdAt: -1 });
+    // Exclude pre-provisioned VPS bridge placeholders until the connector sends its first heartbeat
+    const accounts = await MT5Account.find({
+      userId,
+      isActive: true,
+      $nor: [
+        {
+          connectionMethod: 'vps',
+          serverName: 'MT5 Terminal (Local)',
+          login: 0,
+          lastHeartbeat: null,
+          status: 'standby'
+        }
+      ]
+    }).sort({ createdAt: -1 });
 
     // Check heartbeat stale status
     const timeoutSec = Number(process.env.MT5_HEARTBEAT_TIMEOUT_SEC) || 30;
@@ -505,7 +519,7 @@ exports.getConnectorConfig = async (req, res) => {
     const userId = req.user._id;
     let account = null;
 
-    if (req.params.id) {
+    if (req.params.id && mongoose.Types.ObjectId.isValid(req.params.id)) {
       account = await MT5Account.findOne({ _id: req.params.id, userId }).select('+apiKeyHash');
     }
 
@@ -514,30 +528,60 @@ exports.getConnectorConfig = async (req, res) => {
     }
 
     if (!account) {
+      // Reuse any previously disconnected local bridge placeholder to satisfy unique (userId, serverName, login) index
+      account = await MT5Account.findOne({
+        userId,
+        serverName: 'MT5 Terminal (Local)',
+        login: 0
+      }).select('+apiKeyHash');
+    }
+
+    if (!account) {
       // Provision a dedicated VPS / Desktop connector account for this user
       const apiKeyId = 'mt5_key_' + crypto.randomBytes(8).toString('hex');
       const apiKeyHash = crypto.randomBytes(32).toString('hex');
-      account = await MT5Account.create({
-        userId,
-        serverName: 'MT5 Terminal (Local)',
-        login: 0,
-        accountName: 'Desktop / VPS MT5 Bridge',
-        tradeMode: 'demo',
-        currency: 'USD',
-        leverage: 100,
-        balance: 0,
-        equity: 0,
-        status: 'standby',
-        connectionMethod: 'vps',
-        apiKeyId,
-        apiKeyHash,
-        isActive: true
-      });
+      try {
+        account = await MT5Account.create({
+          userId,
+          serverName: 'MT5 Terminal (Local)',
+          login: 0,
+          accountName: 'Desktop / VPS MT5 Bridge',
+          tradeMode: 'demo',
+          currency: 'USD',
+          leverage: 100,
+          balance: 0,
+          equity: 0,
+          status: 'standby',
+          connectionMethod: 'vps',
+          apiKeyId,
+          apiKeyHash,
+          isActive: true
+        });
+      } catch (createErr) {
+        if (createErr?.code === 11000) {
+          account = await MT5Account.findOne({
+            userId,
+            serverName: 'MT5 Terminal (Local)',
+            login: 0
+          }).select('+apiKeyHash');
+        }
+        if (!account) throw createErr;
+      }
     }
 
+    let needsSave = false;
+    if (!account.isActive) {
+      account.isActive = true;
+      account.status = 'standby';
+      account.connectionMethod = 'vps';
+      needsSave = true;
+    }
     if (!account.apiKeyId || !account.apiKeyHash) {
-      account.apiKeyId = 'mt5_key_' + crypto.randomBytes(8).toString('hex');
+      account.apiKeyId = account.apiKeyId || ('mt5_key_' + crypto.randomBytes(8).toString('hex'));
       account.apiKeyHash = crypto.randomBytes(32).toString('hex');
+      needsSave = true;
+    }
+    if (needsSave) {
       await account.save();
     }
 

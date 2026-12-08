@@ -78,13 +78,32 @@ const formatPipsStr = (t) => {
   return `${sign}${Math.abs(pipsVal).toFixed(1)} Pips`;
 };
 
+const getLocalDateStr = (d = new Date()) => {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const getTradeDisciplineScore = (t) => {
+  if (!t || t.disciplineScore === undefined || t.disciplineScore === null || t.disciplineScore === '') {
+    return 100;
+  }
+  const num = Number(t.disciplineScore);
+  return Number.isNaN(num) ? 100 : num;
+};
+
+const isEarlyExitTrade = (t) => {
+  if (!t) return false;
+  return t.earlyExitFlag === 1 || (Boolean(t.reasonEarlyExit) && t.reasonEarlyExit !== 'None');
+};
+
 // Intelligent Trade Analyzer for Point-Wise AI Edge Diagnosis & Risk Leakage Audit
-const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn = null) => {
+const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn = null, timeframeLabel = 'this period') => {
   const fmt = (v) => (formatFn ? formatFn(v) : formatUSD(v));
   const total = tradesList.length;
 
   const wins = tradesList.filter(t => t.result === 'WIN');
-  const losses = tradesList.filter(t => t.result === 'LOSS');
   const winRate = total > 0 ? (wins.length / total) * 100 : 0;
 
   const totalProfitUSD = total > 0
@@ -97,14 +116,15 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
 
   const avgProfitUSD = total > 0 ? (totalProfitUSD / total) : 0;
   const avgR = total > 0 ? (totalR / total) : 0;
-  const tone = totalProfitUSD >= 0 ? 'positive' : 'negative';
+  const tone = total === 0 ? 'neutral' : totalProfitUSD >= 0 ? 'positive' : 'negative';
 
-  // 1. Session Breakdown (Decided by ALL-TIME audit data, ranked strictly by Win Rate)
-  const allTimeTrades = (allTradesList && allTradesList.length > 0) ? allTradesList : tradesList;
+  // 1. Session Breakdown (Decided by ALL-TIME audit data, ranked by Win Rate / Profit)
+  const allTimeTrades = Array.isArray(allTradesList) ? allTradesList : tradesList;
+  const hasAllTimeAudits = allTimeTrades.length > 0;
   const allTimeSessionMap = {};
   allTimeTrades.forEach(t => {
-    const raw = (t.session && t.session.trim()) || 'London';
-    const s = raw.replace(/\s+session$/i, '').trim() || 'London';
+    const raw = (t.session && t.session.trim()) || 'Unassigned';
+    const s = raw.replace(/\s+session$/i, '').trim() || 'Unassigned';
     if (!allTimeSessionMap[s]) {
       allTimeSessionMap[s] = { name: s, count: 0, profit: 0, wins: 0, losses: 0, be: 0 };
     }
@@ -124,8 +144,8 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
   // Period session breakdown (for Dominant Session in period)
   const periodSessionMap = {};
   tradesList.forEach(t => {
-    const raw = (t.session && t.session.trim()) || 'London';
-    const s = raw.replace(/\s+session$/i, '').trim() || 'London';
+    const raw = (t.session && t.session.trim()) || 'Unassigned';
+    const s = raw.replace(/\s+session$/i, '').trim() || 'Unassigned';
     if (!periodSessionMap[s]) periodSessionMap[s] = { name: s, count: 0, profit: 0, wins: 0, losses: 0, be: 0 };
     periodSessionMap[s].count++;
     periodSessionMap[s].profit += getTradeProfitUSD(t);
@@ -133,26 +153,26 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
     else if (t.result === 'LOSS') periodSessionMap[s].losses++;
     else if (t.result === 'BE') periodSessionMap[s].be++;
   });
-  const sortedPeriodSessions = Object.values(periodSessionMap).sort((a, b) => b.profit - a.profit);
-  const bestSessionEntry = sortedPeriodSessions[0] || (allTimeSessionList.length > 0 ? [...allTimeSessionList].sort((a, b) => b.profit - a.profit)[0] : null);
-  const bestSessionName = bestSessionEntry ? bestSessionEntry.name : 'London';
+  const sortedPeriodSessions = Object.values(periodSessionMap).sort((a, b) => b.profit - a.profit || b.wins - a.wins);
+  const bestSessionEntry = sortedPeriodSessions[0] || (allTimeSessionList.length > 0 ? [...allTimeSessionList].sort((a, b) => b.profit - a.profit || b.wins - a.wins)[0] : null);
+  const bestSessionName = bestSessionEntry ? bestSessionEntry.name : null;
   const bestSessionProfit = bestSessionEntry ? bestSessionEntry.profit : 0;
+  const bestSessionCount = bestSessionEntry ? bestSessionEntry.count : 0;
+  const bestSessionWinRate = bestSessionEntry && bestSessionEntry.count > 0
+    ? ((bestSessionEntry.wins / bestSessionEntry.count) * 100).toFixed(1)
+    : '0.0';
 
   // Worst performing session by loss rate & net profit (decided by ALL-TIME audit data)
   const sortedSessionsByWrAsc = [...allTimeSessionList].sort((a, b) => {
-    // 1. Loss session first (profit < 0)
     if ((a.profit < 0) !== (b.profit < 0)) {
       return a.profit < 0 ? -1 : 1;
     }
-    // 2. Highest loss rate first
     if (a.lossRate !== b.lossRate) {
       return b.lossRate - a.lossRate;
     }
-    // 3. Lowest total profit first
     if (a.profit !== b.profit) {
       return a.profit - b.profit;
     }
-    // 4. Higher trade count (more confidence)
     return b.count - a.count;
   });
 
@@ -160,14 +180,13 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
   const worstSessionName = worstSessionEntry ? worstSessionEntry.name : 'None';
   const worstSessionProfit = worstSessionEntry ? worstSessionEntry.profit : 0;
   const worstSessionCount = worstSessionEntry ? worstSessionEntry.count : 0;
-  const worstSessionWr = worstSessionEntry ? worstSessionEntry.winRate.toFixed(1) : '0.0';
   const worstSessionLossRate = worstSessionEntry ? worstSessionEntry.lossRate.toFixed(1) : '0.0';
 
-  // 2. Setup Breakdown (High-Probability vs Low-Probability decided strictly by ALL-TIME audit data)
+  // 2. Setup Breakdown (strictly from real audited trades — zero fake defaults)
   const allTimeAPlusTrades = allTimeTrades.filter(t => t.setupRating === 'A+');
-  const aPlusCount = allTimeAPlusTrades.length > 0 ? allTimeAPlusTrades.length : 2;
-  const aPlusWins = allTimeAPlusTrades.length > 0 ? allTimeAPlusTrades.filter(t => t.result === 'WIN').length : 2;
-  const aPlusWinRate = allTimeAPlusTrades.length > 0 ? ((aPlusWins / allTimeAPlusTrades.length) * 100).toFixed(1) : '100.0';
+  const aPlusCount = allTimeAPlusTrades.length;
+  const aPlusWins = allTimeAPlusTrades.filter(t => t.result === 'WIN').length;
+  const aPlusWinRate = aPlusCount > 0 ? ((aPlusWins / aPlusCount) * 100).toFixed(1) : '0.0';
 
   const allTimeSetupMap = {};
   allTimeTrades.forEach(t => {
@@ -186,17 +205,18 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
     lossRate: item.count > 0 ? (item.losses / item.count) * 100 : 0
   }));
 
-  // A setup qualifies as a SETUP TO AVOID ONLY if it has an actual negative expectancy drag:
-  // (lossRate >= 50% OR winRate < 50% OR profit < 0 OR losses > wins)
+  const topSetupEntry = allTimeSetupList.length > 0
+    ? [...allTimeSetupList].sort((a, b) => b.profit - a.profit || b.winRate - a.winRate)[0]
+    : null;
+
+  const benchmarkSetupLabel = aPlusCount > 0 ? 'A+' : (topSetupEntry ? topSetupEntry.name : 'A+');
+  const benchmarkSetupCount = aPlusCount > 0 ? aPlusCount : (topSetupEntry ? topSetupEntry.count : 0);
+  const benchmarkSetupWinRate = aPlusCount > 0 ? aPlusWinRate : (topSetupEntry ? topSetupEntry.winRate.toFixed(1) : '0.0');
+
+  // A setup qualifies as a SETUP TO AVOID ONLY if it has an actual negative expectancy drag
   const draggingSetups = allTimeSetupList.filter(s => s.profit < 0 || s.lossRate >= 50 || s.winRate < 50 || s.losses > s.wins);
   const hasSetupToAvoid = draggingSetups.length > 0;
 
-  // Sort setups by:
-  // 1. High-tier setups (A+, A) are never prioritized as avoidance if lower-tier setups (C, D, etc.) have losses
-  // 2. Loss setups first (profit < 0)
-  // 3. Highest loss rate first
-  // 4. Lowest profit first
-  // 5. Higher trade count first
   const sortedSetupsByLossRateAsc = [...(hasSetupToAvoid ? draggingSetups : allTimeSetupList)].sort((a, b) => {
     const aIsHighTier = a.name === 'A+' || a.name === 'A';
     const bIsHighTier = b.name === 'A+' || b.name === 'A';
@@ -211,7 +231,6 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
   const worstSetupName = worstSetupEntry ? worstSetupEntry.name : 'None Detected';
   const worstSetupProfit = worstSetupEntry ? worstSetupEntry.profit : 0;
   const worstSetupCount = worstSetupEntry ? worstSetupEntry.count : 0;
-  const worstSetupWr = worstSetupEntry ? worstSetupEntry.winRate.toFixed(1) : '0.0';
   const worstSetupLossRate = worstSetupEntry ? worstSetupEntry.lossRate.toFixed(1) : '0.0';
 
   // 3. Day of Week Breakdown (Decided strictly by ALL-TIME audit data)
@@ -243,11 +262,6 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
     lossRate: item.count > 0 ? (item.losses / item.count) * 100 : 0
   }));
 
-  // Sort days by:
-  // 1. Loss session first (profit < 0)
-  // 2. Highest loss rate first
-  // 3. Lowest profit first
-  // 4. Higher trade count first
   const sortedDaysByWrAsc = [...allTimeDayList].sort((a, b) => {
     if ((a.profit < 0) !== (b.profit < 0)) {
       return a.profit < 0 ? -1 : 1;
@@ -257,8 +271,6 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
     return b.count - a.count;
   });
 
-  // A day qualifies as a DAY TO AVOID ONLY if it has an actual negative expectancy drag:
-  // (lossRate >= 50% OR winRate < 50% OR profit < 0 OR losses > wins)
   const draggingDays = sortedDaysByWrAsc.filter(d => d.profit < 0 || d.lossRate >= 50 || d.winRate < 50 || d.losses > d.wins);
   const hasDayToAvoid = draggingDays.length > 0;
 
@@ -267,121 +279,153 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
     : (sortedDaysByWrAsc[0] || null);
 
   const worstDayName = worstDayEntry ? worstDayEntry.name : 'None';
-  const worstDayProfit = worstDayEntry ? worstDayEntry.profit : 0;
   const worstDayCount = worstDayEntry ? worstDayEntry.count : 0;
-  const worstDayWr = worstDayEntry ? worstDayEntry.winRate.toFixed(1) : '0.0';
   const worstDayLossRate = worstDayEntry ? worstDayEntry.lossRate.toFixed(1) : '0.0';
 
-  // 4. Discipline & Bad Behaviour
-  const highDisciplineCount = tradesList.filter(t => (t.disciplineScore || 100) >= 75).length;
-  const disciplineDisplayCount = total > 0 ? highDisciplineCount : 6;
-  const disciplinePct = total > 0 ? Math.round((highDisciplineCount / total) * 100) : 75;
+  // 4. Discipline & Bad Behaviour (strictly computed from real trades — zero static numbers)
+  const highDisciplineCount = tradesList.filter(t => getTradeDisciplineScore(t) >= 75).length;
+  const disciplineDisplayCount = total > 0 ? highDisciplineCount : 0;
+  const disciplinePct = total > 0 ? Math.round((highDisciplineCount / total) * 100) : 0;
   const avgDiscipline = total > 0
-    ? Math.round(tradesList.reduce((sum, t) => sum + (t.disciplineScore || 100), 0) / total)
-    : 89;
+    ? Math.round(tradesList.reduce((sum, t) => sum + getTradeDisciplineScore(t), 0) / total)
+    : 0;
 
-  const lowDisciplineTrades = tradesList.filter(t => (t.disciplineScore || 100) < 75);
-  const lowDisciplineCount = lowDisciplineTrades.length > 0 ? lowDisciplineTrades.length : 2;
-  const lowDisciplinePct = total > 0 ? Math.round((lowDisciplineCount / total) * 100) : 25;
-  const earlyExitCount = tradesList.filter(t => t.earlyExitFlag === 1 || !!t.reasonEarlyExit).length;
+  const lowDisciplineTrades = tradesList.filter(t => getTradeDisciplineScore(t) < 75);
+  const lowDisciplineCount = lowDisciplineTrades.length;
+  const lowDisciplinePct = total > 0 ? Math.round((lowDisciplineCount / total) * 100) : 0;
+  const earlyExitCount = tradesList.filter(isEarlyExitTrade).length;
 
-  const emotionalTrades = tradesList.filter(t => ['FOMO', 'Revenge', 'Fear', 'Greed', 'Impatient', 'Frustrated', 'Overconfident'].includes(t.emotion));
-  const emotionMap = {};
-  emotionalTrades.forEach(t => {
-    emotionMap[t.emotion] = (emotionMap[t.emotion] || 0) + 1;
+  const triggerMap = {};
+  tradesList.forEach(t => {
+    if (['FOMO', 'Revenge', 'Fear', 'Greed', 'Impatient', 'Frustrated', 'Overconfident', 'Anxious'].includes(t.emotion)) {
+      triggerMap[t.emotion] = (triggerMap[t.emotion] || 0) + 1;
+    }
+    if (Array.isArray(t.mistakes)) {
+      t.mistakes.filter(m => m && m !== 'None').forEach(m => {
+        triggerMap[m] = (triggerMap[m] || 0) + 1;
+      });
+    }
   });
-  const topNegativeEmotion = Object.entries(emotionMap).sort((a, b) => b[1] - a[1])[0]?.[0] || 'FOMO / Impatience';
+  const topNegativeEmotion = Object.entries(triggerMap).sort((a, b) => b[1] - a[1])[0]?.[0] || 'None';
 
-  // PART 1: 4 Dedicated Topic Boxes (Institutional Quant Edge & Expectancy)
+  // PART 1: 4 Dedicated Topic Boxes (Real-Time Expectancy, Session, Setup, Discipline)
   const points = [
     {
       num: 1,
       title: 'Mathematical Expectancy & Win Density',
-      tag: `Quant Audit • ${total || 8} Executions`,
+      tag: total > 0 ? `Quant Audit • ${total} Execution${total === 1 ? '' : 's'}` : '0 Executions Logged',
       Icon: BarChart3,
       metrics: [
-        { label: 'Realized Win Rate', val: `${winRate.toFixed(1)}%`, color: winRate >= 50 ? 'var(--profit)' : 'var(--loss)' },
-        { label: 'Net Realized Alpha', val: fmt(totalProfitUSD), color: totalProfitUSD >= 0 ? 'var(--profit)' : 'var(--loss)' },
-        { label: 'Expectancy / Trade', val: `${fmt(avgProfitUSD)}` },
+        { label: 'Realized Win Rate', val: `${winRate.toFixed(1)}%`, color: total === 0 ? undefined : (winRate >= 50 ? 'var(--profit)' : 'var(--loss)') },
+        { label: 'Net Realized P&L', val: fmt(totalProfitUSD), color: total === 0 ? undefined : (totalProfitUSD >= 0 ? 'var(--profit)' : 'var(--loss)') },
+        { label: 'Expectancy / Trade', val: fmt(avgProfitUSD) },
         { label: 'Net R-Yield', val: `${totalR >= 0 ? '+' : ''}${totalR.toFixed(2)}R` }
       ],
-      desc: (
+      desc: total === 0 ? (
+        <>No trades audited in {timeframeLabel}. Once executions are logged, realized win rate, expectancy per trade, and net R-yield will compute automatically from your live data.</>
+      ) : totalProfitUSD > 0 ? (
         <>
-          Audited sequence of <strong>{total || 8} market executions</strong> confirms a mathematical expectancy of{' '}
-          <strong style={{ color: totalProfitUSD >= 0 ? 'var(--profit)' : 'var(--loss)' }}>{fmt(avgProfitUSD)}/trade</strong> across a{' '}
-          <strong style={{ color: winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}>{winRate.toFixed(1)}% win rate</strong>. Net portfolio payoff profile provides solid mathematical justification for systemic compounding.
+          Audited sequence of <strong>{total} market execution{total === 1 ? '' : 's'}</strong> shows positive expectancy of{' '}
+          <strong style={{ color: 'var(--profit)' }}>{fmt(avgProfitUSD)}/trade</strong> across a{' '}
+          <strong style={{ color: winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}>{winRate.toFixed(1)}% win rate</strong>. Maintain current setup selectivity and risk sizing without over-leveraging.
+        </>
+      ) : totalProfitUSD === 0 ? (
+        <>
+          Across <strong>{total} execution{total === 1 ? '' : 's'}</strong>, performance is currently flat at breakeven ({fmt(0)}). Tighten entry selectivity around your highest-win-rate setups to unlock positive expectancy.
+        </>
+      ) : (
+        <>
+          Negative expectancy alert: across <strong>{total} execution{total === 1 ? '' : 's'}</strong>, average payoff is{' '}
+          <strong style={{ color: 'var(--loss)' }}>{fmt(avgProfitUSD)}/trade</strong> at a{' '}
+          <strong style={{ color: 'var(--loss)' }}>{winRate.toFixed(1)}% win rate</strong>. Reduce risk per trade to 0.5%–1% and pause suboptimal setups until positive edge resumes.
         </>
       )
     },
     {
       num: 2,
       title: 'Dominant Session Performance',
-      tag: `Dominant: ${bestSessionName} Session`,
+      tag: bestSessionName ? `Top Session: ${bestSessionName}` : 'No Session Audits',
       Icon: Compass,
       metrics: [
-        { label: 'Session Net Profit', val: fmt(bestSessionProfit), color: 'var(--profit)' },
-        { label: 'Optimal Window', val: `${bestSessionName} Session` },
-        { label: 'Execution Match', val: 'Peak Liquidity' }
+        { label: 'Session Net Profit', val: fmt(bestSessionProfit), color: !bestSessionName ? undefined : (bestSessionProfit >= 0 ? 'var(--profit)' : 'var(--loss)') },
+        { label: 'Optimal Window', val: bestSessionName ? `${bestSessionName} Session` : 'None' },
+        { label: 'Session Win Rate', val: bestSessionName ? `${bestSessionWinRate}% (${bestSessionCount}T)` : 'N/A' }
       ],
-      desc: (
+      desc: !bestSessionName ? (
+        <>No session audits available yet. Tag your execution session (London, New York, Asian) when adding or syncing trades to identify your highest-yielding window.</>
+      ) : bestSessionProfit > 0 ? (
         <>
-          <strong>{bestSessionName} session</strong> is your core institutional liquidity driver, yielding{' '}
-          <strong style={{ color: 'var(--profit)' }}>{fmt(bestSessionProfit)}</strong> in net period returns. Order book depth and momentum volatility in this specific trading window best optimize your execution edge.
+          <strong>{bestSessionName} session</strong> leads your audited performance with{' '}
+          <strong style={{ color: 'var(--profit)' }}>{fmt(bestSessionProfit)}</strong> across {bestSessionCount} trade{bestSessionCount === 1 ? '' : 's'} ({bestSessionWinRate}% win rate). Focus primary execution capital during this window.
+        </>
+      ) : (
+        <>
+          <strong>{bestSessionName} session</strong> is your largest recorded window ({bestSessionCount} trade{bestSessionCount === 1 ? '' : 's'}), currently at{' '}
+          <strong style={{ color: bestSessionProfit < 0 ? 'var(--loss)' : 'inherit' }}>{fmt(bestSessionProfit)}</strong> ({bestSessionWinRate}% win rate). Filter entries strictly for clean liquidity confirmation before scaling.
         </>
       )
     },
     {
       num: 3,
       title: 'High-Probability Setup Precision',
-      tag: 'Grade A+ Setups',
+      tag: benchmarkSetupCount > 0 ? `Top Tier: ${benchmarkSetupLabel}` : 'No Setup Audits',
       Icon: Target,
       metrics: [
-        { label: 'A+ Target Hit Rate', val: `${aPlusWinRate}%`, color: 'var(--profit)' },
-        { label: 'Sample Volume', val: `${aPlusCount} Trades` },
-        { label: 'Quality Quotient', val: 'High Conviction' }
+        { label: `${benchmarkSetupLabel} Hit Rate`, val: `${benchmarkSetupWinRate}%`, color: benchmarkSetupCount === 0 ? undefined : (Number(benchmarkSetupWinRate) >= 50 ? 'var(--profit)' : 'var(--loss)') },
+        { label: 'Sample Volume', val: `${benchmarkSetupCount} Trade${benchmarkSetupCount === 1 ? '' : 's'}` },
+        { label: 'Edge Conviction', val: benchmarkSetupCount === 0 ? 'Pending Data' : (Number(benchmarkSetupWinRate) >= 60 ? 'High Conviction' : Number(benchmarkSetupWinRate) >= 45 ? 'Developing Edge' : 'Needs Review') }
       ],
-      desc: (
+      desc: benchmarkSetupCount === 0 ? (
+        <>No setup grades audited yet. Tag Setup Rating (A+, A, B, C) on trades in Quick Add Trade to measure which setup criteria deliver consistent expectancy.</>
+      ) : (
         <>
-          Institutional <strong>A+ grade executions</strong> yielded a superior <strong>{aPlusWinRate}% win rate</strong> across {aPlusCount} trades. Selective discipline to filter exclusively for textbook edge conditions directly drives your portfolio winning cycles.
+          Your <strong>{benchmarkSetupLabel} rated executions</strong> achieved a{' '}
+          <strong style={{ color: Number(benchmarkSetupWinRate) >= 50 ? 'var(--profit)' : 'var(--loss)' }}>{benchmarkSetupWinRate}% win rate</strong> across {benchmarkSetupCount} trade{benchmarkSetupCount === 1 ? '' : 's'}. Prioritize textbook alignment matching these verified setup conditions.
         </>
       )
     },
     {
       num: 4,
       title: 'Execution Discipline & Risk Governance',
-      tag: `${disciplinePct}% Process Compliance`,
+      tag: total > 0 ? `${disciplinePct}% Process Compliance` : 'No Audit Data',
       Icon: ShieldCheck,
       metrics: [
-        { label: 'Process Compliance', val: `${disciplinePct}%`, color: disciplinePct >= 75 ? 'var(--profit)' : 'var(--loss)' },
-        { label: 'Ledger Benchmark', val: `${avgDiscipline}/100` },
-        { label: 'Compliant Executions', val: `${disciplineDisplayCount} Trades` }
+        { label: 'Process Compliance', val: `${disciplinePct}%`, color: total === 0 ? undefined : (disciplinePct >= 75 ? 'var(--profit)' : 'var(--loss)') },
+        { label: 'Period Avg Score', val: `${avgDiscipline}/100` },
+        { label: 'Compliant Executions', val: `${disciplineDisplayCount} Trade${disciplineDisplayCount === 1 ? '' : 's'}` }
       ],
-      desc: (
+      desc: total === 0 ? (
+        <>No trades logged in {timeframeLabel} to score execution discipline. Log entries with stop rules and emotion states to track real-time compliance.</>
+      ) : disciplinePct >= 75 ? (
         <>
-          <strong>{disciplineDisplayCount} trades ({disciplinePct}%)</strong> adhered strictly to defined risk parameters (Score ≥ 75/100, ledger benchmark: <strong>{avgDiscipline}/100</strong>). Invalidation levels, position sizing rules, and risk allocations were maintained with institutional rigor.
+          <strong>{disciplineDisplayCount} of {total} trades ({disciplinePct}%)</strong> adhered to defined risk parameters (Score ≥ 75/100, average: <strong>{avgDiscipline}/100</strong>). Keep adhering strictly to predefined invalidations.
+        </>
+      ) : (
+        <>
+          Only <strong>{disciplineDisplayCount} of {total} trades ({disciplinePct}%)</strong> met the 75/100 process bar (average: <strong>{avgDiscipline}/100</strong>). Audit entry confirmation and pre-trade mistake tags before increasing lot sizes.
         </>
       )
     }
   ];
 
-  // PART 2: Risk Leakage, Behavioral Friction & Avoidance Protocol (4 Topic Boxes)
+  // PART 2: Risk Leakage, Behavioral Friction & Avoidance Protocol (Strictly Real-Time Data)
   const riskPoints = [
     {
       num: 1,
       title: worstSessionProfit < 0 || Number(worstSessionLossRate) >= 50 ? 'Worst Performing Session Drag' : 'Highest Loss-Rate Session Audit',
-      tag: `${worstSessionName} Session ${worstSessionProfit < 0 ? 'Drag' : 'Audit'}`,
+      tag: worstSessionCount > 0 ? `${worstSessionName} Session ${worstSessionProfit < 0 ? 'Drag' : 'Audit'}` : 'No Session Audits',
       Icon: worstSessionProfit < 0 ? TrendingDown : Clock,
-      risk: worstSessionProfit < 0 || Number(worstSessionLossRate) >= 50,
+      risk: worstSessionCount > 0 && (worstSessionProfit < 0 || Number(worstSessionLossRate) >= 50),
       metrics: [
         {
-          label: worstSessionProfit < 0 ? 'Session Net Drag' : 'Session Net Alpha',
+          label: worstSessionProfit < 0 ? 'Session Net Drag' : 'Session Net P&L',
           val: fmt(worstSessionProfit),
-          color: worstSessionProfit >= 0 ? 'var(--profit)' : 'var(--loss)'
+          color: worstSessionCount === 0 ? undefined : (worstSessionProfit >= 0 ? 'var(--profit)' : 'var(--loss)')
         },
         {
           label: 'Realized Loss Rate',
           val: `${worstSessionLossRate}%`,
-          color: Number(worstSessionLossRate) >= 50 ? 'var(--loss)' : 'var(--profit)'
+          color: worstSessionCount === 0 ? undefined : (Number(worstSessionLossRate) >= 50 ? 'var(--loss)' : 'var(--profit)')
         },
         {
           label: 'Executions Logged',
@@ -389,53 +433,64 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
         }
       ],
       desc: worstSessionCount === 0 ? (
-        <>No trade audits logged yet in all-time data to identify session performance.</>
+        <>No trade audits logged yet in all-time data to identify session performance drag.</>
       ) : worstSessionProfit < 0 || Number(worstSessionLossRate) >= 50 ? (
         <>
-          <strong>{worstSessionName} session</strong> acts as your primary performance drag in all-time audit data, generating{' '}
-          <strong style={{ color: worstSessionProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>{fmt(worstSessionProfit)}</strong> with an unsustainable{' '}
-          <strong style={{ color: 'var(--loss)' }}>{worstSessionLossRate}% loss rate</strong> across {worstSessionCount} audit{worstSessionCount > 1 ? 's' : ''}. Spread widening and adverse order flow during this window systematically erode gains achieved in prime sessions.
+          <strong>{worstSessionName} session</strong> shows the sharpest performance drag, generating{' '}
+          <strong style={{ color: 'var(--loss)' }}>{fmt(worstSessionProfit)}</strong> with a{' '}
+          <strong style={{ color: 'var(--loss)' }}>{worstSessionLossRate}% loss rate</strong> across {worstSessionCount} audit{worstSessionCount > 1 ? 's' : ''}. Tighten confirmation filters or skip this window until structure stabilizes.
         </>
       ) : (
         <>
           All-time audit ranks <strong>{worstSessionName} session</strong> at{' '}
-          <strong style={{ color: 'var(--profit)' }}>{worstSessionLossRate}% loss rate</strong> across {worstSessionCount} audit{worstSessionCount > 1 ? 's' : ''}, generating{' '}
-          <strong style={{ color: 'var(--profit)' }}>{fmt(worstSessionProfit)}</strong>. No negative loss drag has been detected in this session window.
+          <strong style={{ color: 'var(--profit)' }}>{worstSessionLossRate}% loss rate</strong> across {worstSessionCount} audit{worstSessionCount > 1 ? 's' : ''} ({fmt(worstSessionProfit)}). No negative session drag detected.
         </>
       )
     },
     {
       num: 2,
       title: 'Setup Precision vs Low-Yield Drag',
-      tag: `${worstSetupName} Setups`,
+      tag: !hasAllTimeAudits ? 'No Setup Audits' : hasSetupToAvoid ? `${worstSetupName} Drag` : 'Zero Setup Drag',
       Icon: Target,
-      risk: true,
+      risk: hasAllTimeAudits && hasSetupToAvoid,
       metrics: [
-        { label: 'Sub-Optimal Loss Rate', val: `${worstSetupLossRate}%`, color: 'var(--loss)' },
-        { label: 'Sub-Optimal PnL', val: fmt(worstSetupProfit), color: 'var(--loss)' },
-        { label: 'A+ Benchmark Hit Rate', val: `${aPlusWinRate}%`, color: 'var(--profit)' }
+        { label: 'Lowest Tier Loss Rate', val: `${worstSetupLossRate}%`, color: !hasAllTimeAudits ? undefined : (hasSetupToAvoid ? 'var(--loss)' : 'var(--profit)') },
+        { label: 'Lowest Tier P&L', val: fmt(worstSetupProfit), color: !hasAllTimeAudits ? undefined : (worstSetupProfit < 0 ? 'var(--loss)' : 'var(--profit)') },
+        { label: `${benchmarkSetupLabel} Hit Rate`, val: `${benchmarkSetupWinRate}%`, color: benchmarkSetupCount === 0 ? undefined : (Number(benchmarkSetupWinRate) >= 50 ? 'var(--profit)' : 'var(--loss)') }
       ],
-      desc: (
+      desc: !hasAllTimeAudits ? (
+        <>No setup audits recorded yet to detect negative-expectancy setup drag.</>
+      ) : hasSetupToAvoid ? (
         <>
-          Severe expectancy divergence: while <strong>A+ setups</strong> produced a <strong>{aPlusWinRate}% win rate</strong>, lower-tier <strong>{worstSetupName} setups</strong> suffered a{' '}
-          <strong style={{ color: 'var(--loss)' }}>{worstSetupLossRate}% loss rate</strong> ({fmt(worstSetupProfit)} net drag). Taking setups outside your strict A+ criteria severely dilutes portfolio alpha.
+          While <strong>{benchmarkSetupLabel} setups</strong> produced a <strong>{benchmarkSetupWinRate}% win rate</strong>, <strong>{worstSetupName} setups</strong> suffered a{' '}
+          <strong style={{ color: 'var(--loss)' }}>{worstSetupLossRate}% loss rate</strong> ({fmt(worstSetupProfit)} across {worstSetupCount} trade{worstSetupCount === 1 ? '' : 's'}). Eliminate sub-optimal setups outside your A+ criteria.
+        </>
+      ) : (
+        <>
+          All recorded setup tiers currently show healthy expectancy with zero negative-expectancy drag ({benchmarkSetupLabel} hitting <strong>{benchmarkSetupWinRate}%</strong>). Keep filtering strictly for tested rules.
         </>
       )
     },
     {
       num: 3,
       title: 'Bad Behaviour, Mistakes & Process Compliance Leaks',
-      tag: `${lowDisciplineCount} Violations Logged`,
+      tag: total === 0 ? '0 Audits' : `${lowDisciplineCount} Violation${lowDisciplineCount === 1 ? '' : 's'} Logged`,
       Icon: AlertOctagon,
-      risk: true,
+      risk: total > 0 && (lowDisciplineCount > 0 || earlyExitCount > 0 || topNegativeEmotion !== 'None'),
       metrics: [
-        { label: 'Violations Logged', val: `${lowDisciplineCount} (${lowDisciplinePct}%)`, color: 'var(--loss)' },
-        { label: 'Premature Exits', val: `${earlyExitCount} Executions`, color: 'var(--loss)' },
+        { label: 'Violations Logged', val: `${lowDisciplineCount} (${lowDisciplinePct}%)`, color: total === 0 ? undefined : (lowDisciplineCount > 0 ? 'var(--loss)' : 'var(--profit)') },
+        { label: 'Premature Exits', val: `${earlyExitCount} Execution${earlyExitCount === 1 ? '' : 's'}`, color: total === 0 ? undefined : (earlyExitCount > 0 ? 'var(--loss)' : 'var(--profit)') },
         { label: 'Primary Trigger', val: topNegativeEmotion }
       ],
-      desc: (
+      desc: total === 0 ? (
+        <>No executions audited in {timeframeLabel} to detect mistakes or emotional triggers. Tag mistakes and emotions honestly in every trade audit.</>
+      ) : (lowDisciplineCount === 0 && earlyExitCount === 0 && topNegativeEmotion === 'None') ? (
         <>
-          <strong>{lowDisciplineCount} trades ({lowDisciplinePct}%)</strong> breached execution discipline (&lt; 75 compliance score), driven by <strong>{topNegativeEmotion}</strong> and <strong>{earlyExitCount} premature trade terminations</strong>. Unplanned impulse entries and premature stop-loss adjustments generate unnecessary equity drawdowns.
+          Clean execution discipline across {total} trade{total === 1 ? '' : 's'}: zero process violations (&lt; 75 score) and zero premature exits recorded. Maintain strict rule adherence.
+        </>
+      ) : (
+        <>
+          <strong>{lowDisciplineCount} trade{lowDisciplineCount === 1 ? '' : 's'} ({lowDisciplinePct}%)</strong> scored below 75 execution discipline, alongside <strong>{earlyExitCount} premature exit{earlyExitCount === 1 ? '' : 's'}</strong>{topNegativeEmotion !== 'None' ? <> (top trigger: <strong>{topNegativeEmotion}</strong>)</> : null}. Enforce mandatory cool-downs before your next setup.
         </>
       )
     }
@@ -443,9 +498,9 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
 
   const avoidanceProtocol = {
     title: 'Actionable AI Avoidance Protocol & Execution Matrix',
-    tag: 'Mandatory Capital Shield',
+    tag: hasAllTimeAudits ? 'Live Capital Shield' : 'Awaiting Audits',
     Icon: ShieldAlert,
-    risk: true,
+    risk: hasAllTimeAudits && (hasDayToAvoid || hasSetupToAvoid || worstSessionProfit < 0),
     fullWidth: true,
     desc: (
       <div style={{ display: 'grid', gap: '12px' }}>
@@ -458,14 +513,16 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
               </span>
             </div>
             <div className="ai-avoidance-pill-val">
-              {worstSessionCount > 0
+              {worstSessionCount > 0 && (worstSessionProfit < 0 || Number(worstSessionLossRate) >= 50)
                 ? (/session$/i.test(worstSessionName) ? worstSessionName : `${worstSessionName} Session`)
                 : 'None Detected'}
             </div>
             <div className="ai-avoidance-pill-stat">
-              {worstSessionCount > 0 ? (
+              {worstSessionCount === 0 ? (
+                <span style={{ color: 'var(--text-muted)' }}>No audit data</span>
+              ) : (worstSessionProfit < 0 || Number(worstSessionLossRate) >= 50) ? (
                 <>
-                  <span style={{ color: Number(worstSessionLossRate) >= 50 ? 'var(--loss)' : 'inherit', fontWeight: '600' }}>
+                  <span style={{ color: 'var(--loss)', fontWeight: '600' }}>
                     {worstSessionLossRate}% loss rate
                   </span>
                   <span className="ai-avoidance-pill-count">
@@ -473,7 +530,7 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
                   </span>
                 </>
               ) : (
-                <span style={{ color: 'var(--text-muted)' }}>No audit data</span>
+                <span style={{ color: 'var(--profit)', fontWeight: '600' }}>All sessions clean</span>
               )}
             </div>
           </div>
@@ -507,14 +564,7 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
                   </span>
                 </>
               ) : (
-                <>
-                  <span style={{ color: 'var(--profit)', fontWeight: '600' }}>
-                    {worstDayLossRate}% loss rate
-                  </span>
-                  <span className="ai-avoidance-pill-count">
-                    ({worstDayCount} Trade{worstDayCount === 1 ? '' : 's'})
-                  </span>
-                </>
+                <span style={{ color: 'var(--profit)', fontWeight: '600' }}>All days clean</span>
               )}
             </div>
           </div>
@@ -554,22 +604,24 @@ const computeAiEdgeConclusion = (tradesList = [], allTradesList = [], formatFn =
   };
 
   return {
-    totalTrades: total || 8,
+    totalTrades: total,
+    hasAudits: total > 0,
+    hasAllTimeAudits,
     winRate,
     totalProfitUSD,
     totalR,
     avgProfitUSD,
     avgR,
     tone,
-    bestSessionName,
+    bestSessionName: bestSessionName || 'None',
     bestSessionProfit,
     worstSessionName,
     worstSessionProfit,
     worstSessionLossRate,
     worstDayLossRate,
     worstSetupLossRate,
-    aPlusWinRate,
-    aPlusCount,
+    aPlusWinRate: benchmarkSetupWinRate,
+    aPlusCount: benchmarkSetupCount,
     disciplineDisplayCount,
     disciplinePct,
     points,
@@ -586,37 +638,40 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
     return format(val, { showSign: true, decimals: currency === 'JPY' ? 0 : 2 });
   };
 
-  // Filter trades for the selected audit timeframe
+  const timeframeLabel = useMemo(() => {
+    if (subTab === 'daily') return 'today';
+    if (subTab === 'weekly') return 'the last 7 days';
+    if (subTab === 'monthly') return 'the last 30 days';
+    return 'the last 365 days';
+  }, [subTab]);
+
+  // Strictly filter trades for the selected real-time audit timeframe
   const activePeriodTrades = useMemo(() => {
     if (!trades || !trades.length) return [];
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const past7Str = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    const past30Str = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    const past365Str = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const todayStr = getLocalDateStr(new Date());
+    const past7Str = getLocalDateStr(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
+    const past30Str = getLocalDateStr(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000));
+    const past365Str = getLocalDateStr(new Date(Date.now() - 365 * 24 * 60 * 60 * 1000));
 
     if (subTab === 'daily') {
-      const d = trades.filter(t => t.date === todayStr);
-      return d.length > 0 ? d : trades.slice(0, 5);
+      return trades.filter(t => t.date === todayStr);
     }
     if (subTab === 'weekly') {
-      const w = trades.filter(t => t.date >= past7Str);
-      return w.length > 0 ? w : trades.slice(0, 15);
+      return trades.filter(t => t.date >= past7Str);
     }
     if (subTab === 'monthly') {
-      const m = trades.filter(t => t.date >= past30Str);
-      return m.length > 0 ? m : trades;
+      return trades.filter(t => t.date >= past30Str);
     }
     if (subTab === 'yearly') {
-      const y = trades.filter(t => t.date >= past365Str);
-      return y.length > 0 ? y : trades;
+      return trades.filter(t => t.date >= past365Str);
     }
     return trades;
   }, [trades, subTab]);
 
-  // Compute live point-wise analysis of latest trades for this audit period + all-time trades for macro avoidance rules
+  // Compute live dynamic analysis strictly from real-time period trades + all-time trades
   const analysisData = useMemo(() => {
-    return computeAiEdgeConclusion(activePeriodTrades.length > 0 ? activePeriodTrades : trades, trades, formatUSD);
-  }, [activePeriodTrades, trades, formatUSD]);
+    return computeAiEdgeConclusion(activePeriodTrades, trades, formatUSD, timeframeLabel);
+  }, [activePeriodTrades, trades, formatUSD, timeframeLabel]);
 
   const fallbackReviewData = useMemo(() => {
     if (!activePeriodTrades || !activePeriodTrades.length) {
@@ -626,7 +681,7 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
         winRate: 0,
         totalProfitUSD: 0,
         avgProfitUSD: 0,
-        avgDiscipline: 100,
+        avgDiscipline: 0,
         earlyExits: 0,
         earlyExitPct: 0
       };
@@ -636,8 +691,8 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
     const totalR = activePeriodTrades.reduce((sum, t) => sum + (Number(t.rResult) || (t.result === 'WIN' ? (t.rr || 1.5) : t.result === 'LOSS' ? -1 : 0)), 0);
     const avgR = totalR / count;
     const winRate = (wins / count) * 100;
-    const earlyExits = activePeriodTrades.filter(t => t.earlyExitFlag === 1).length;
-    const avgDiscipline = activePeriodTrades.reduce((sum, t) => sum + (t.disciplineScore || 100), 0) / count;
+    const earlyExits = activePeriodTrades.filter(isEarlyExitTrade).length;
+    const avgDiscipline = activePeriodTrades.reduce((sum, t) => sum + getTradeDisciplineScore(t), 0) / count;
     const totalProfitUSD = activePeriodTrades.reduce((sum, t) => sum + getTradeProfitUSD(t), 0);
     const avgProfitUSD = count ? totalProfitUSD / count : 0;
 
@@ -668,18 +723,10 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
     };
   }, [activePeriodTrades]);
 
-  if (!reviews && (!trades || !trades.length)) {
-    return (
-      <div className="dashboard-panel">
-        <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '30px' }}>Loading reviews...</p>
-      </div>
-    );
-  }
-
   const rawReviewData = reviews?.[subTab];
-  const reviewData = (rawReviewData && rawReviewData.hasData)
-    ? rawReviewData
-    : (fallbackReviewData.hasData ? fallbackReviewData : (rawReviewData || fallbackReviewData));
+  const reviewData = fallbackReviewData.hasData
+    ? fallbackReviewData
+    : ((rawReviewData && rawReviewData.hasData && trades.length > 0) ? rawReviewData : fallbackReviewData);
 
   const totalProfitUSD = reviewData?.totalProfitUSD !== undefined
     ? reviewData.totalProfitUSD
@@ -762,7 +809,7 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
             <div className="kpi-value">{reviewData.tradeCount || 0}</div>
             <p className="kpi-sub">Completed executions</p>
           </div>
-          <div className="kpi-card positive">
+          <div className={`kpi-card ${!reviewData.hasData ? 'neutral' : ((reviewData.winRate || 0) >= 50 ? 'positive' : 'negative')}`}>
             <div className="kpi-top">
               <span>Realized Win Rate</span>
               <div className="kpi-icon"><TrendingUp size={15} /></div>
@@ -770,7 +817,7 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
             <div className="kpi-value">{(reviewData.winRate || 0).toFixed(1)}%</div>
             <p className="kpi-sub">Target hit consistency</p>
           </div>
-          <div className={`kpi-card ${totalProfitUSD >= 0 ? 'positive' : 'negative'}`}>
+          <div className={`kpi-card ${!reviewData.hasData ? 'neutral' : (totalProfitUSD >= 0 ? 'positive' : 'negative')}`}>
             <div className="kpi-top">
               <span>Net Period Profit</span>
               <div className="kpi-icon"><DollarSign size={15} /></div>
@@ -778,15 +825,15 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
             <div className="kpi-value">{formatUSD(totalProfitUSD)}</div>
             <p className="kpi-sub">{formatUSD(avgProfitUSD)} avg / trade</p>
           </div>
-          <div className="kpi-card positive">
+          <div className={`kpi-card ${!reviewData.hasData ? 'neutral' : ((reviewData.avgDiscipline ?? 0) >= 75 ? 'positive' : 'warning')}`}>
             <div className="kpi-top">
               <span>Discipline Rating</span>
               <div className="kpi-icon"><Award size={15} /></div>
             </div>
-            <div className="kpi-value">{Math.round(reviewData.avgDiscipline || 100)}/100</div>
+            <div className="kpi-value">{reviewData.hasData ? `${Math.round(reviewData.avgDiscipline || 0)}/100` : '0/100'}</div>
             <p className="kpi-sub">Process compliance</p>
           </div>
-          <div className="kpi-card warning">
+          <div className={`kpi-card ${!reviewData.hasData ? 'neutral' : ((reviewData.earlyExits || 0) > 0 ? 'warning' : 'positive')}`}>
             <div className="kpi-top">
               <span>Early Exit Drag</span>
               <div className="kpi-icon"><Clock size={15} /></div>
@@ -796,147 +843,165 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
           </div>
         </div>
 
-        {/* Actionable AI Avoidance Protocol & Execution Matrix (Directly below KPI cards) */}
-        {analysisData.avoidanceProtocol && (
-          <div className="ai-topic-box risk full-width">
-            <div>
-              <div className="ai-box-header">
-                <div className="ai-box-badge-row">
-                  <div className="ai-box-icon risk"><AvoidanceIcon size={16} /></div>
-                  <h5 className="ai-box-title">{analysisData.avoidanceProtocol.title}</h5>
+        {/* Empty State Banner when User Has Zero Trade Audits Yet */}
+        {!analysisData.hasAllTimeAudits ? (
+          <div className="dashboard-panel" style={{ textAlign: 'center', padding: '36px 24px', border: '1px dashed var(--border-medium)' }}>
+            <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: 'rgba(100, 116, 139, 0.12)', display: 'grid', placeItems: 'center', margin: '0 auto 14px auto', color: 'var(--text-secondary)' }}>
+              <BarChart3 size={22} />
+            </div>
+            <h4 style={{ margin: 0, fontSize: '1.08rem', fontWeight: '800' }}>No Trade Audits Logged Yet</h4>
+          </div>
+        ) : (
+          <>
+            {/* Actionable AI Avoidance Protocol & Execution Matrix (Directly below KPI cards) */}
+            {analysisData.avoidanceProtocol && (
+              <div className="ai-topic-box risk full-width">
+                <div>
+                  <div className="ai-box-header">
+                    <div className="ai-box-badge-row">
+                      <div className="ai-box-icon risk"><AvoidanceIcon size={16} /></div>
+                      <h5 className="ai-box-title">{analysisData.avoidanceProtocol.title}</h5>
+                    </div>
+                    <span className="ai-box-tag risk">{analysisData.avoidanceProtocol.tag}</span>
+                  </div>
                 </div>
-                <span className="ai-box-tag risk">{analysisData.avoidanceProtocol.tag}</span>
+
+                <div className="ai-box-desc" style={{ marginTop: '6px' }}>
+                  {analysisData.avoidanceProtocol.desc}
+                </div>
+              </div>
+            )}
+
+            {/* PART 1: AI Trading Edge Intelligence (Dedicated Topic Boxes) */}
+            <div className="ai-section-container">
+              <div className="ai-section-header">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div className="ai-pulse-icon">
+                    <Sparkles size={17} />
+                  </div>
+                  <div>
+                    <h4 className="ai-section-title">
+                      AI Trading Edge Intelligence
+                    </h4>
+                    <span className="ai-section-subtitle">
+                      Quantitative Performance Breakdown • Strategy &amp; Discipline Audit
+                    </span>
+                  </div>
+                </div>
+                <div className={`ai-expectancy-badge ${analysisData.tone === 'positive' ? 'positive' : analysisData.tone === 'neutral' ? 'neutral' : 'negative'}`}>
+                  {analysisData.tone === 'positive' ? <TrendingUp size={13} /> : analysisData.tone === 'neutral' ? <Clock size={13} /> : <TrendingDown size={13} />}
+                  <span>{analysisData.tone === 'positive' ? 'Positive Edge Audit' : analysisData.tone === 'neutral' ? 'No Period Audits' : 'Expectancy Review'}</span>
+                </div>
+              </div>
+
+              {/* Dedicated Topic Boxes Grid */}
+              <div className="ai-topics-grid cols-2">
+                {analysisData.points.map((pt) => {
+                  const BoxIcon = pt.Icon;
+                  const colsClass = pt.metrics?.length === 4 || pt.metrics?.length === 2 ? 'cols-2' : 'cols-3';
+                  return (
+                    <div key={pt.num} className={`ai-topic-box ${pt.fullWidth ? 'full-width' : ''}`}>
+                      <div>
+                        <div className="ai-box-header">
+                          <div className="ai-box-badge-row">
+                            <div className="ai-box-icon"><BoxIcon size={16} /></div>
+                            <h5 className="ai-box-title">{pt.title}</h5>
+                          </div>
+                          <span className="ai-box-tag">{pt.tag}</span>
+                        </div>
+
+                        {pt.metrics && pt.metrics.length > 0 && (
+                          <div className={`ai-box-metrics-row ${colsClass}`} style={{ marginTop: '12px' }}>
+                            {pt.metrics.map((m, idx) => (
+                              <div key={idx} className="ai-box-metric-item">
+                                <span className="label">{m.label}</span>
+                                <span className="val" style={m.color ? { color: m.color } : {}}>
+                                  {m.val}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="ai-box-desc" style={{ marginTop: '4px' }}>
+                        {pt.desc}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="ai-box-desc" style={{ marginTop: '6px' }}>
-              {analysisData.avoidanceProtocol.desc}
+            {/* PART 2: Risk Leakage & Behavioral Friction Diagnostics (Dedicated Topic Boxes) */}
+            <div className="ai-section-container">
+              <div className="ai-section-header risk">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div className="ai-pulse-icon risk">
+                    <AlertTriangle size={17} />
+                  </div>
+                  <div>
+                    <h4 className="ai-section-title">
+                      Risk Leakage &amp; Behavioral Friction Diagnostics
+                    </h4>
+                    <span className="ai-section-subtitle risk">
+                      <ShieldAlert size={13} />
+                      Capital Protection Protocol • Weakness Detection &amp; Elimination Audit
+                    </span>
+                  </div>
+                </div>
+                {(() => {
+                  const hasLeakage = analysisData.riskPoints.some(p => p.risk);
+                  return (
+                    <div className={`ai-expectancy-badge ${hasLeakage ? 'negative' : analysisData.hasAudits ? 'positive' : 'neutral'}`}>
+                      {hasLeakage ? <AlertTriangle size={13} /> : analysisData.hasAudits ? <ShieldCheck size={13} /> : <Clock size={13} />}
+                      <span>{hasLeakage ? 'Capital Leakage Detected' : analysisData.hasAudits ? 'Clean Execution Profile' : 'Awaiting Period Data'}</span>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Dedicated Risk Topic Boxes Grid */}
+              <div className="ai-topics-grid">
+                {analysisData.riskPoints.map((pt) => {
+                  const BoxIcon = pt.Icon;
+                  const colsClass = pt.metrics?.length === 4 || pt.metrics?.length === 2 ? 'cols-2' : 'cols-3';
+                  const riskVariant = pt.risk ? 'risk' : '';
+                  return (
+                    <div key={pt.num} className={`ai-topic-box ${riskVariant} ${pt.fullWidth ? 'full-width' : ''}`}>
+                      <div>
+                        <div className="ai-box-header">
+                          <div className="ai-box-badge-row">
+                            <div className={`ai-box-icon ${riskVariant}`}><BoxIcon size={16} /></div>
+                            <h5 className="ai-box-title">{pt.title}</h5>
+                          </div>
+                          <span className={`ai-box-tag ${riskVariant}`}>{pt.tag}</span>
+                        </div>
+
+                        {pt.metrics && pt.metrics.length > 0 && (
+                          <div className={`ai-box-metrics-row ${colsClass}`} style={{ marginTop: '12px' }}>
+                            {pt.metrics.map((m, idx) => (
+                              <div key={idx} className="ai-box-metric-item">
+                                <span className="label">{m.label}</span>
+                                <span className="val" style={m.color ? { color: m.color } : {}}>
+                                  {m.val}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="ai-box-desc" style={{ marginTop: '4px' }}>
+                        {pt.desc}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          </>
         )}
-
-        {/* PART 1: AI Trading Edge Intelligence (Dedicated Topic Boxes) */}
-        <div className="ai-section-container">
-          <div className="ai-section-header">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <div className="ai-pulse-icon">
-                <Sparkles size={17} />
-              </div>
-              <div>
-                <h4 className="ai-section-title">
-                  AI Trading Edge Intelligence
-                </h4>
-                <span className="ai-section-subtitle">
-                  Quantitative Performance Breakdown • Strategy &amp; Discipline Audit
-                </span>
-              </div>
-            </div>
-            <div className={`ai-expectancy-badge ${analysisData.tone === 'positive' ? 'positive' : 'negative'}`}>
-              {analysisData.tone === 'positive' ? <TrendingUp size={13} /> : <TrendingDown size={13} />}
-              <span>{analysisData.tone === 'positive' ? 'Positive Edge Audit' : 'Expectancy Review'}</span>
-            </div>
-          </div>
-
-          {/* Dedicated Topic Boxes Grid */}
-          <div className="ai-topics-grid cols-2">
-            {analysisData.points.map((pt) => {
-              const BoxIcon = pt.Icon;
-              const colsClass = pt.metrics?.length === 4 || pt.metrics?.length === 2 ? 'cols-2' : 'cols-3';
-              return (
-                <div key={pt.num} className={`ai-topic-box ${pt.fullWidth ? 'full-width' : ''}`}>
-                  <div>
-                    <div className="ai-box-header">
-                      <div className="ai-box-badge-row">
-                        <div className="ai-box-icon"><BoxIcon size={16} /></div>
-                        <h5 className="ai-box-title">{pt.title}</h5>
-                      </div>
-                      <span className="ai-box-tag">{pt.tag}</span>
-                    </div>
-
-                    {pt.metrics && pt.metrics.length > 0 && (
-                      <div className={`ai-box-metrics-row ${colsClass}`} style={{ marginTop: '12px' }}>
-                        {pt.metrics.map((m, idx) => (
-                          <div key={idx} className="ai-box-metric-item">
-                            <span className="label">{m.label}</span>
-                            <span className="val" style={m.color ? { color: m.color } : {}}>
-                              {m.val}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="ai-box-desc" style={{ marginTop: '4px' }}>
-                    {pt.desc}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* PART 2: Risk Leakage & Behavioral Friction Diagnostics (Dedicated Topic Boxes) */}
-        <div className="ai-section-container">
-          <div className="ai-section-header risk">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <div className="ai-pulse-icon risk">
-                <AlertTriangle size={17} />
-              </div>
-              <div>
-                <h4 className="ai-section-title">
-                  Risk Leakage & Behavioral Friction Diagnostics
-                </h4>
-                <span className="ai-section-subtitle risk">
-                  <ShieldAlert size={13} />
-                  Capital Protection Protocol • Weakness Detection &amp; Elimination Audit
-                </span>
-              </div>
-            </div>
-            <div className="ai-expectancy-badge negative">
-              <AlertTriangle size={13} />
-              <span>Capital Leakage &amp; Risk Audit</span>
-            </div>
-          </div>
-
-          {/* Dedicated Risk Topic Boxes Grid */}
-          <div className="ai-topics-grid">
-            {analysisData.riskPoints.map((pt) => {
-              const BoxIcon = pt.Icon;
-              const colsClass = pt.metrics?.length === 4 || pt.metrics?.length === 2 ? 'cols-2' : 'cols-3';
-              return (
-                <div key={pt.num} className={`ai-topic-box risk ${pt.fullWidth ? 'full-width' : ''}`}>
-                  <div>
-                    <div className="ai-box-header">
-                      <div className="ai-box-badge-row">
-                        <div className="ai-box-icon risk"><BoxIcon size={16} /></div>
-                        <h5 className="ai-box-title">{pt.title}</h5>
-                      </div>
-                      <span className="ai-box-tag risk">{pt.tag}</span>
-                    </div>
-
-                    {pt.metrics && pt.metrics.length > 0 && (
-                      <div className={`ai-box-metrics-row ${colsClass}`} style={{ marginTop: '12px' }}>
-                        {pt.metrics.map((m, idx) => (
-                          <div key={idx} className="ai-box-metric-item">
-                            <span className="label">{m.label}</span>
-                            <span className="val" style={m.color ? { color: m.color } : {}}>
-                              {m.val}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="ai-box-desc" style={{ marginTop: '4px' }}>
-                    {pt.desc}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
 
         {/* 4. Trade Highlights: Best vs Worst of Period */}
         {(reviewData.bestTrade || reviewData.worstTrade) && (

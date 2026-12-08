@@ -9783,6 +9783,18 @@ select option {
   color: #f87171;
 }
 
+.ai-expectancy-badge.neutral {
+  background: rgba(100, 116, 139, 0.12);
+  color: #475569;
+  border: 1px solid rgba(100, 116, 139, 0.26);
+}
+
+[data-theme="dark"] .ai-expectancy-badge.neutral {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
 .ai-edge-fact-line {
   font-size: 0.92rem;
   line-height: 1.55;

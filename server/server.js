@@ -123,22 +123,7 @@ const apiLimiter = rateLimit({
 });
 app.use('/api', apiLimiter);
 
-// SEC-13: Strict brute-force rate limiter for sensitive authentication & OTP endpoints
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 20, // Max 20 attempts per 15 mins
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many authentication attempts from this IP. Please try again after 15 minutes.'
-  }
-});
-
-app.use('/api/auth/login', authLimiter);
-app.use('/api/auth/register', authLimiter);
-app.use('/api/auth/forgot-password/send-otp', authLimiter);
-app.use('/api/auth/verify-otp', authLimiter);
+// Strict 5 req/min authentication rate limiting (login, signup, recovery, OTP) is enforced in server/routes/authRoutes.js via server/middleware/rateLimiters.js
 
 // Body parsers: Restrict global payload size to standard 100kb to prevent Denial of Service (DoS) memory exhaustion
 // Dedicated 12MB limit is applied strictly and exclusively to the /api/upload/image route

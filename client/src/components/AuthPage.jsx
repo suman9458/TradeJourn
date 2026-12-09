@@ -115,6 +115,7 @@ export const AuthPage = ({ onDemoAccess, theme: propTheme, onToggleTheme: propTo
   const [maskedDestination, setMaskedDestination] = useState('');
   const [devOtpHint, setDevOtpHint] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [authCooldown, setAuthCooldown] = useState(0);
 
   // Resend OTP countdown timer
   useEffect(() => {
@@ -124,6 +125,15 @@ export const AuthPage = ({ onDemoAccess, theme: propTheme, onToggleTheme: propTo
     }, 1000);
     return () => clearInterval(timer);
   }, [resendCooldown]);
+
+  // Auth rate-limit cooldown countdown timer
+  useEffect(() => {
+    if (authCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setAuthCooldown(prev => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [authCooldown]);
 
   const openForgotPassword = () => {
     setForgotIdentifier(loginId || '');
@@ -310,13 +320,17 @@ export const AuthPage = ({ onDemoAccess, theme: propTheme, onToggleTheme: propTo
 
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
-    if (!loginId.trim() || !loginPassword) return;
+    if (!loginId.trim() || !loginPassword || authCooldown > 0) return;
     setError('');
     setLoading(true);
 
     try {
       await login({ userId: loginId.trim(), password: loginPassword });
     } catch (err) {
+      if (err.status === 429) {
+        const waitSec = err.retryAfterSeconds || 60;
+        setAuthCooldown(waitSec);
+      }
       setError(err.message || 'Invalid Trader ID or Password');
     } finally {
       setLoading(false);
@@ -325,6 +339,7 @@ export const AuthPage = ({ onDemoAccess, theme: propTheme, onToggleTheme: propTo
 
   const handleRegisterSubmit = async (e) => {
     e.preventDefault();
+    if (authCooldown > 0) return;
     setError('');
 
     const fullName = `${firstName.trim()} ${lastName.trim()}`.trim();
@@ -378,6 +393,10 @@ export const AuthPage = ({ onDemoAccess, theme: propTheme, onToggleTheme: propTo
         password: regPassword
       });
     } catch (err) {
+      if (err.status === 429) {
+        const waitSec = err.retryAfterSeconds || 60;
+        setAuthCooldown(waitSec);
+      }
       setError(err.message || 'Registration failed. Please try a different User ID.');
     } finally {
       setLoading(false);
@@ -829,7 +848,7 @@ export const AuthPage = ({ onDemoAccess, theme: propTheme, onToggleTheme: propTo
               <button
                 type="submit"
                 className="auth-primary-btn"
-                disabled={loading || !agreeTerms}
+                disabled={loading || !agreeTerms || authCooldown > 0}
                 title={!agreeTerms ? 'You must agree to the Terms & Conditions before creating an account' : ''}
               >
                 {loading ? (
@@ -837,6 +856,8 @@ export const AuthPage = ({ onDemoAccess, theme: propTheme, onToggleTheme: propTo
                     <span className="btn-spinner" />
                     <span>Creating account...</span>
                   </span>
+                ) : authCooldown > 0 ? (
+                  <span>Please wait {authCooldown}s...</span>
                 ) : (
                   <span>Create account</span>
                 )}
@@ -935,13 +956,15 @@ export const AuthPage = ({ onDemoAccess, theme: propTheme, onToggleTheme: propTo
               <button
                 type="submit"
                 className="auth-primary-btn"
-                disabled={loading}
+                disabled={loading || authCooldown > 0}
               >
                 {loading ? (
                   <span className="btn-spinner-row">
                     <span className="btn-spinner" />
                     <span>Signing in...</span>
                   </span>
+                ) : authCooldown > 0 ? (
+                  <span>Please wait {authCooldown}s...</span>
                 ) : (
                   <span>Sign In</span>
                 )}

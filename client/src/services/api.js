@@ -131,9 +131,11 @@ const request = async (endpoint, options = {}, isRetry = false) => {
         errorMsg = `${errorMsg} (${details})`;
       }
     }
+    const retryHeader = Number(response.headers?.get?.('Retry-After'));
     const err = new Error(errorMsg);
     err.status = response.status;
     err.data = data;
+    err.retryAfterSeconds = data?.retryAfterSeconds || (Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : 0);
     throw err;
   }
 

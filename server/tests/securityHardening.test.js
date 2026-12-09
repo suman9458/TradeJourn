@@ -1033,4 +1033,213 @@ describe('🛡️ TradeJourn Security Hardening Test Suite (OWASP Top 10 Hardene
       assert.equal(normalRes.allowed, true);
     });
   });
+
+  // =========================================================================
+  // SEC-AUTH-RATELIMIT: Strict 5 req/min Login, Signup & Credential-Stuffing Guard
+  // =========================================================================
+  describe('SEC-AUTH-RATELIMIT: Strict 5 req/min Login, Signup & Recovery Rate Limiters', () => {
+    const {
+      ONE_MINUTE_MS,
+      AUTH_REQUESTS_PER_MINUTE,
+      normalizeClientIp,
+      normalizeAuthIdentifier,
+      createAuthRateLimiters
+    } = require('../middleware/rateLimiters');
+
+    const { EventEmitter } = require('node:events');
+
+    const invokeMiddleware = (mw, { ip = '198.51.100.10', body = {}, path = '/api/auth/login', responseStatus = 401 } = {}) => {
+      return new Promise((resolve, reject) => {
+        const headers = {};
+        let settled = false;
+        let currentStatus = responseStatus;
+
+        const req = {
+          method: 'POST',
+          url: path,
+          originalUrl: path,
+          ip,
+          headers: {},
+          body,
+          socket: { remoteAddress: ip },
+          app: { get: (key) => (key === 'trust proxy' ? 1 : false) }
+        };
+
+        const res = new EventEmitter();
+        res.statusCode = responseStatus;
+        res.headersSent = false;
+        res.setHeader = (k, v) => { headers[String(k).toLowerCase()] = v; };
+        res.getHeader = (k) => headers[String(k).toLowerCase()];
+        res.status = (code) => {
+          currentStatus = code;
+          res.statusCode = code;
+          return {
+            json: (payload) => {
+              if (!settled) {
+                settled = true;
+                res.headersSent = true;
+                res.emit('finish');
+                resolve({ status: currentStatus, body: payload, headers, nextCalled: false });
+              }
+            },
+            send: (payload) => {
+              if (!settled) {
+                settled = true;
+                res.headersSent = true;
+                res.emit('finish');
+                resolve({ status: currentStatus, body: payload, headers, nextCalled: false });
+              }
+            }
+          };
+        };
+
+        mw(req, res, (err) => {
+          if (err) return reject(err);
+          if (!settled) {
+            settled = true;
+            res.statusCode = responseStatus;
+            res.emit('finish');
+            resolve({ status: responseStatus, body: null, headers, nextCalled: true });
+          }
+        });
+      });
+    };
+
+    test('Enforces strict 5 requests / 1 minute policy constants and IP/identifier normalization', () => {
+      assert.equal(ONE_MINUTE_MS, 60000);
+      assert.equal(AUTH_REQUESTS_PER_MINUTE, 5);
+      assert.equal(normalizeClientIp({ ip: '::ffff:203.0.113.5' }), '203.0.113.5');
+      assert.equal(normalizeClientIp({ ip: '203.0.113.5' }), '203.0.113.5');
+      assert.equal(normalizeAuthIdentifier({ userId: ' @Suman_Trader ' }), '@suman_trader');
+      assert.equal(normalizeAuthIdentifier({ loginId: 'suman_trader' }), '@suman_trader');
+      assert.equal(normalizeAuthIdentifier({ email: ' Trader@Example.COM ' }), 'trader@example.com');
+    });
+
+    test('loginLimiter allows 5 attempts/min per IP and blocks the 6th with HTTP 429 + Retry-After', async () => {
+      const { loginLimiter } = createAuthRateLimiters();
+      const attackerIp = '203.0.113.77';
+
+      for (let i = 1; i <= 5; i++) {
+        const res = await invokeMiddleware(loginLimiter, {
+          ip: attackerIp,
+          path: '/api/auth/login',
+          body: { userId: '@victim', password: 'wrong' }
+        });
+        assert.equal(res.nextCalled, true, `Request #${i} should be allowed`);
+        assert.equal(res.headers['ratelimit-limit'], '5');
+        assert.equal(res.headers['ratelimit-remaining'], String(5 - i));
+      }
+
+      // 6th request must be blocked immediately
+      const blocked = await invokeMiddleware(loginLimiter, {
+        ip: attackerIp,
+        path: '/api/auth/login',
+        body: { userId: '@victim', password: 'wrong' }
+      });
+      assert.equal(blocked.nextCalled, false);
+      assert.equal(blocked.status, 429);
+      assert.equal(blocked.body.success, false);
+      assert.equal(blocked.body.code, 'RATE_LIMIT_EXCEEDED');
+      assert.ok(blocked.body.retryAfterSeconds > 0 && blocked.body.retryAfterSeconds <= 60);
+      assert.equal(blocked.headers['retry-after'], String(blocked.body.retryAfterSeconds));
+    });
+
+    test('Blocks IPv4 vs IPv4-mapped IPv6 bypass attempts from same host', async () => {
+      const { loginLimiter } = createAuthRateLimiters();
+
+      for (let i = 1; i <= 5; i++) {
+        const ip = i % 2 === 0 ? '::ffff:198.51.100.88' : '198.51.100.88';
+        const r = await invokeMiddleware(loginLimiter, { ip, path: '/api/auth/login' });
+        assert.equal(r.nextCalled, true);
+      }
+
+      const sixth = await invokeMiddleware(loginLimiter, {
+        ip: '::ffff:198.51.100.88',
+        path: '/api/auth/login'
+      });
+      assert.equal(sixth.status, 429);
+      assert.equal(sixth.nextCalled, false);
+    });
+
+    test('signupLimiter strictly restricts POST /register to 5 req/min per IP independently of login', async () => {
+      const { signupLimiter } = createAuthRateLimiters();
+      const botIp = '192.0.2.55';
+
+      for (let i = 1; i <= 5; i++) {
+        const res = await invokeMiddleware(signupLimiter, {
+          ip: botIp,
+          path: '/api/auth/register',
+          body: { userId: `@bot_${i}`, email: `bot${i}@spam.test` }
+        });
+        assert.equal(res.nextCalled, true);
+      }
+
+      const sixthSignup = await invokeMiddleware(signupLimiter, {
+        ip: botIp,
+        path: '/api/auth/register',
+        body: { userId: '@bot_6', email: 'bot6@spam.test' }
+      });
+      assert.equal(sixthSignup.status, 429);
+      assert.equal(sixthSignup.body.code, 'RATE_LIMIT_EXCEEDED');
+      assert.match(sixthSignup.body.message, /signup/i);
+    });
+
+    test('loginTargetLimiter blocks distributed multi-IP brute force against same normalized account', async () => {
+      const { loginTargetLimiter } = createAuthRateLimiters();
+      const targetVariants = ['@TargetAdmin', 'targetadmin', 'TARGETADMIN', ' @targetadmin ', 'targetadmin'];
+
+      for (let i = 0; i < 5; i++) {
+        const proxyIp = `203.0.113.${100 + i}`;
+        const res = await invokeMiddleware(loginTargetLimiter, {
+          ip: proxyIp,
+          path: '/api/auth/login',
+          body: { userId: targetVariants[i], password: 'wrong' },
+          responseStatus: 401
+        });
+        assert.equal(res.nextCalled, true, `Distributed failed attempt #${i + 1} allowed before threshold`);
+      }
+
+      // 6th failed attempt from a brand-new IP must STILL be blocked for that victim account
+      const sixthBlocked = await invokeMiddleware(loginTargetLimiter, {
+        ip: '198.51.100.250',
+        path: '/api/auth/login',
+        body: { userId: 'targetadmin', password: 'wrong' },
+        responseStatus: 401
+      });
+      assert.equal(sixthBlocked.status, 429);
+      assert.equal(sixthBlocked.nextCalled, false);
+      assert.equal(sixthBlocked.body.code, 'RATE_LIMIT_EXCEEDED');
+
+      // Legitimate successful logins on a separate account must not burn failed-attempt target quota
+      for (let i = 0; i < 6; i++) {
+        const okRes = await invokeMiddleware(loginTargetLimiter, {
+          ip: `203.0.114.${10 + i}`,
+          path: '/api/auth/login',
+          body: { userId: '@good_trader', password: 'correct' },
+          responseStatus: 200
+        });
+        assert.equal(okRes.nextCalled, true, `Valid login #${i + 1} should not exhaust failed-attempt shield`);
+      }
+    });
+
+    test('passwordRecoveryLimiter blocks rapid PIN/OTP recovery brute force after 5 attempts/min', async () => {
+      const { passwordRecoveryLimiter } = createAuthRateLimiters();
+      const ip = '198.51.100.99';
+
+      for (let i = 1; i <= 5; i++) {
+        const res = await invokeMiddleware(passwordRecoveryLimiter, {
+          ip,
+          path: '/api/auth/forgot-password/reset-with-pin'
+        });
+        assert.equal(res.nextCalled, true);
+      }
+
+      const blocked = await invokeMiddleware(passwordRecoveryLimiter, {
+        ip,
+        path: '/api/auth/forgot-password/reset-with-pin'
+      });
+      assert.equal(blocked.status, 429);
+      assert.equal(blocked.body.code, 'RATE_LIMIT_EXCEEDED');
+    });
+  });
 });

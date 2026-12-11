@@ -2,7 +2,6 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   Plus,
   X,
-  Shield,
   Sparkles,
   CheckCircle2,
   AlertTriangle,
@@ -23,14 +22,7 @@ import { api } from '../services/api';
 import { compressImageFile, processAndUploadChartImage, processAndUploadMultipleImages } from '../utils/imageHelper';
 import { useCurrency } from '../context/CurrencyContext';
 
-const emotionalRiskList = ['Fear', 'Greed', 'Impatient', 'Revenge', 'FOMO', 'Frustrated', 'Anxious', 'Overconfident'];
-
 export const PRESET_INSTRUMENTS = [
-  'NIFTY50',
-  'BANKNIFTY',
-  'SENSEX',
-  'MIDCAP',
-  'FINNIFTY',
   'EURUSD',
   'GBPUSD',
   'USDJPY',
@@ -50,7 +42,12 @@ export const PRESET_INSTRUMENTS = [
   'DAX40',
   'BTCUSD',
   'ETHUSD',
-  'SOLUSD'
+  'SOLUSD',
+  'NIFTY50',
+  'BANKNIFTY',
+  'SENSEX',
+  'MIDCAP',
+  'FINNIFTY'
 ];
 
 const getInitialFormState = () => {
@@ -302,31 +299,7 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
 
   if (!isOpen) return null;
 
-  // Real-time discipline score preview
-  const calculateDisciplinePreview = () => {
-    const setupScore = ['A+', 'A', 'B+', 'B'].includes(form.setupRating) ? 25 : 0;
-    const confirmationScore = form.confirmation === 'Yes' ? 25 : form.confirmation === 'Partial' ? 12.5 : 0;
-    const emotionalScore = emotionalRiskList.includes(form.emotion) ? 0 : 25;
-    const mistakeScore = form.mistakes.length === 0 || form.mistakes.includes('None') ? 25 : 0;
-    const score = Math.min(100, setupScore + confirmationScore + emotionalScore + mistakeScore);
 
-    let grade = 'Needs Improvement';
-    let toneColor = 'var(--loss)';
-    if (score >= 90) {
-      grade = 'Elite';
-      toneColor = 'var(--profit)';
-    } else if (score >= 75) {
-      grade = 'Good';
-      toneColor = 'var(--accent-cyan)';
-    } else if (score >= 60) {
-      grade = 'Average';
-      toneColor = 'var(--warning)';
-    }
-
-    return { score, grade, toneColor };
-  };
-
-  const { score: liveScore, grade: liveGrade, toneColor } = calculateDisciplinePreview();
 
   const handleMistakeToggle = (val) => {
     if (val === 'None') {
@@ -469,35 +442,9 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-            {/* Live Animated Discipline Score Badge */}
-            <div
-              className="modal-discipline-badge"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '10px',
-                padding: '8px 16px',
-                borderRadius: 'var(--radius-pill)',
-                border: '1px solid var(--border-medium)',
-                boxShadow: `0 0 20px -5px ${toneColor}40`
-              }}
-            >
-              <Shield size={18} color={toneColor} />
-              <div>
-                <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', fontWeight: '700' }}>
-                  Live Discipline
-                </span>
-                <strong style={{ fontSize: '1rem', fontFamily: 'var(--font-mono)', color: toneColor }}>
-                  {liveScore}/100 • {liveGrade}
-                </strong>
-              </div>
-            </div>
-
-            <button className="btn-close" onClick={onClose}>
-              <X size={20} />
-            </button>
-          </div>
+          <button className="btn-close" onClick={onClose}>
+            <X size={20} />
+          </button>
         </div>
 
         {error && (
@@ -557,13 +504,6 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
                     }
                   }}
                 >
-                  <optgroup label="🇮🇳 Indian Markets & Indices">
-                    <option value="NIFTY50">NIFTY50</option>
-                    <option value="BANKNIFTY">BANKNIFTY</option>
-                    <option value="SENSEX">SENSEX</option>
-                    <option value="MIDCAP">NIFTY MIDCAP</option>
-                    <option value="FINNIFTY">FINNIFTY</option>
-                  </optgroup>
                   <optgroup label="Forex Majors & Crosses">
                     <option value="EURUSD">EURUSD</option>
                     <option value="GBPUSD">GBPUSD</option>
@@ -591,6 +531,13 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
                     <option value="BTCUSD">BTCUSD (Bitcoin)</option>
                     <option value="ETHUSD">ETHUSD (Ethereum)</option>
                     <option value="SOLUSD">SOLUSD (Solana)</option>
+                  </optgroup>
+                  <optgroup label="🇮🇳 Indian Markets & Indices">
+                    <option value="NIFTY50">NIFTY50</option>
+                    <option value="BANKNIFTY">BANKNIFTY</option>
+                    <option value="SENSEX">SENSEX</option>
+                    <option value="MIDCAP">NIFTY MIDCAP</option>
+                    <option value="FINNIFTY">FINNIFTY</option>
                   </optgroup>
                   <optgroup label="Custom / Other">
                     <option value="Other">Other (Enter Market Manually...)</option>

@@ -726,39 +726,7 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
               </select>
             </label>
 
-            <label>
-              <span>Entry Trigger</span>
-              <select value={form.entryType} onChange={e => setForm({ ...form, entryType: e.target.value })}>
-                <option>Confirmation</option>
-                <option>Early Entry</option>
-                <option>Retest</option>
-                <option>Breakout</option>
-                <option>Liquidity Sweep</option>
-                <option>Other</option>
-              </select>
-            </label>
-
-            <label>
-              <span>Emotion During Trade</span>
-              <select value={form.emotion} onChange={e => setForm({ ...form, emotion: e.target.value })}>
-                <option>Calm</option>
-                <option>Confident</option>
-                <option>Focused</option>
-                <option>Fear</option>
-                <option>Greed</option>
-                <option>Impatient</option>
-                <option>Revenge</option>
-                <option>FOMO</option>
-                <option>Overconfident</option>
-                <option>Frustrated</option>
-                <option>Anxious</option>
-                <option>Hesitant</option>
-                <option>Bored</option>
-                <option>Other</option>
-              </select>
-            </label>
-
-            <label>
+            <label className="span-full">
               <span>Reason For Early Exit</span>
               <select value={form.reasonEarlyExit} onChange={e => setForm({ ...form, reasonEarlyExit: e.target.value })}>
                 <option value="None">None (Followed Plan to Target/Stop)</option>
@@ -772,17 +740,6 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
                 <option value="Moved SL">Moved SL Too Soon</option>
                 <option value="Moved TP">Moved TP Greedily</option>
                 <option value="Other">Other</option>
-              </select>
-            </label>
-
-            <label>
-              <span>Market Regime</span>
-              <select value={form.marketCondition} onChange={e => setForm({ ...form, marketCondition: e.target.value })}>
-                <option>Trending</option>
-                <option>Ranging</option>
-                <option>Choppy</option>
-                <option>Volatile</option>
-                <option>Low Volatility</option>
               </select>
             </label>
           </div>
@@ -1119,8 +1076,8 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
                     {isCompressing
                       ? 'Optimizing Chart...'
                       : (form.images || []).length === 0
-                      ? 'Add Up to 3 Chart Images'
-                      : `+ Add Chart ${(form.images || []).length + 1} of 3`}
+                        ? 'Add Up to 3 Chart Images'
+                        : `+ Add Chart ${(form.images || []).length + 1} of 3`}
                   </strong>
                   <p style={{ margin: 0, fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                     Drop or click • Or <kbd className="modal-kbd">Ctrl+V</kbd> to paste

@@ -420,14 +420,14 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
 
   if (!breakdowns && (!trades || trades.length === 0)) {
     return (
-      <div className="dashboard-panel">
+      <div className="dashboard-panel poppins-page">
         <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '30px' }}>Loading analytics...</p>
       </div>
     );
   }
 
   return (
-    <div style={{ display: 'grid', gap: '22px' }}>
+    <div className="poppins-page" style={{ display: 'grid', gap: '22px' }}>
       <div className="analytics-grid-two-col">
         
         {/* Setup Analysis */}

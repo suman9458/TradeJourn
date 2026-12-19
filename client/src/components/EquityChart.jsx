@@ -549,7 +549,7 @@ export const EquityChart = ({ curve = [] }) => {
 
   if (!curve || curve.length === 0) {
     return (
-      <div className="dashboard-panel">
+      <div className="dashboard-panel poppins-page">
         <div className="panel-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Activity size={20} color="var(--profit)" />
@@ -1577,7 +1577,7 @@ export const EquityChart = ({ curve = [] }) => {
   );
 
   return (
-    <div style={{ display: 'grid', gap: '24px' }}>
+    <div className="poppins-page" style={{ display: 'grid', gap: '24px' }}>
       {renderProfitChart()}
       {renderPipsChart()}
     </div>

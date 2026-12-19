@@ -371,7 +371,7 @@ export const GoalsView = ({ stats, trades = [] }) => {
 
   if (!goals && !editForm) {
     return (
-      <div className="dashboard-panel">
+      <div className="dashboard-panel poppins-page">
         <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '30px' }}>Loading Prop Firm Challenge Rules...</p>
       </div>
     );
@@ -482,7 +482,7 @@ export const GoalsView = ({ stats, trades = [] }) => {
   ];
 
   return (
-    <div style={{ display: 'grid', gap: '22px' }}>
+    <div className="poppins-page" style={{ display: 'grid', gap: '22px' }}>
       <div className="dashboard-panel">
         <div className="panel-header prop-tracker-header" style={{ flexWrap: 'wrap', gap: '14px', marginBottom: '20px' }}>
           <div>

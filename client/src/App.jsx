@@ -392,12 +392,14 @@ const DashboardContent = () => {
           )}
 
           {activeTab === 'database' && (
-            <TradesTableView
-              initialTrades={allTrades}
-              onTradeDeleted={handleRefresh}
-              onTradeUpdated={handleRefresh}
-              title="Database Views & Complete Trade Ledger"
-            />
+            <div className="poppins-page">
+              <TradesTableView
+                initialTrades={allTrades}
+                onTradeDeleted={handleRefresh}
+                onTradeUpdated={handleRefresh}
+                title="Database Views & Complete Trade Ledger"
+              />
+            </div>
           )}
 
           {activeTab === 'mt5' && (

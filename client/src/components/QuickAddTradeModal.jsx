@@ -23,6 +23,9 @@ import { compressImageFile, processAndUploadChartImage, processAndUploadMultiple
 import { useCurrency } from '../context/CurrencyContext';
 
 export const PRESET_INSTRUMENTS = [
+  'XAUUSD',
+  'XAGUSD',
+  'CRUDEOIL',
   'EURUSD',
   'GBPUSD',
   'USDJPY',
@@ -33,9 +36,6 @@ export const PRESET_INSTRUMENTS = [
   'GBPJPY',
   'EURGBP',
   'EURJPY',
-  'XAUUSD',
-  'XAGUSD',
-  'CRUDEOIL',
   'NAS100',
   'US30',
   'SPX500',
@@ -504,6 +504,11 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
                     }
                   }}
                 >
+                  <optgroup label="Commodities & Precious Metals">
+                    <option value="XAUUSD">XAUUSD (Gold)</option>
+                    <option value="XAGUSD">XAGUSD (Silver)</option>
+                    <option value="CRUDEOIL">CRUDEOIL</option>
+                  </optgroup>
                   <optgroup label="Forex Majors & Crosses">
                     <option value="EURUSD">EURUSD</option>
                     <option value="GBPUSD">GBPUSD</option>
@@ -515,11 +520,6 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
                     <option value="GBPJPY">GBPJPY</option>
                     <option value="EURGBP">EURGBP</option>
                     <option value="EURJPY">EURJPY</option>
-                  </optgroup>
-                  <optgroup label="Commodities & Precious Metals">
-                    <option value="XAUUSD">XAUUSD (Gold)</option>
-                    <option value="XAGUSD">XAGUSD (Silver)</option>
-                    <option value="CRUDEOIL">CRUDEOIL</option>
                   </optgroup>
                   <optgroup label="Global Equity Indices">
                     <option value="NAS100">NAS100 (Nasdaq)</option>

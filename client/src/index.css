@@ -3,7 +3,7 @@
    Inspired by Bloomberg Terminal, TradeZella, and TradingView Pro
    ========================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700;800&family=Poppins:wght@300;400;500;600;700;800;900&display=swap');
 
 :root {
   /* Surface Layers */
@@ -10205,6 +10205,99 @@ select option {
   color: #94a3b8;
 }
 
+/* Proven Edge & Winning Strengths Matrix (ReviewsView) */
+.ai-strength-boxes-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 4px;
+}
+
+@media (max-width: 1024px) {
+  .ai-strength-boxes-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .ai-strength-boxes-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ai-strength-pill {
+  background: rgba(5, 150, 105, 0.04);
+  border: 1px solid rgba(5, 150, 105, 0.18);
+  border-radius: 10px;
+  padding: 12px 16px;
+  transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+}
+
+[data-theme="dark"] .ai-strength-pill {
+  background: rgba(0, 245, 155, 0.06);
+  border-color: rgba(0, 245, 155, 0.2);
+}
+
+.ai-strength-pill:hover {
+  transform: translateY(-1px);
+  border-color: rgba(5, 150, 105, 0.36);
+}
+
+[data-theme="dark"] .ai-strength-pill:hover {
+  border-color: rgba(0, 245, 155, 0.4);
+}
+
+.ai-strength-pill-header {
+  margin-bottom: 5px;
+}
+
+.ai-strength-pill .pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.67rem;
+  font-weight: 700;
+  color: #059669;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+}
+
+[data-theme="dark"] .ai-strength-pill .pill-badge {
+  color: #6ee7b7;
+}
+
+.ai-strength-pill-val {
+  font-family: var(--font-sans);
+  font-size: 1.02rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: #0f172a;
+  margin-bottom: 3px;
+  line-height: 1.3;
+}
+
+[data-theme="dark"] .ai-strength-pill-val {
+  color: #f8fafc;
+}
+
+.ai-strength-pill-stat {
+  font-size: 0.78rem;
+  color: #64748b;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="dark"] .ai-strength-pill-stat {
+  color: #94a3b8;
+}
+
+.ai-strength-pill-count {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-left: 6px;
+  font-weight: 500;
+}
+
 /* ==========================================================================
    AI TOPIC BOXES & QUANT GRID (REVIEWSVIEW)
    ========================================================================== */
@@ -10335,6 +10428,24 @@ select option {
   box-shadow: 0 6px 20px rgba(225, 29, 72, 0.06);
 }
 
+.ai-topic-box.strength {
+  border-color: rgba(5, 150, 105, 0.2);
+}
+
+.ai-topic-box.strength:hover {
+  border-color: rgba(5, 150, 105, 0.38);
+  box-shadow: 0 6px 20px rgba(5, 150, 105, 0.06);
+}
+
+[data-theme="dark"] .ai-topic-box.strength {
+  border-color: rgba(0, 245, 155, 0.22);
+}
+
+[data-theme="dark"] .ai-topic-box.strength:hover {
+  border-color: rgba(0, 245, 155, 0.42);
+  box-shadow: 0 8px 24px rgba(0, 245, 155, 0.08);
+}
+
 .ai-topic-box.full-width {
   grid-column: 1 / -1;
 }
@@ -10381,6 +10492,16 @@ select option {
 [data-theme="dark"] .ai-box-icon.risk {
   background: rgba(239, 68, 68, 0.16);
   color: #fda4af;
+}
+
+.ai-box-icon.strength {
+  background: rgba(5, 150, 105, 0.1);
+  color: #059669;
+}
+
+[data-theme="dark"] .ai-box-icon.strength {
+  background: rgba(0, 245, 155, 0.14);
+  color: #00f59b;
 }
 
 .ai-box-title {
@@ -10441,6 +10562,23 @@ select option {
   background: rgba(239, 68, 68, 0.14);
   color: #fda4af;
   border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.ai-box-tag.strength {
+  background: rgba(5, 150, 105, 0.08);
+  color: #047857;
+  border: 1px solid rgba(5, 150, 105, 0.24);
+}
+
+.ai-box-tag.strength:hover {
+  border-color: rgba(5, 150, 105, 0.42);
+  background: rgba(5, 150, 105, 0.12);
+}
+
+[data-theme="dark"] .ai-box-tag.strength {
+  background: rgba(0, 245, 155, 0.12);
+  color: #6ee7b7;
+  border: 1px solid rgba(0, 245, 155, 0.3);
 }
 
 /* Structured Metrics Grid inside Box */
@@ -12373,6 +12511,17 @@ select option {
   background: #d1fae5 !important;
   border-color: #059669 !important;
   color: #065f46 !important;
+}
+
+/* Scoped Poppins font utility (applied strictly per-page on request) */
+.poppins-page {
+  --font-sans: 'Poppins', sans-serif;
+  --font-mono: 'Poppins', sans-serif;
+  font-family: 'Poppins', sans-serif;
+}
+
+.poppins-page * {
+  font-family: 'Poppins', sans-serif;
 }
 
 

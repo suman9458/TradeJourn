@@ -202,7 +202,7 @@ export const UserDetailsView = ({ theme }) => {
   });
 
   return (
-    <div style={{ maxWidth: '1440px', margin: '0 auto', paddingBottom: '60px' }}>
+    <div className="poppins-page" style={{ maxWidth: '1440px', margin: '0 auto', paddingBottom: '60px' }}>
       {/* 1. Header Banner */}
       <div style={{
         background: isLight

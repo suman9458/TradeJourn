@@ -82,6 +82,7 @@ export const FloatingFeedbackWidget = ({ activeTab, onNavigateTab, theme }) => {
       {/* Expanded Floating Popup Window */}
       {isOpen && (
         <div
+          className="poppins-page"
           style={{
             width: '350px',
             maxWidth: 'calc(100vw - 36px)',

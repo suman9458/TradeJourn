@@ -8,19 +8,12 @@ import {
   Eye,
   EyeOff,
   ShieldCheck,
-  Zap,
   ArrowRight,
   CheckCircle2,
   AlertTriangle,
   Play,
-  Sparkles,
-  Award,
-  TrendingUp,
-  BarChart2,
-  LayoutGrid,
   Sun,
   Moon,
-  Flame,
   Check,
   HelpCircle,
   X,
@@ -32,9 +25,6 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
-import authHeroImg1 from '../assets/auth-trading-hero.jpg';
-import authHeroImg2 from '../assets/auth-trading-hero-2.jpg';
-import authHeroImg3 from '../assets/auth-trading-hero-3.jpg';
 
 export const AuthPage = ({
   onDemoAccess,
@@ -76,10 +66,6 @@ export const AuthPage = ({
       setMode(initialMode);
     }
   }, [initialMode]);
-
-  // Carousel Slide & Auto-Slide (pauses on hover)
-  const [activeSlide, setActiveSlide] = useState(0);
-  const [isPaused, setIsPaused] = useState(false);
 
   // Login State
   const [loginId, setLoginId] = useState('');
@@ -297,15 +283,6 @@ export const AuthPage = ({
     }
   };
 
-  // Auto-slide carousel every 6 seconds
-  useEffect(() => {
-    if (isPaused) return;
-    const timer = setInterval(() => {
-      setActiveSlide(prev => (prev + 1) % 3);
-    }, 6000);
-    return () => clearInterval(timer);
-  }, [isPaused]);
-
   // Auto-generate suggested handle if user types first/last name
   const handleNameBlur = () => {
     if (!regUserId && (firstName || lastName)) {
@@ -424,52 +401,11 @@ export const AuthPage = ({
     }
   };
 
-  const slides = [
-    {
-      image: authHeroImg1,
-      sloganLine1: 'Trade',
-      sloganHighlight: 'Smarter',
-      sloganLine2: 'Everyday',
-      subtext: 'PLAN  |  EXECUTE  |  REVIEW  |  GROW',
-      features: [
-        { icon: BarChart2, label: 'Advanced Charting' },
-        { icon: LayoutGrid, label: 'Track Performance' },
-        { icon: TrendingUp, label: 'Build Better Habits' }
-      ]
-    },
-    {
-      image: authHeroImg2,
-      sloganLine1: 'Master',
-      sloganHighlight: 'Your Edge',
-      sloganLine2: 'With Rules',
-      subtext: 'DISCIPLINE  |  RISK-MANAGED  |  ALPHA',
-      features: [
-        { icon: Sparkles, label: 'AI Trade Coach' },
-        { icon: ShieldCheck, label: 'Drawdown Shield' },
-        { icon: Award, label: 'Prop Firm Ready' }
-      ]
-    },
-    {
-      image: authHeroImg3,
-      sloganLine1: 'Compound',
-      sloganHighlight: 'Consistency',
-      sloganLine2: 'No FOMO',
-      subtext: 'DATA-DRIVEN  |  R-MULTIPLE  |  PROFIT',
-      features: [
-        { icon: Zap, label: 'Instant Analytics' },
-        { icon: CheckCircle2, label: 'Encrypted Ledger' },
-        { icon: Flame, label: 'Streak Tracking' }
-      ]
-    }
-  ];
-
   const experienceTiers = [
     { id: 'Beginner', title: 'Beginner (0-1y)' },
     { id: 'Intermediate', title: 'Intermediate (1-3y)' },
     { id: 'Expert', title: 'Expert (3y+)' }
   ];
-
-  const curSlide = slides[activeSlide];
 
   return (
     <div className="auth-ultra-container">
@@ -477,90 +413,9 @@ export const AuthPage = ({
       <div className="auth-ambient-blur-1" />
       <div className="auth-ambient-blur-2" />
 
-      {/* Main Split Card */}
+      {/* Centered Single-Column Auth Card */}
       <div className="auth-split-card">
-        {/* LEFT COLUMN: Visual Hero Showcase with Smooth Image Transitions */}
-        <div
-          className="auth-hero-showcase"
-          onMouseEnter={() => setIsPaused(true)}
-          onMouseLeave={() => setIsPaused(false)}
-        >
-          {/* Layered background images for smooth crossfade & Ken Burns effect */}
-          <div className="hero-background-layers" aria-hidden="true">
-            {slides.map((s, idx) => (
-              <div
-                key={idx}
-                className={`hero-bg-layer ${activeSlide === idx ? 'active' : ''}`}
-                style={{ backgroundImage: `url(${s.image})` }}
-              />
-            ))}
-          </div>
-
-          {/* Dark gradient overlay for contrast */}
-          <div className="auth-hero-overlay" />
-
-          {/* Top Branding */}
-          <div className="auth-hero-header">
-            <div className="auth-hero-logo">
-              <span className="hero-logo-badge">
-                <img src="/logo.png" alt="TradeJourn Logo" />
-              </span>
-              <div className="hero-logo-info">
-                <span className="hero-logo-title">TRADEJOURN</span>
-                <span className="hero-logo-subtitle">TRADE  |  ANALYZE  |  IMPROVE</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Big Stylized Slogan with smooth transition */}
-          <div className="auth-hero-body">
-            <div key={activeSlide} className="hero-slogan-wrapper hero-slide-fade">
-              <h2 className="hero-slogan-heading">
-                <span className="slogan-word-1">{curSlide.sloganLine1}</span>{' '}
-                <span className="slogan-script-glow">{curSlide.sloganHighlight}</span>
-                <br />
-                <span className="slogan-word-2">{curSlide.sloganLine2}</span>
-              </h2>
-              <div className="hero-slogan-sub">{curSlide.subtext}</div>
-            </div>
-          </div>
-
-          {/* Bottom Features & Carousel Dots */}
-          <div className="auth-hero-footer">
-            <div key={activeSlide} className="hero-features-row hero-features-fade">
-              {curSlide.features.map((feat, idx) => {
-                const IconComponent = feat.icon;
-                return (
-                  <div
-                    key={idx}
-                    className="hero-feature-item"
-                    style={{ animationDelay: `${idx * 70}ms` }}
-                  >
-                    <div className="hero-feature-icon-box">
-                      <IconComponent size={17} />
-                    </div>
-                    <span className="hero-feature-label">{feat.label}</span>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Pagination Indicators */}
-            <div className="hero-pagination-dots" role="tablist" aria-label="Feature slides">
-              {slides.map((_, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  className={`pagination-dot ${activeSlide === idx ? 'active' : ''}`}
-                  onClick={() => setActiveSlide(idx)}
-                  aria-label={`Go to slide ${idx + 1}`}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* RIGHT COLUMN: Authentication Form */}
+        {/* Authentication Form */}
         <div className="auth-form-column">
           {/* Top Actions: Home link, Mode toggle & Theme toggle */}
           <div className="auth-top-bar">
@@ -621,6 +476,10 @@ export const AuthPage = ({
 
           {/* Form Header */}
           <div className="auth-column-header">
+            <div className="auth-brand-inline">
+              <img src="/logo.png" alt="TradeJourn" className="auth-brand-inline-logo" />
+              <span className="auth-brand-inline-name">TRADEJOURN</span>
+            </div>
             <h1 className="auth-main-heading">
               {mode === 'register' ? 'Create an account' : 'Welcome back'}
             </h1>

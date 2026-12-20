@@ -2672,9 +2672,9 @@ label {
   max-height: 100dvh;
   width: 100%;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  padding: 32px 18px;
+  padding: 28px 18px;
   background: #080b11;
   position: relative;
   overflow-y: auto !important;
@@ -2712,15 +2712,15 @@ label {
   z-index: 1;
 }
 
-/* Main Split Card */
+/* Main Auth Card (Centered Single Column) */
 .auth-split-card {
   position: relative;
   z-index: 10;
   width: 100%;
-  max-width: 1060px;
-  min-height: 640px;
+  max-width: 520px;
+  margin: auto;
   display: grid;
-  grid-template-columns: 1.12fr 1fr;
+  grid-template-columns: 1fr;
   border-radius: 24px;
   overflow: hidden;
   background: #0c1017;
@@ -2744,24 +2744,9 @@ label {
 
   .auth-split-card {
     grid-template-columns: 1fr;
-    max-width: 560px;
-    min-height: auto;
+    max-width: 520px;
     border-radius: 18px;
-    margin: 0 auto;
-  }
-
-  .auth-hero-showcase {
-    min-height: 250px;
-    padding: 24px 20px 20px;
-  }
-
-  .hero-slogan-heading {
-    font-size: 1.8rem;
-  }
-
-  .slogan-script-glow {
-    font-size: 2.7rem;
-    line-height: 1;
+    margin: auto;
   }
 
   .auth-form-column {
@@ -2771,40 +2756,25 @@ label {
 
 @media (max-width: 480px) {
   .auth-ultra-container {
-    padding: 10px 8px 36px;
+    padding: 12px 10px 36px;
   }
 
-  .auth-hero-showcase {
-    min-height: 200px;
-    padding: 16px 14px 14px;
-  }
-
-  .hero-slogan-heading {
-    font-size: 1.45rem;
-  }
-
-  .slogan-script-glow {
-    font-size: 2.1rem;
-    margin: 0 4px;
-  }
-
-  .hero-slogan-sub {
-    font-size: 0.62rem;
-    letter-spacing: 0.14em;
-    margin-top: 10px;
-  }
-
-  .hero-features-row {
-    margin-bottom: 12px;
-    gap: 6px;
+  .auth-split-card {
+    border-radius: 16px;
+    margin: 0 auto;
   }
 
   .auth-main-heading {
-    font-size: 1.4rem;
+    font-size: 1.45rem;
   }
 
   .auth-form-column {
-    padding: 18px 12px 24px;
+    padding: 20px 14px 24px;
+  }
+
+  .mode-toggle-btn {
+    padding: 6px 12px;
+    font-size: 0.76rem;
   }
 }
 
@@ -3105,7 +3075,30 @@ label {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin-bottom: 22px;
+}
+
+.auth-brand-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.auth-brand-inline-logo {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  object-fit: cover;
+  border: 1px solid rgba(110, 86, 207, 0.35);
+}
+
+.auth-brand-inline-name {
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.85);
 }
 
 .auth-mode-pill-toggle {
@@ -4046,6 +4039,10 @@ input::-ms-clear {
 }
 
 [data-theme="light"] .auth-main-heading {
+  color: #0f172a;
+}
+
+[data-theme="light"] .auth-brand-inline-name {
   color: #0f172a;
 }
 

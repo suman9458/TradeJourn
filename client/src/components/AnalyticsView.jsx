@@ -17,6 +17,29 @@ const formatUSD = (val) => {
   return `${sign}$${abs.toLocaleString('en-US')}`;
 };
 
+const toSafeNum = (val, fallback = 0) => {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeServerBreakdown = (row, labelField, defaultLabel) => {
+  const totalR = toSafeNum(row?.totalR);
+  const totProf = row?.totalProfit !== undefined && row?.totalProfit !== null
+    ? Math.round(toSafeNum(row.totalProfit))
+    : Math.round(totalR * 100);
+  const cnt = Math.max(1, toSafeNum(row?.count, 1));
+  return {
+    [labelField]: row?.[labelField] ? String(row[labelField]) : defaultLabel,
+    count: toSafeNum(row?.count),
+    winRate: toSafeNum(row?.winRate),
+    avgPips: Math.round(toSafeNum(row?.avgPips)),
+    avgProfit: row?.avgProfit !== undefined && row?.avgProfit !== null
+      ? Math.round(toSafeNum(row.avgProfit))
+      : Math.round(totProf / cnt),
+    totalProfit: totProf
+  };
+};
+
 const sortByBestPerformance = (a, b) => {
   const wrA = Number(a.winRate || 0);
   const wrB = Number(b.winRate || 0);
@@ -92,20 +115,9 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
   const setupStats = useMemo(() => {
     const sorter = setupSort === 'az' ? sortSetupByAZ : sortByBestPerformance;
     if (hasServerBreakdowns) {
-      return bkSetups.map(s => {
-        const totProf = s.totalProfit !== undefined
-          ? Math.round(s.totalProfit)
-          : Math.round((s.totalR || 0) * 100);
-        const cnt = s.count || 1;
-        return {
-          setup: s.setup,
-          count: s.count,
-          winRate: s.winRate || 0,
-          avgPips: Math.round(s.avgPips || 0),
-          avgProfit: s.avgProfit !== undefined ? Math.round(s.avgProfit) : Math.round(totProf / cnt),
-          totalProfit: totProf
-        };
-      }).sort(sorter);
+      return (Array.isArray(bkSetups) ? bkSetups : [])
+        .map(s => normalizeServerBreakdown(s, 'setup', 'Unassigned'))
+        .sort(sorter);
     }
 
     if (trades && trades.length > 0) {
@@ -137,20 +149,9 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
   // 2. Session Stats Breakdown (Ranked Best Performance on Top)
   const sessionStats = useMemo(() => {
     if (hasServerBreakdowns) {
-      return bkSessions.map(s => {
-        const totProf = s.totalProfit !== undefined
-          ? Math.round(s.totalProfit)
-          : Math.round((s.totalR || 0) * 100);
-        const cnt = s.count || 1;
-        return {
-          session: s.session,
-          count: s.count,
-          winRate: s.winRate || 0,
-          avgPips: Math.round(s.avgPips || 0),
-          avgProfit: s.avgProfit !== undefined ? Math.round(s.avgProfit) : Math.round(totProf / cnt),
-          totalProfit: totProf
-        };
-      }).sort(sortByBestPerformance);
+      return (Array.isArray(bkSessions) ? bkSessions : [])
+        .map(s => normalizeServerBreakdown(s, 'session', 'Other'))
+        .sort(sortByBestPerformance);
     }
 
     if (trades && trades.length > 0) {
@@ -283,20 +284,9 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
   // 3. Market Bias Stats Breakdown (Ranked Best Performance on Top)
   const biasStats = useMemo(() => {
     if (hasServerBreakdowns) {
-      return bkBiases.map(b => {
-        const totProf = b.totalProfit !== undefined
-          ? Math.round(b.totalProfit)
-          : Math.round((b.totalR || 0) * 100);
-        const cnt = b.count || 1;
-        return {
-          bias: b.bias,
-          count: b.count,
-          winRate: b.winRate || 0,
-          avgPips: Math.round(b.avgPips || 0),
-          avgProfit: b.avgProfit !== undefined ? Math.round(b.avgProfit) : Math.round(totProf / cnt),
-          totalProfit: totProf
-        };
-      }).sort(sortByBestPerformance);
+      return (Array.isArray(bkBiases) ? bkBiases : [])
+        .map(b => normalizeServerBreakdown(b, 'bias', 'Neutral'))
+        .sort(sortByBestPerformance);
     }
 
     if (trades && trades.length > 0) {
@@ -328,20 +318,9 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
   // 4. Emotional State Matrix Breakdown (Ranked Best Performance on Top)
   const emotionStats = useMemo(() => {
     if (hasServerBreakdowns) {
-      return bkEmotions.map(e => {
-        const totProf = e.totalProfit !== undefined
-          ? Math.round(e.totalProfit)
-          : Math.round((e.totalR || 0) * 100);
-        const cnt = e.count || 1;
-        return {
-          emotion: e.emotion,
-          count: e.count,
-          winRate: e.winRate || 0,
-          avgPips: Math.round(e.avgPips || 0),
-          avgProfit: e.avgProfit !== undefined ? Math.round(e.avgProfit) : Math.round(totProf / cnt),
-          totalProfit: totProf
-        };
-      }).sort(sortByBestPerformance);
+      return (Array.isArray(bkEmotions) ? bkEmotions : [])
+        .map(e => normalizeServerBreakdown(e, 'emotion', 'Calm'))
+        .sort(sortByBestPerformance);
     }
 
     if (trades && trades.length > 0) {
@@ -373,20 +352,9 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
   // 5. Execution Mistakes Breakdown
   const mistakeStats = useMemo(() => {
     if (hasServerBreakdowns) {
-      return bkMistakes.map(m => {
-        const totProf = m.totalProfit !== undefined
-          ? Math.round(m.totalProfit)
-          : Math.round((m.totalR || 0) * 100);
-        const cnt = m.count || 1;
-        return {
-          mistake: m.mistake,
-          count: m.count,
-          winRate: m.winRate || 0,
-          avgPips: Math.round(m.avgPips || 0),
-          avgProfit: m.avgProfit !== undefined ? Math.round(m.avgProfit) : Math.round(totProf / cnt),
-          totalProfit: totProf
-        };
-      }).sort((a, b) => a.totalProfit - b.totalProfit);
+      return (Array.isArray(bkMistakes) ? bkMistakes : [])
+        .map(m => normalizeServerBreakdown(m, 'mistake', 'Unspecified'))
+        .sort((a, b) => a.totalProfit - b.totalProfit);
     }
 
     if (trades && trades.length > 0) {
@@ -429,7 +397,7 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
   return (
     <div className="poppins-page" style={{ display: 'grid', gap: '22px' }}>
       <div className="analytics-grid-two-col">
-        
+
         {/* Setup Analysis */}
         <div className="dashboard-panel" style={{ marginBottom: 0 }}>
           <div className="panel-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
@@ -473,7 +441,7 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
                 {setupStats.map((s, idx) => (
                   <tr key={idx}>
                     <td>
-                      <span className={`pill-grade ${s.setup.toLowerCase().replace(/[^a-z]/g, '')}`}>
+                      <span className={`pill-grade ${String(s.setup || 'unassigned').toLowerCase().replace(/[^a-z]/g, '')}`}>
                         {s.setup}
                       </span>
                     </td>

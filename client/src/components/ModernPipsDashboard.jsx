@@ -51,6 +51,11 @@ import {
   ZoomOut
 } from 'lucide-react';
 
+const toSafeNum = (val, fallback = 0) => {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+};
+
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export const formatProfitShort = (num, symbol = '$') => {
@@ -319,7 +324,7 @@ export const ModernPipsDashboard = ({
   }, [selectedMonth, stats?.totalTrades, stats?.totalProfit, breakdowns]);
 
   const handlePrevMonth = () => {
-    const [mName, yStr] = selectedMonth.split(' ');
+    const [mName, yStr] = String(selectedMonth || '').split(' ');
     let mIdx = MONTH_NAMES.indexOf(mName);
     let y = parseInt(yStr, 10);
     if (mIdx === -1 || isNaN(y)) return;
@@ -334,7 +339,7 @@ export const ModernPipsDashboard = ({
   };
 
   const handleNextMonth = () => {
-    const [mName, yStr] = selectedMonth.split(' ');
+    const [mName, yStr] = String(selectedMonth || '').split(' ');
     let mIdx = MONTH_NAMES.indexOf(mName);
     let y = parseInt(yStr, 10);
     if (mIdx === -1 || isNaN(y)) return;
@@ -362,7 +367,9 @@ export const ModernPipsDashboard = ({
   const beCount = stats?.breakEvenTrades !== undefined ? stats.breakEvenTrades : beTrades.length;
 
   const winRateVal = totalTradesCount > 0
-    ? (stats?.winRate !== undefined ? Number(stats.winRate.toFixed(1)) : Number(((winCount / totalTradesCount) * 100).toFixed(1)))
+    ? (stats?.winRate !== undefined && stats?.winRate !== null
+        ? Number(toSafeNum(stats.winRate).toFixed(1))
+        : Number(((winCount / totalTradesCount) * 100).toFixed(1)))
     : 0;
 
   const totalPipsVal = stats?.totalPips !== undefined
@@ -422,20 +429,20 @@ export const ModernPipsDashboard = ({
       } = breakdowns.momTrends;
 
       if (curCount === 0 && Array.isArray(breakdowns.monthly) && breakdowns.monthly.length > 0) {
-        const sortedDesc = [...breakdowns.monthly].sort((a, b) => String(b._id).localeCompare(String(a._id)));
+        const sortedDesc = [...breakdowns.monthly].filter(Boolean).sort((a, b) => String(b._id || '').localeCompare(String(a._id || '')));
         const m0 = sortedDesc[0];
         const m1 = sortedDesc[1];
         if (m0) {
-          curCount = m0.count || 0;
-          curWins = m0.wins || 0;
-          curPips = m0.totalPips || 0;
-          curProfit = m0.totalProfitUSD || 0;
+          curCount = toSafeNum(m0.count);
+          curWins = toSafeNum(m0.wins);
+          curPips = toSafeNum(m0.totalPips);
+          curProfit = toSafeNum(m0.totalProfitUSD);
         }
         if (m1) {
-          lastCount = m1.count || 0;
-          lastWins = m1.wins || 0;
-          lastPips = m1.totalPips || 0;
-          lastProfit = m1.totalProfitUSD || 0;
+          lastCount = toSafeNum(m1.count);
+          lastWins = toSafeNum(m1.wins);
+          lastPips = toSafeNum(m1.totalPips);
+          lastProfit = toSafeNum(m1.totalProfitUSD);
         }
       }
 
@@ -504,8 +511,8 @@ export const ModernPipsDashboard = ({
     const prevDate = new Date(curYear, curMonth - 2, 1);
     let lastMonthKey = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
 
-    let curTrades = allTrades.filter(t => t.date && t.date.startsWith(curMonthKey));
-    let prevTrades = allTrades.filter(t => t.date && t.date.startsWith(lastMonthKey));
+    let curTrades = allTrades.filter(t => t?.date && String(t.date).startsWith(curMonthKey));
+    let prevTrades = allTrades.filter(t => t?.date && String(t.date).startsWith(lastMonthKey));
 
     // Fallback: If current calendar month has no trades yet, compare latest 2 active trade months
     if (curTrades.length === 0 && allTrades.length > 0) {
@@ -514,9 +521,9 @@ export const ModernPipsDashboard = ({
       )).sort().reverse();
 
       if (activeMonths.length >= 1) {
-        curTrades = allTrades.filter(t => t.date && t.date.startsWith(activeMonths[0]));
+        curTrades = allTrades.filter(t => t?.date && String(t.date).startsWith(activeMonths[0]));
         if (activeMonths.length >= 2) {
-          prevTrades = allTrades.filter(t => t.date && t.date.startsWith(activeMonths[1]));
+          prevTrades = allTrades.filter(t => t?.date && String(t.date).startsWith(activeMonths[1]));
         }
       }
     }
@@ -641,28 +648,28 @@ export const ModernPipsDashboard = ({
   const dailyPipsData = useMemo(() => {
     if (Array.isArray(effectiveBreakdowns?.daily)) {
       const yearDays = effectiveBreakdowns.daily
-        .filter(item => item._id && item._id.startsWith(selectedYear))
-        .sort((a, b) => a._id.localeCompare(b._id));
+        .filter(item => item?._id && String(item._id).startsWith(selectedYear))
+        .sort((a, b) => String(a._id).localeCompare(String(b._id)));
       if (yearDays.length > 0) {
         const displayDates = yearDays.length > 14 ? yearDays.slice(-14) : yearDays;
         return displayDates.map(item => {
-          const dStr = item._id;
+          const dStr = String(item._id || '');
           const parts = dStr.split('-');
           const monthNum = parseInt(parts[1], 10) - 1;
-          const monthName = MONTH_NAMES[monthNum] || parts[1];
-          const dayNum = parseInt(parts[2], 10);
+          const monthName = MONTH_NAMES[monthNum] || parts[1] || '';
+          const dayNum = parseInt(parts[2], 10) || 1;
           return {
             id: dStr,
             label: `${dayNum}`,
-            fullTitle: `${dayNum} ${monthName} ${parts[0]}`,
+            fullTitle: `${dayNum} ${monthName} ${parts[0] || ''}`.trim(),
             date: dStr,
-            pips: Math.round(item.pips || 0),
-            profitUSD: Math.round(item.profitUSD || 0),
-            profitText: formatCompact(item.profitUSD || 0),
-            rTotal: Number((item.rTotal || 0).toFixed(1)),
-            tradesCount: item.count || 0,
-            wins: item.wins || 0,
-            losses: item.losses || 0
+            pips: Math.round(toSafeNum(item.pips)),
+            profitUSD: Math.round(toSafeNum(item.profitUSD)),
+            profitText: formatCompact(toSafeNum(item.profitUSD)),
+            rTotal: Number(toSafeNum(item.rTotal).toFixed(1)),
+            tradesCount: toSafeNum(item.count),
+            wins: toSafeNum(item.wins),
+            losses: toSafeNum(item.losses)
           };
         });
       }
@@ -681,7 +688,7 @@ export const ModernPipsDashboard = ({
       }));
     }
 
-    const yearTrades = allTrades.filter(t => t.date && t.date.startsWith(selectedYear));
+    const yearTrades = allTrades.filter(t => t?.date && String(t.date).startsWith(selectedYear));
     const dayMap = {};
 
     yearTrades.forEach(t => {
@@ -723,7 +730,7 @@ export const ModernPipsDashboard = ({
           pips: Math.round(item.pips),
           profitUSD: Math.round(item.profitUSD || 0),
           profitText: formatCompact(item.profitUSD || 0),
-          rTotal: Number(item.rTotal.toFixed(1)),
+          rTotal: Number(toSafeNum(item.rTotal).toFixed(1)),
           tradesCount: item.tradesCount,
           wins: item.wins,
           losses: item.losses
@@ -751,7 +758,7 @@ export const ModernPipsDashboard = ({
     const weekMap = {};
     if (Array.isArray(effectiveBreakdowns?.daily)) {
       effectiveBreakdowns.daily
-        .filter(item => item._id && item._id.startsWith(selectedYear))
+        .filter(item => item?._id && String(item._id).startsWith(selectedYear))
         .forEach(item => {
           const wk = getISOWeekDetails(item._id);
           if (!wk) return;
@@ -778,7 +785,7 @@ export const ModernPipsDashboard = ({
           weekMap[key].dates.push(item._id);
         });
     } else {
-      const yearTrades = allTrades.filter(t => t.date && t.date.startsWith(selectedYear));
+      const yearTrades = allTrades.filter(t => t?.date && String(t.date).startsWith(selectedYear));
       yearTrades.forEach(t => {
         const wk = getISOWeekDetails(t.date);
         if (!wk) return;
@@ -796,13 +803,13 @@ export const ModernPipsDashboard = ({
             dates: []
           };
         }
-        weekMap[key].pips += getTradePips(t);
-        weekMap[key].rTotal += getTradeR(t);
-        weekMap[key].profitUSD += getTradeTakeProfitUSD(t);
+        weekMap[key].pips += toSafeNum(getTradePips(t));
+        weekMap[key].rTotal += toSafeNum(getTradeR(t));
+        weekMap[key].profitUSD += toSafeNum(getTradeTakeProfitUSD(t));
         weekMap[key].tradesCount += 1;
         if (isWinningTrade(t)) weekMap[key].wins += 1;
         if (isLosingTrade(t)) weekMap[key].losses += 1;
-        weekMap[key].dates.push(t.date);
+        weekMap[key].dates.push(String(t.date));
       });
     }
 
@@ -815,7 +822,7 @@ export const ModernPipsDashboard = ({
         const minDate = item.dates.slice().sort()[0];
         let subStr = '';
         if (minDate) {
-          const parts = minDate.split('-');
+          const parts = String(minDate).split('-');
           const mIdx = parseInt(parts[1], 10) - 1;
           subStr = ` (${MONTH_NAMES[mIdx] || ''})`;
         }
@@ -823,10 +830,10 @@ export const ModernPipsDashboard = ({
           id: k,
           label: `${item.weekNum}`,
           fullTitle: `Week ${item.weekNum}${subStr} ${selectedYear}`,
-          pips: Math.round(item.pips),
-          profitUSD: Math.round(item.profitUSD || 0),
-          profitText: formatCompact(item.profitUSD || 0),
-          rTotal: Number(item.rTotal.toFixed(1)),
+          pips: Math.round(toSafeNum(item.pips)),
+          profitUSD: Math.round(toSafeNum(item.profitUSD)),
+          profitText: formatCompact(toSafeNum(item.profitUSD)),
+          rTotal: Number(toSafeNum(item.rTotal).toFixed(1)),
           tradesCount: item.tradesCount,
           wins: item.wins,
           losses: item.losses
@@ -851,13 +858,13 @@ export const ModernPipsDashboard = ({
       const prefix = `${selectedYear}-${mStr}`;
 
       if (serverMonthly) {
-        const mItem = serverMonthly.find(m => m._id === prefix);
-        const count = mItem?.count || 0;
-        const pips = Number(mItem?.totalPips || 0);
-        const profitUSD = Number(mItem?.totalProfitUSD || 0);
-        const rTotal = Number(mItem?.totalR || 0);
-        const wins = mItem?.wins || 0;
-        const losses = mItem?.losses || 0;
+        const mItem = serverMonthly.find(m => m?._id === prefix);
+        const count = toSafeNum(mItem?.count);
+        const pips = toSafeNum(mItem?.totalPips);
+        const profitUSD = toSafeNum(mItem?.totalProfitUSD);
+        const rTotal = toSafeNum(mItem?.totalR);
+        const wins = toSafeNum(mItem?.wins);
+        const losses = toSafeNum(mItem?.losses);
         return {
           id: monthName,
           label: monthName,
@@ -867,17 +874,17 @@ export const ModernPipsDashboard = ({
           pips: Math.round(pips),
           profitUSD: Math.round(profitUSD),
           profitText: count > 0 ? formatCompact(profitUSD) : null,
-          rTotal: Number(rTotal.toFixed(1)),
+          rTotal: Number(toSafeNum(rTotal).toFixed(1)),
           tradesCount: count,
           wins,
           losses
         };
       }
 
-      const monthTrades = allTrades.filter(t => t.date && t.date.startsWith(prefix));
-      const pips = monthTrades.reduce((sum, t) => sum + getTradePips(t), 0);
-      const profitUSD = monthTrades.reduce((sum, t) => sum + getTradeTakeProfitUSD(t), 0);
-      const rTotal = monthTrades.reduce((sum, t) => sum + getTradeR(t), 0);
+      const monthTrades = allTrades.filter(t => t?.date && String(t.date).startsWith(prefix));
+      const pips = monthTrades.reduce((sum, t) => sum + toSafeNum(getTradePips(t)), 0);
+      const profitUSD = monthTrades.reduce((sum, t) => sum + toSafeNum(getTradeTakeProfitUSD(t)), 0);
+      const rTotal = monthTrades.reduce((sum, t) => sum + toSafeNum(getTradeR(t)), 0);
       const wins = monthTrades.filter(isWinningTrade).length;
       const losses = monthTrades.filter(isLosingTrade).length;
 
@@ -890,7 +897,7 @@ export const ModernPipsDashboard = ({
         pips: Math.round(pips),
         profitUSD: Math.round(profitUSD),
         profitText: monthTrades.length > 0 ? formatCompact(profitUSD) : null,
-        rTotal: Number(rTotal.toFixed(1)),
+        rTotal: Number(toSafeNum(rTotal).toFixed(1)),
         tradesCount: monthTrades.length,
         wins,
         losses
@@ -917,14 +924,14 @@ export const ModernPipsDashboard = ({
           pips: Math.round(pips),
           profitUSD: Math.round(profitUSD),
           profitText: count > 0 ? formatCompact(profitUSD) : null,
-          rTotal: Number(rTotal.toFixed(1)),
+          rTotal: Number(toSafeNum(rTotal).toFixed(1)),
           tradesCount: count,
           wins: yItem?.wins || 0,
           losses: yItem?.losses || 0
         };
       }
 
-      const yearTrades = allTrades.filter(t => t.date && t.date.startsWith(y));
+      const yearTrades = allTrades.filter(t => t?.date && String(t.date).startsWith(y));
       const pips = yearTrades.reduce((sum, t) => sum + getTradePips(t), 0);
       const profitUSD = yearTrades.reduce((sum, t) => sum + getTradeTakeProfitUSD(t), 0);
       const rTotal = yearTrades.reduce((sum, t) => sum + getTradeR(t), 0);
@@ -939,7 +946,7 @@ export const ModernPipsDashboard = ({
         pips: Math.round(pips),
         profitUSD: Math.round(profitUSD),
         profitText: yearTrades.length > 0 ? formatCompact(profitUSD) : null,
-        rTotal: Number(rTotal.toFixed(1)),
+        rTotal: Number(toSafeNum(rTotal).toFixed(1)),
         tradesCount: yearTrades.length,
         wins,
         losses
@@ -1025,7 +1032,7 @@ export const ModernPipsDashboard = ({
 
     const counts = {};
     allTrades.forEach(t => {
-      const sym = (t.instrument || 'EURUSD').trim().toUpperCase();
+      const sym = String(t?.instrument || 'EURUSD').trim().toUpperCase();
       counts[sym] = (counts[sym] || 0) + 1;
     });
 
@@ -1159,30 +1166,33 @@ export const ModernPipsDashboard = ({
 
   // 7. DYNAMIC RECENT TRADES (Sorted descending, canonical side & outcome)
   const recentTradesList = useMemo(() => {
-    const list = recentTrades && recentTrades.length > 0 ? recentTrades : allTrades.slice(0, 6);
-    return list.map(t => {
+    const list = Array.isArray(recentTrades) && recentTrades.length > 0
+      ? recentTrades
+      : (Array.isArray(allTrades) ? allTrades.slice(0, 6) : []);
+    return list.filter(Boolean).map(t => {
       const normRes = normalizeTradeResult(t);
       const isWin = normRes === 'WIN';
       const isLoss = normRes === 'LOSS';
-      const type = getTradeDisplaySide(t);
-      const pipsVal = getTradePips(t);
-      const rVal = getTradeR(t);
+      const type = String(getTradeDisplaySide(t) || 'Buy');
+      const pipsVal = toSafeNum(getTradePips(t));
+      const rVal = toSafeNum(getTradeR(t));
 
-      const pnlVal = getTradeTakeProfitUSD(t);
+      const pnlVal = toSafeNum(getTradeTakeProfitUSD(t));
       const pnlUSD = format(pnlVal, { showSign: true, decimals: 2 });
+      const rrNum = toSafeNum(t?.rr, 0);
 
       return {
         ...t,
-        date: t.date || 'Today',
-        asset: t.instrument || 'EURUSD',
+        date: t?.date ? String(t.date) : 'Today',
+        asset: t?.instrument ? String(t.instrument) : 'EURUSD',
         type,
-        entry: t.levelTraded || 'Market',
+        entry: t?.levelTraded ? String(t.levelTraded) : 'Market',
         exit: normRes,
         pips: `${pipsVal >= 0 ? '+' : ''}${pipsVal.toFixed(1)} Pips`,
         pnl: `${rVal >= 0 ? '+' : ''}${rVal.toFixed(1)}R`,
         pnlUSD,
         pnlVal,
-        rr: t.rr ? `${t.rr.toFixed(1)}` : '1.5',
+        rr: rrNum > 0 ? rrNum.toFixed(1) : '1.5',
         isWin,
         isLoss
       };
@@ -1191,7 +1201,7 @@ export const ModernPipsDashboard = ({
 
   // 8. DYNAMIC DAILY CALENDAR DAYS FOR SELECTED MONTH (Full-history server aggregation + local fallback)
   const calendarDays = useMemo(() => {
-    const [monthName, yearStr] = selectedMonth.split(' ');
+    const [monthName, yearStr] = String(selectedMonth || '').split(' ');
     const mIdx = MONTH_NAMES.indexOf(monthName);
     const yearNum = parseInt(yearStr, 10) || new Date().getFullYear();
     const safeMonthIdx = mIdx >= 0 ? mIdx : new Date().getMonth();
@@ -1329,12 +1339,12 @@ export const ModernPipsDashboard = ({
     };
 
     if (stats && stats.totalTrades !== undefined) {
-      const wCount = Number(stats.winningTrades || 0);
-      const lCount = Number(stats.losingTrades || 0);
-      const avgWinPipsVal = (wCount > 0 ? Number(stats.pipsGain || 0) / wCount : 0).toFixed(1);
-      const avgLossPipsVal = (lCount > 0 ? -(Number(stats.loosePips || 0) / lCount) : 0).toFixed(1);
-      const largestWinPipsVal = Number(stats.largestWinPips || 0).toFixed(1);
-      const largestLossPipsVal = Number(stats.largestLossPips || 0).toFixed(1);
+      const wCount = toSafeNum(stats.winningTrades);
+      const lCount = toSafeNum(stats.losingTrades);
+      const avgWinPipsVal = (wCount > 0 ? toSafeNum(stats.pipsGain) / wCount : 0).toFixed(1);
+      const avgLossPipsVal = (lCount > 0 ? -(toSafeNum(stats.loosePips) / lCount) : 0).toFixed(1);
+      const largestWinPipsVal = toSafeNum(stats.largestWinPips).toFixed(1);
+      const largestLossPipsVal = toSafeNum(stats.largestLossPips).toFixed(1);
 
       return {
         avgWin: `+${avgWinPipsVal} Pips`,
@@ -2125,7 +2135,7 @@ export const ModernPipsDashboard = ({
                         <span>{t.asset}</span>
                       </td>
                       <td>
-                        <span className={`cell-type-badge ${t.type.toLowerCase()}`}>
+                        <span className={`cell-type-badge ${String(t?.type || 'buy').toLowerCase()}`}>
                           {t.type}
                         </span>
                       </td>

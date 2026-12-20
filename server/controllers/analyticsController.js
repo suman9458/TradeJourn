@@ -46,7 +46,7 @@ const buildNormalizedMatchAndProjectStages = (ownerId) => [
     $addFields: {
       effPips: {
         $let: {
-          vars: { rawPips: { $ifNull: ['$pips', 0] } },
+          vars: { rawPips: { $convert: { input: '$pips', to: 'double', onError: 0, onNull: 0 } } },
           in: {
             $switch: {
               branches: [
@@ -65,9 +65,9 @@ const buildNormalizedMatchAndProjectStages = (ownerId) => [
               case: { $eq: ['$normResult', 'WIN'] },
               then: {
                 $cond: [
-                  { $gt: [{ $ifNull: ['$rResult', 0] }, 0] },
-                  { $abs: '$rResult' },
-                  { $abs: { $ifNull: ['$rr', 0] } }
+                  { $gt: [{ $convert: { input: '$rResult', to: 'double', onError: 0, onNull: 0 } }, 0] },
+                  { $abs: { $convert: { input: '$rResult', to: 'double', onError: 0, onNull: 0 } } },
+                  { $abs: { $convert: { input: '$rr', to: 'double', onError: 0, onNull: 0 } } }
                 ]
               }
             },
@@ -75,8 +75,8 @@ const buildNormalizedMatchAndProjectStages = (ownerId) => [
               case: { $eq: ['$normResult', 'LOSS'] },
               then: {
                 $cond: [
-                  { $ne: [{ $ifNull: ['$rResult', 0] }, 0] },
-                  { $multiply: [-1, { $abs: '$rResult' }] },
+                  { $ne: [{ $convert: { input: '$rResult', to: 'double', onError: 0, onNull: 0 } }, 0] },
+                  { $multiply: [-1, { $abs: { $convert: { input: '$rResult', to: 'double', onError: 0, onNull: 0 } } }] },
                   -1
                 ]
               }
@@ -112,9 +112,9 @@ const buildNormalizedMatchAndProjectStages = (ownerId) => [
           vars: {
             rawTp: {
               $cond: [
-                { $ne: [{ $ifNull: ['$takeProfit', 0] }, 0] },
-                '$takeProfit',
-                { $ifNull: ['$takeProfitUSD', 0] }
+                { $ne: [{ $convert: { input: '$takeProfit', to: 'double', onError: 0, onNull: 0 } }, 0] },
+                { $convert: { input: '$takeProfit', to: 'double', onError: 0, onNull: 0 } },
+                { $convert: { input: '$takeProfitUSD', to: 'double', onError: 0, onNull: 0 } }
               ]
             }
           },
@@ -578,7 +578,12 @@ const getBreakdowns = async (req, res, next) => {
           riskBuckets: [
             {
               $project: {
-                rrVal: { $cond: [{ $ne: [{ $ifNull: ['$rr', 0] }, 0] }, '$rr', { $abs: '$effR' }] }
+                rrVal: {
+                  $let: {
+                    vars: { numRR: { $convert: { input: '$rr', to: 'double', onError: 0, onNull: 0 } } },
+                    in: { $cond: [{ $ne: ['$$numRR', 0] }, '$$numRR', { $abs: '$effR' }] }
+                  }
+                }
               }
             },
             {

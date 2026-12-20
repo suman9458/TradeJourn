@@ -36,7 +36,13 @@ import authHeroImg1 from '../assets/auth-trading-hero.jpg';
 import authHeroImg2 from '../assets/auth-trading-hero-2.jpg';
 import authHeroImg3 from '../assets/auth-trading-hero-3.jpg';
 
-export const AuthPage = ({ onDemoAccess, theme: propTheme, onToggleTheme: propToggleTheme }) => {
+export const AuthPage = ({
+  onDemoAccess,
+  theme: propTheme,
+  onToggleTheme: propToggleTheme,
+  initialMode = 'register',
+  onNavigate
+}) => {
   const { login, register, demoLogin, authNotice, clearAuthNotice } = useAuth();
 
   const [localTheme, setLocalTheme] = useState(() => {
@@ -62,12 +68,14 @@ export const AuthPage = ({ onDemoAccess, theme: propTheme, onToggleTheme: propTo
     }
   };
 
-  useEffect(() => {
-    document.title = 'TradeJourn | Institutional Trading Journal';
-  }, []);
-
   // Mode: 'register' | 'login'
-  const [mode, setMode] = useState('register');
+  const [mode, setMode] = useState(() => (initialMode === 'login' ? 'login' : 'register'));
+
+  useEffect(() => {
+    if (initialMode === 'login' || initialMode === 'register') {
+      setMode(initialMode);
+    }
+  }, [initialMode]);
 
   // Carousel Slide & Auto-Slide (pauses on hover)
   const [activeSlide, setActiveSlide] = useState(0);
@@ -554,23 +562,50 @@ export const AuthPage = ({ onDemoAccess, theme: propTheme, onToggleTheme: propTo
 
         {/* RIGHT COLUMN: Authentication Form */}
         <div className="auth-form-column">
-          {/* Top Actions: Theme toggle & Mode toggle */}
+          {/* Top Actions: Home link, Mode toggle & Theme toggle */}
           <div className="auth-top-bar">
-            <div className="auth-mode-pill-toggle">
-              <button
-                type="button"
-                className={`mode-toggle-btn ${mode === 'register' ? 'active' : ''}`}
-                onClick={() => { setMode('register'); setError(''); clearAuthNotice?.(); }}
-              >
-                Sign Up
-              </button>
-              <button
-                type="button"
-                className={`mode-toggle-btn ${mode === 'login' ? 'active' : ''}`}
-                onClick={() => { setMode('login'); setError(''); clearAuthNotice?.(); }}
-              >
-                Log In
-              </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              {onNavigate && (
+                <a
+                  href="/"
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    onNavigate('/');
+                  }}
+                  className="mode-toggle-btn"
+                  style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                >
+                  <ArrowLeft size={14} />
+                  <span>Home</span>
+                </a>
+              )}
+              <div className="auth-mode-pill-toggle">
+                <button
+                  type="button"
+                  className={`mode-toggle-btn ${mode === 'register' ? 'active' : ''}`}
+                  onClick={() => {
+                    setMode('register');
+                    setError('');
+                    clearAuthNotice?.();
+                    if (onNavigate && window.location.pathname !== '/signup') onNavigate('/signup');
+                  }}
+                >
+                  Sign Up
+                </button>
+                <button
+                  type="button"
+                  className={`mode-toggle-btn ${mode === 'login' ? 'active' : ''}`}
+                  onClick={() => {
+                    setMode('login');
+                    setError('');
+                    clearAuthNotice?.();
+                    if (onNavigate && window.location.pathname !== '/login') onNavigate('/login');
+                  }}
+                >
+                  Log In
+                </button>
+              </div>
             </div>
 
             <button

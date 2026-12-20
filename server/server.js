@@ -14,6 +14,7 @@ const { connectDB, disconnectDB } = require('./config/db');
 const { attachRequestId, notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 const { logEvent } = require('./utils/logger');
 const { seedDemoData } = require('./utils/seedData');
+const { createSeoRouter } = require('./routes/seoRoutes');
 
 // Route imports
 const authRoutes = require('./routes/authRoutes');
@@ -43,8 +44,8 @@ app.use(
         defaultSrc: ["'self'"],
         imgSrc: ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com', 'https:'],
         scriptSrc: isProduction
-          ? ["'self'", "'unsafe-inline'"]
-          : ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+          ? ["'self'", "'unsafe-inline'", 'https://www.googletagmanager.com']
+          : ["'self'", "'unsafe-inline'", "'unsafe-eval'", 'https://www.googletagmanager.com'],
         styleSrc: ["'self'", "'unsafe-inline'", 'https:'],
         fontSrc: ["'self'", 'https:', 'data:'],
         connectSrc: ["'self'", 'https:', 'http:', 'ws:', 'wss:']
@@ -58,19 +59,16 @@ app.use(
 );
 app.use(compression());
 
-// Serve production static assets before API middleware
 const clientDistPath = path.join(__dirname, '../client/dist');
-if (fs.existsSync(clientDistPath) && process.env.NODE_ENV === 'production') {
-  app.use(express.static(clientDistPath, {
-    maxAge: '1d',
-    index: false
-  }));
-}
 
 // SEC-05: Strict CORS whitelist - eliminate reflected origin credentials bypass
 const allowedOrigins = [
+  process.env.SITE_URL,
+  process.env.PUBLIC_SITE_URL,
   process.env.CLIENT_URL,
   process.env.RENDER_EXTERNAL_URL,
+  'https://tradejourn.in',
+  'https://www.tradejourn.in',
   'https://tradejourn.onrender.com',
   ...(isProduction ? [] : [
     'http://localhost:5173',
@@ -193,15 +191,21 @@ app.use('/api/upload', uploadRoutes);
 app.use('/api/feedback', feedbackRoutes);
 app.use('/api/admin', adminRoutes);
 
-// Ensure unknown /api/* routes always return structured JSON 404 before SPA fallback
+// Ensure unknown /api/* routes always return structured JSON 404 before SEO & static handlers
 app.use('/api', notFoundHandler);
 
-// SPA Fallback: Serve index.html in production, or redirect to Vite dev server in development
-if (fs.existsSync(clientDistPath) && process.env.NODE_ENV === 'production') {
-  app.get('*', (req, res, next) => {
-    if (req.url.startsWith('/api')) return next();
-    res.sendFile(path.join(clientDistPath, 'index.html'));
-  });
+// Technical SEO routes (/robots.txt, /sitemap.xml, prerendered public routes & HTTP 404 page)
+const { router: seoRouter } = createSeoRouter({
+  clientDistPath: isProduction ? clientDistPath : null
+});
+app.use('/', seoRouter);
+
+// Serve production static assets (JS, CSS, images, manifest) after robots.txt/sitemap.xml/HTML routes
+if (fs.existsSync(clientDistPath) && isProduction) {
+  app.use(express.static(clientDistPath, {
+    maxAge: '1d',
+    index: false
+  }));
 } else {
   app.get('/', (req, res) => {
     res.redirect('http://localhost:5173');

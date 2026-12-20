@@ -1,0 +1,291 @@
+{
+  "siteName": "TradeJourn",
+  "defaultSiteUrl": "https://tradejourn.in",
+  "ogImagePath": "/og-preview.png",
+  "ogImageAlt": "TradeJourn Trading Journal and Performance Analytics Dashboard Preview",
+  "supportEmail": "support@tradejourn.com",
+  "routes": [
+    {
+      "path": "/",
+      "title": "TradeJourn – Trading Journal & Performance Analytics",
+      "description": "Track your trades, analyze trading performance, identify mistakes and build better trading habits with TradeJourn, an AI-powered trading journal for traders.",
+      "h1": "Turn Every Trade Into a Lesson.",
+      "section": "home",
+      "ogType": "website",
+      "indexable": true,
+      "changefreq": "weekly",
+      "priority": "1.0",
+      "breadcrumbs": [
+        { "name": "Home", "path": "/" }
+      ]
+    },
+    {
+      "path": "/features",
+      "title": "Trading Journal Software Features | TradeJourn",
+      "description": "Explore TradeJourn features including manual trade logging, automated MT5 sync, performance analytics, psychology tracking, prop firm goals, calendar heatmaps, and CSV/PDF reports.",
+      "h1": "Purpose-Built Tools to Audit Every Trade and Habit",
+      "section": "features",
+      "ogType": "website",
+      "indexable": true,
+      "changefreq": "weekly",
+      "priority": "0.9",
+      "breadcrumbs": [
+        { "name": "Home", "path": "/" },
+        { "name": "Features", "path": "/features" }
+      ]
+    },
+    {
+      "path": "/trading-journal",
+      "title": "Online & Forex Trading Journal for Disciplined Execution | TradeJourn",
+      "description": "Maintain a structured digital trading journal for Forex, crypto, stocks, indices, commodities, and prop firm challenges with chart screenshots, mistake tags, and R-multiple tracking.",
+      "h1": "A Digital Trading Journal Built for Structured Trade Reviews",
+      "section": "trading-journal",
+      "ogType": "website",
+      "indexable": true,
+      "changefreq": "weekly",
+      "priority": "0.9",
+      "breadcrumbs": [
+        { "name": "Home", "path": "/" },
+        { "name": "Trading Journal", "path": "/trading-journal" }
+      ]
+    },
+    {
+      "path": "/trading-analytics",
+      "title": "Trading Analytics Software & Performance Tracker | TradeJourn",
+      "description": "Analyze Win Rate, Profit Factor, Expectancy, R-Multiples, equity curves, session edge, weekday consistency, and trading psychology patterns in TradeJourn.",
+      "h1": "Institutional-Grade Trading Performance Analytics",
+      "section": "trading-analytics",
+      "ogType": "website",
+      "indexable": true,
+      "changefreq": "weekly",
+      "priority": "0.9",
+      "breadcrumbs": [
+        { "name": "Home", "path": "/" },
+        { "name": "Trading Analytics", "path": "/trading-analytics" }
+      ]
+    },
+    {
+      "path": "/ai-trading-coach",
+      "title": "AI Trading Journal Coach for Behavioral Review | TradeJourn",
+      "description": "Understand your historical trading patterns with TradeJourn AI Trading Coach. Inspect drawdown causes, session strengths, and emotional leaks backed by your own ledger.",
+      "h1": "An AI Trading Coach Grounded in Your Own Ledger",
+      "section": "ai-trading-coach",
+      "ogType": "website",
+      "indexable": true,
+      "changefreq": "weekly",
+      "priority": "0.85",
+      "breadcrumbs": [
+        { "name": "Home", "path": "/" },
+        { "name": "AI Trading Coach", "path": "/ai-trading-coach" }
+      ]
+    },
+    {
+      "path": "/how-it-works",
+      "title": "How TradeJourn Works | 4-Step Trade Review Workflow",
+      "description": "Learn how to use TradeJourn in four clear steps: create your account, record or sync MT5 trades, analyze performance breakdowns, and review mistakes systematically.",
+      "h1": "From Raw Executions to Repeatable Trading Habits",
+      "section": "how-it-works",
+      "ogType": "website",
+      "indexable": true,
+      "changefreq": "monthly",
+      "priority": "0.8",
+      "breadcrumbs": [
+        { "name": "Home", "path": "/" },
+        { "name": "How It Works", "path": "/how-it-works" }
+      ]
+    },
+    {
+      "path": "/blog",
+      "title": "Trading Journal & Performance Analytics Blog | TradeJourn",
+      "description": "Practical, formula-accurate guides on maintaining a trading journal, calculating win rate and risk-to-reward ratio, identifying overtrading, and reviewing weekly performance.",
+      "h1": "Trading Journal Guides & Performance Analytics Resources",
+      "section": "blog",
+      "ogType": "website",
+      "indexable": true,
+      "changefreq": "weekly",
+      "priority": "0.85",
+      "breadcrumbs": [
+        { "name": "Home", "path": "/" },
+        { "name": "Blog", "path": "/blog" }
+      ]
+    },
+    {
+      "path": "/about",
+      "title": "About TradeJourn | Transparent Trading Analytics Architecture",
+      "description": "Learn why TradeJourn was built, the transparent math behind its analytics engine, and how it helps serious Forex, crypto, stock, and prop firm traders audit execution.",
+      "h1": "Built to Turn Execution Data Into Trading Discipline",
+      "section": "about",
+      "ogType": "website",
+      "indexable": true,
+      "changefreq": "monthly",
+      "priority": "0.6",
+      "breadcrumbs": [
+        { "name": "Home", "path": "/" },
+        { "name": "About", "path": "/about" }
+      ]
+    },
+    {
+      "path": "/contact",
+      "title": "Contact TradeJourn | Support & Product Feedback",
+      "description": "Reach the TradeJourn team for product support, account recovery questions, bug reports, or feature feedback.",
+      "h1": "Contact TradeJourn Support",
+      "section": "contact",
+      "ogType": "website",
+      "indexable": true,
+      "changefreq": "monthly",
+      "priority": "0.6",
+      "breadcrumbs": [
+        { "name": "Home", "path": "/" },
+        { "name": "Contact", "path": "/contact" }
+      ]
+    },
+    {
+      "path": "/privacy-policy",
+      "title": "Privacy Policy | TradeJourn",
+      "description": "Read how TradeJourn handles account details, trade logs, chart uploads, analytics consent, and security protections.",
+      "h1": "Privacy Policy",
+      "section": "privacy-policy",
+      "ogType": "website",
+      "indexable": true,
+      "changefreq": "yearly",
+      "priority": "0.4",
+      "breadcrumbs": [
+        { "name": "Home", "path": "/" },
+        { "name": "Privacy Policy", "path": "/privacy-policy" }
+      ]
+    },
+    {
+      "path": "/terms-and-conditions",
+      "title": "Terms and Conditions | TradeJourn",
+      "description": "Review the TradeJourn Terms and Conditions covering platform purpose, non-advisory disclaimers, user accounts, and acceptable use.",
+      "h1": "Terms and Conditions",
+      "section": "terms-and-conditions",
+      "ogType": "website",
+      "indexable": true,
+      "changefreq": "yearly",
+      "priority": "0.4",
+      "breadcrumbs": [
+        { "name": "Home", "path": "/" },
+        { "name": "Terms and Conditions", "path": "/terms-and-conditions" }
+      ]
+    },
+    {
+      "path": "/risk-disclaimer",
+      "title": "Trading Risk Disclaimer | TradeJourn",
+      "description": "Important risk disclosure for traders using TradeJourn for trade recordkeeping, performance tracking, and AI-assisted historical analysis.",
+      "h1": "Trading Risk Disclaimer",
+      "section": "risk-disclaimer",
+      "ogType": "website",
+      "indexable": true,
+      "changefreq": "yearly",
+      "priority": "0.4",
+      "breadcrumbs": [
+        { "name": "Home", "path": "/" },
+        { "name": "Risk Disclaimer", "path": "/risk-disclaimer" }
+      ]
+    },
+    {
+      "path": "/login",
+      "title": "Log In to TradeJourn | Trading Journal Sign In",
+      "description": "Sign in to access your TradeJourn digital trading ledger, analytics dashboard, and MT5 integrations.",
+      "h1": "Welcome back",
+      "section": "auth-login",
+      "ogType": "website",
+      "indexable": false,
+      "breadcrumbs": [
+        { "name": "Home", "path": "/" },
+        { "name": "Log In", "path": "/login" }
+      ]
+    },
+    {
+      "path": "/signup",
+      "title": "Sign Up for TradeJourn | Create Your Trading Journal",
+      "description": "Create your TradeJourn account to log trades, track win rate and profit factor, and audit trading psychology.",
+      "h1": "Create an account",
+      "section": "auth-signup",
+      "ogType": "website",
+      "indexable": false,
+      "breadcrumbs": [
+        { "name": "Home", "path": "/" },
+        { "name": "Sign Up", "path": "/signup" }
+      ]
+    },
+    {
+      "path": "/dashboard",
+      "title": "TradeJourn Workspace",
+      "description": "Private authenticated TradeJourn trading analytics workspace.",
+      "h1": "Trading Workspace",
+      "section": "dashboard",
+      "ogType": "website",
+      "indexable": false,
+      "breadcrumbs": []
+    }
+  ],
+  "articles": [
+    {
+      "slug": "what-is-a-trading-journal-and-how-to-maintain-one",
+      "path": "/blog/what-is-a-trading-journal-and-how-to-maintain-one",
+      "title": "What Is a Trading Journal and How to Maintain One? | TradeJourn",
+      "headline": "What Is a Trading Journal and How to Maintain One?",
+      "description": "Learn what a trading journal actually tracks beyond P&L, which metrics matter most, common logging mistakes, and a repeatable routine to maintain one.",
+      "category": "Foundations",
+      "publishedAt": "2026-10-15",
+      "updatedAt": "2026-12-10",
+      "readingTimeMinutes": 7,
+      "changefreq": "monthly",
+      "priority": "0.8"
+    },
+    {
+      "slug": "how-to-calculate-your-trading-win-rate",
+      "path": "/blog/how-to-calculate-your-trading-win-rate",
+      "title": "How to Calculate Your Trading Win Rate (With Breakeven Rules) | TradeJourn",
+      "headline": "How to Calculate Your Trading Win Rate",
+      "description": "Understand the exact trading win rate formula, how breakeven trades change the denominator, why high win rates can still lose money, and how to pair win rate with expectancy.",
+      "category": "Analytics",
+      "publishedAt": "2026-10-22",
+      "updatedAt": "2026-12-12",
+      "readingTimeMinutes": 6,
+      "changefreq": "monthly",
+      "priority": "0.8"
+    },
+    {
+      "slug": "how-to-calculate-risk-to-reward-ratio",
+      "path": "/blog/how-to-calculate-risk-to-reward-ratio",
+      "title": "How to Calculate Risk-to-Reward Ratio & R-Multiples | TradeJourn",
+      "headline": "How to Calculate Risk-to-Reward Ratio",
+      "description": "Master planned vs. realized risk-to-reward ratio calculations with a worked EUR/USD example, break-even win rate thresholds, and R-multiple tracking.",
+      "category": "Risk Management",
+      "publishedAt": "2026-11-02",
+      "updatedAt": "2026-12-14",
+      "readingTimeMinutes": 6,
+      "changefreq": "monthly",
+      "priority": "0.8"
+    },
+    {
+      "slug": "how-to-identify-overtrading-using-a-trading-journal",
+      "path": "/blog/how-to-identify-overtrading-using-a-trading-journal",
+      "title": "How to Identify Overtrading Using a Trading Journal | TradeJourn",
+      "headline": "How to Identify Overtrading Using a Trading Journal",
+      "description": "Discover measurable signals of overtrading inside your trade logs: trade frequency spikes, consecutive loss acceleration, off-session entries, and No Setup tags.",
+      "category": "Psychology & Review",
+      "publishedAt": "2026-11-18",
+      "updatedAt": "2026-12-16",
+      "readingTimeMinutes": 7,
+      "changefreq": "monthly",
+      "priority": "0.8"
+    },
+    {
+      "slug": "how-to-review-your-weekly-trading-performance",
+      "path": "/blog/how-to-review-your-weekly-trading-performance",
+      "title": "How to Review Your Weekly Trading Performance | TradeJourn",
+      "headline": "How to Review Your Weekly Trading Performance",
+      "description": "Follow a structured weekend review checklist using win rate, profit factor, discipline score, session breakdowns, and mistake tagging before Monday open.",
+      "category": "Psychology & Review",
+      "publishedAt": "2026-12-01",
+      "updatedAt": "2026-12-18",
+      "readingTimeMinutes": 8,
+      "changefreq": "monthly",
+      "priority": "0.8"
+    }
+  ]
+}

@@ -3,7 +3,7 @@
    Inspired by Bloomberg Terminal, TradeZella, and TradingView Pro
    ========================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700;800&family=Poppins:wght@300;400;500;600;700;800;900&display=swap');
+/* Google Fonts loaded cleanly via index.html preconnect + swap link to prevent render-blocking CSS import */
 
 :root {
   /* Surface Layers */

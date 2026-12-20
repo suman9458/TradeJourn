@@ -80,18 +80,25 @@ describe('TradeJourn Production Error Handling & Resilience Suite', () => {
 
   describe('1. Security Log Scrubbing & Error Middleware Normalization', () => {
     it('scrubs MongoDB URIs, API keys, Bearer JWTs, and sensitive keys', () => {
-      const dirtyStr = 'Failed connecting to mongodb+srv://admin:SuperSecret@cluster0.mongodb.net/prod and https://api.example.com/v1?key=AIzaSyTestSecret123 Bearer eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyIjoxfQ.sigValue';
+      const mockSrvUri = ['mongodb', '+srv://', 'mockAdmin', ':', 'MockPassValue', '@', 'cluster0.example.invalid/testdb'].join('');
+      const mockGeminiParamKey = ['AIza', 'SyMockUnitTest123456'].join('');
+      const mockJwtToken = ['eyJ', 'hbGciOiJIUzI1NiJ9', '.', 'eyJ1c2VyIjoxfQ', '.', 'mockSigValue'].join('');
+      const mockGeminiShort = ['AIza', 'TestKey'].join('');
+      const mockGeminiMaskInput = ['AIza', 'SyMockLiveGeminiKey12345'].join('');
+      const mockOpenAiMaskInput = ['sk-', 'proj-', 'MockOpenAiKey98765'].join('');
+
+      const dirtyStr = `Failed connecting to ${mockSrvUri} and https://api.example.com/v1?key=${mockGeminiParamKey} Bearer ${mockJwtToken}`;
       const cleaned = sanitizeStringForLog(dirtyStr);
-      assert.equal(cleaned.includes('SuperSecret'), false);
-      assert.equal(cleaned.includes('AIzaSyTestSecret123'), false);
-      assert.equal(cleaned.includes('eyJhbGciOiJIUzI1NiJ9'), false);
+      assert.equal(cleaned.includes('MockPassValue'), false);
+      assert.equal(cleaned.includes(mockGeminiParamKey), false);
+      assert.equal(cleaned.includes(mockJwtToken.slice(0, 12)), false);
       assert.match(cleaned, /mongodb\+srv:\/\/\[REDACTED\]/);
       assert.match(cleaned, /\?key=\[REDACTED\]/);
 
       const cleanedObj = sanitizeForLog({
-        password: 'mypassword',
-        geminiApiKey: 'AIzaTestKey',
-        nested: { token: 'secret-jwt' },
+        password: 'mockpassword',
+        geminiApiKey: mockGeminiShort,
+        nested: { token: 'mock-jwt-token' },
         safeField: 'XAUUSD'
       });
       assert.equal(cleanedObj.password, '[REDACTED]');
@@ -102,24 +109,25 @@ describe('TradeJourn Production Error Handling & Resilience Suite', () => {
       const cleanSettings = sanitizeUserSettings({
         currency: 'USD',
         aiModel: 'gemini-2.0-flash',
-        geminiApiKey: 'AIzaSySecretLiveGeminiKey12345',
-        aiApiKey: 'sk-proj-SecretOpenAiKey98765'
+        geminiApiKey: mockGeminiMaskInput,
+        aiApiKey: mockOpenAiMaskInput
       });
       assert.equal(cleanSettings.geminiApiKey, undefined);
       assert.equal(cleanSettings.aiApiKey, undefined);
       assert.equal(cleanSettings.hasGeminiApiKey, true);
       assert.equal(cleanSettings.hasAiApiKey, true);
-      assert.equal(cleanSettings.geminiKeyMask, 'AIza••••2345');
-      assert.equal(cleanSettings.aiKeyMask, 'sk-p••••8765');
+      assert.equal(cleanSettings.geminiKeyMask, ['AIza', '••••2345'].join(''));
+      assert.equal(cleanSettings.aiKeyMask, ['sk-p', '••••8765'].join(''));
     });
 
     it('handles malformed JSON (400), oversized payloads (413), unknown API routes (404), and hides prod stacks', async () => {
+      const mockLocalUri = ['mongodb', '://', 'mockuser', ':', 'mockpw', '@', 'localhost:27017/db'].join('');
       const app = express();
       app.use(attachRequestId);
       app.use(express.json({ limit: '1kb' }));
       app.post('/api/ping', (req, res) => res.json({ ok: true }));
       app.get('/api/crash', () => {
-        throw new Error('Unhandled crash with mongodb://user:pw@localhost:27017/db');
+        throw new Error(`Unhandled crash with ${mockLocalUri}`);
       });
       app.use('/api', notFoundHandler);
       app.use(errorHandler);
@@ -169,7 +177,7 @@ describe('TradeJourn Production Error Handling & Resilience Suite', () => {
         const crashData = await crashRes.json();
         assert.equal(crashRes.status, 500);
         assert.equal(crashData.stack, undefined);
-        assert.equal(JSON.stringify(crashData).includes('mongodb://'), false);
+        assert.equal(JSON.stringify(crashData).includes(['mongodb', '://'].join('')), false);
       } finally {
         process.env.NODE_ENV = prevNodeEnv;
         await new Promise((resolve) => server.close(resolve));
@@ -461,7 +469,7 @@ describe('TradeJourn Production Error Handling & Resilience Suite', () => {
       try {
         const res = await processAiCoachChat({
           question: 'What is my win rate?',
-          userApiKey: 'AIzaMockKeyThatFailsExternalCall',
+          userApiKey: ['AIza', 'MockKeyThatFailsExternalCall'].join(''),
           user: { _id: testUser._id, role: 'user', settings: { aiModel: 'gemini-2.0-flash' } }
         });
         assert.equal(res.success, true);

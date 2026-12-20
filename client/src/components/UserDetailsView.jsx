@@ -27,10 +27,12 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 
 export const UserDetailsView = ({ theme }) => {
   const isLight = theme === 'light' || (typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'light');
   const { user: currentAdmin } = useAuth();
+  const { showToast } = useToast();
 
   const [users, setUsers] = useState([]);
   const [stats, setStats] = useState({
@@ -133,7 +135,7 @@ export const UserDetailsView = ({ theme }) => {
         setTimeout(() => setActionSuccess(''), 3500);
       }
     } catch (err) {
-      alert('Failed to update role: ' + (err.message || 'Unknown error'));
+      showToast(err.message || 'Failed to update user role.', 'error', { dedupeKey: 'admin-role-err' });
     } finally {
       setUpdatingId(null);
     }
@@ -142,11 +144,11 @@ export const UserDetailsView = ({ theme }) => {
   const handleDeleteUser = async (targetUser) => {
     const isSelf = targetUser.id === currentAdmin?.id || targetUser.userId === currentAdmin?.userId;
     if (isSelf) {
-      alert('You cannot delete your own admin account while logged in.');
+      showToast('You cannot delete your own admin account while logged in.', 'warning', { dedupeKey: 'admin-self-del' });
       return;
     }
     if (targetUser.userId === '@sumansingh9458') {
-      alert('The primary system admin account (@sumansingh9458) cannot be deleted.');
+      showToast('The primary system admin account (@sumansingh9458) cannot be deleted.', 'warning', { dedupeKey: 'admin-root-del' });
       return;
     }
 
@@ -174,7 +176,7 @@ export const UserDetailsView = ({ theme }) => {
         setTimeout(() => setActionSuccess(''), 3500);
       }
     } catch (err) {
-      alert('Failed to delete user: ' + (err.message || 'Unknown error'));
+      showToast(err.message || 'Failed to delete user.', 'error', { dedupeKey: 'admin-user-del-err' });
     } finally {
       setDeletingId(null);
     }

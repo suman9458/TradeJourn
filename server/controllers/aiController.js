@@ -6,39 +6,16 @@ const {
   getOrCreateConversation,
   deleteConversation
 } = require('../services/ai/conversationContextManager');
-
+const {
+  normalizeTradeResult,
+  isCompletedResult,
+  getEffectiveR,
+  getEffectiveProfitUSD
+} = require('../utils/tradeClassification');
 
 const formatR = (value) => {
   const numeric = Number(value || 0);
   return `${numeric >= 0 ? '+' : ''}${numeric.toFixed(2)}R`;
-};
-
-const getTradeProfitUSD = (t) => {
-  if (!t) return 0;
-  let rawTp = (t.takeProfit !== undefined && t.takeProfit !== null && t.takeProfit !== '')
-    ? t.takeProfit
-    : (t.takeProfitUSD !== undefined && t.takeProfitUSD !== null && t.takeProfitUSD !== '' ? t.takeProfitUSD : null);
-
-  if (rawTp !== null && rawTp !== undefined && rawTp !== '') {
-    const tp = Number(rawTp);
-    if (!isNaN(tp) && tp !== 0) {
-      if (t.result === 'WIN') return Math.abs(tp);
-      if (t.result === 'LOSS') return tp < 0 ? tp : -tp;
-      if (t.result === 'BE') return 0;
-      return tp;
-    }
-  }
-
-  const pips = Number(t.pips || 0);
-  if (pips !== 0) {
-    if (t.result === 'LOSS' && pips > 0) return -pips;
-    if (t.result === 'WIN' && pips < 0) return Math.abs(pips);
-    if (t.result === 'BE') return 0;
-    return pips;
-  }
-
-  const rResult = Number(t.rResult !== undefined ? t.rResult : (t.result === 'WIN' ? (t.rr || 1.5) : t.result === 'LOSS' ? -1 : 0));
-  return Math.round(rResult * 100);
 };
 
 // @desc    Deterministic rule-based AI coach analysis grounded strictly in journal data
@@ -47,24 +24,25 @@ const getTradeProfitUSD = (t) => {
 const getRuleBasedCoachAnalysis = async (req, res, next) => {
   try {
     const userId = req.user._id;
-    const trades = await Trade.find({ userId }).sort({ date: -1, time: -1 }).lean();
+    const rawTrades = await Trade.find({ userId })
+      .select('date time result rr rResult pips takeProfit takeProfitUSD setupRating session disciplineScore mistakes emotion earlyExitFlag confirmation')
+      .sort({ date: -1, time: -1 })
+      .lean();
+
+    const trades = rawTrades.filter(isCompletedResult);
 
     if (!trades.length) {
       return res.json({
         success: true,
         hasData: false,
-        message: 'No trades yet. Add trades to unlock the AI review.'
+        message: 'No completed trades yet. Log completed executions to unlock the AI review.'
       });
     }
 
     const totalTrades = trades.length;
-    const wins = trades.filter(t => t.result === 'WIN');
-    const totalR = trades.reduce((sum, t) => sum + (t.rResult || 0), 0);
-    const totalProfitUSD = trades.reduce((sum, t) => {
-      let p = getTradeProfitUSD(t);
-      if (p === 0 && t.rResult) p = Math.round(t.rResult * 100);
-      return sum + p;
-    }, 0);
+    const wins = trades.filter(t => normalizeTradeResult(t) === 'WIN');
+    const totalR = trades.reduce((sum, t) => sum + getEffectiveR(t), 0);
+    const totalProfitUSD = trades.reduce((sum, t) => sum + getEffectiveProfitUSD(t), 0);
     const winRate = (wins.length / totalTrades) * 100;
     const avgR = totalR / totalTrades;
     const avgProfitUSD = totalTrades ? totalProfitUSD / totalTrades : 0;
@@ -73,7 +51,7 @@ const getRuleBasedCoachAnalysis = async (req, res, next) => {
     const strengths = [];
     const aPlus = trades.filter(t => t.setupRating === 'A+');
     if (aPlus.length) {
-      const aPlusWinRate = (aPlus.filter(t => t.result === 'WIN').length / aPlus.length) * 100;
+      const aPlusWinRate = (aPlus.filter(t => normalizeTradeResult(t) === 'WIN').length / aPlus.length) * 100;
       strengths.push(`A+ setups demonstrate a ${aPlusWinRate.toFixed(1)}% win rate across ${aPlus.length} trades.`);
     }
 
@@ -82,10 +60,8 @@ const getRuleBasedCoachAnalysis = async (req, res, next) => {
       const sess = t.session || 'Unknown';
       if (!sessionMap[sess]) sessionMap[sess] = { count: 0, r: 0, usd: 0 };
       sessionMap[sess].count++;
-      sessionMap[sess].r += (t.rResult || 0);
-      let p = getTradeProfitUSD(t);
-      if (p === 0 && t.rResult) p = Math.round(t.rResult * 100);
-      sessionMap[sess].usd += p;
+      sessionMap[sess].r += getEffectiveR(t);
+      sessionMap[sess].usd += getEffectiveProfitUSD(t);
     }
     const bestSession = Object.entries(sessionMap).sort((a, b) => b[1].usd - a[1].usd)[0];
     if (bestSession && (bestSession[1].usd > 0 || bestSession[1].r > 0)) {
@@ -117,7 +93,7 @@ const getRuleBasedCoachAnalysis = async (req, res, next) => {
     for (const emotion of emotions) {
       const items = trades.filter(t => t.emotion === emotion);
       if (!items.length) continue;
-      const avg = items.reduce((sum, t) => sum + (t.rResult || 0), 0) / items.length;
+      const avg = items.reduce((sum, t) => sum + getEffectiveR(t), 0) / items.length;
       emotionEffects.push({ emotion, count: items.length, avgR: formatR(avg) });
     }
 

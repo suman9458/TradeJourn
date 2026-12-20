@@ -1,10 +1,26 @@
 const mongoose = require('mongoose');
 const path = require('path');
 const fs = require('fs');
+const { logEvent } = require('../utils/logger');
 
 let memoryServer = null;
+let listenersAttached = false;
+
+const attachConnectionListeners = () => {
+  if (listenersAttached) return;
+  listenersAttached = true;
+
+  mongoose.connection.on('error', (err) => {
+    logEvent('error', 'MONGODB_CONNECTION_ERROR', { error: err });
+  });
+
+  mongoose.connection.on('disconnected', () => {
+    logEvent('warn', 'MONGODB_DISCONNECTED', { readyState: mongoose.connection.readyState });
+  });
+};
 
 const connectDB = async () => {
+  attachConnectionListeners();
   const uri = process.env.MONGODB_URI?.trim();
 
   // SEC-15 Hardening: In production, require valid persistent MongoDB and refuse silent fallback to ephemeral in-memory storage
@@ -15,6 +31,9 @@ const connectDB = async () => {
     try {
       console.log('Connecting to production MongoDB Atlas cluster...');
       const conn = await mongoose.connect(uri, {
+        maxPoolSize: 50,
+        minPoolSize: 5,
+        maxIdleTimeMS: 30000,
         serverSelectionTimeoutMS: 8000,
         socketTimeoutMS: 45000,
         connectTimeoutMS: 10000,
@@ -125,8 +144,8 @@ const connectDB = async () => {
     console.log(`Connected to persistent MongoDB at: ${conn.connection.host}`);
     console.log('Your accounts, trades, and settings are saved permanently in server/data/db.');
   } catch (error) {
-    console.error(`Database Connection Critical Error: ${error.message}`);
-    // Do not crash server process; express can still serve health check and error statuses
+    logEvent('error', 'MONGODB_CRITICAL_CONNECTION_ERROR', { error });
+    // Do not crash server process; express can still serve health check and 503 statuses
   }
 };
 

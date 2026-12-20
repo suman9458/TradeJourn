@@ -1,52 +1,84 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Search, ChevronLeft, ChevronRight, Trash2, Filter, Eye, ArrowUpDown, X, FileText, Camera, Image as ImageIcon, UploadCloud, Maximize2, LayoutGrid, List, Plus, Download, Edit3, Check, ZoomIn, ZoomOut } from 'lucide-react';
+import {
+  Search,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  Trash2,
+  Filter,
+  Eye,
+  ArrowUpDown,
+  X,
+  FileText,
+  Camera,
+  Image as ImageIcon,
+  UploadCloud,
+  Maximize2,
+  LayoutGrid,
+  List,
+  Plus,
+  Download,
+  Edit3,
+  Check,
+  ZoomIn,
+  ZoomOut,
+  AlertTriangle,
+  RefreshCw,
+  CopyCheck
+} from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
+import { useToast } from '../context/ToastContext';
 import { exportTradeHistoryPDF } from '../utils/exportPDF';
 import { compressImageFile, processAndUploadChartImage, getTradeImages, processAndUploadMultipleImages } from '../utils/imageHelper';
-
-import { getTradeTakeProfitUSD } from './ModernPipsDashboard';
+import {
+  normalizeTradeResult,
+  getTradeProfitUSD,
+  getTradeDisplaySide,
+  getTradePips,
+  getTradeR,
+  getLocalTodayDateString,
+  getCalendarWeekStartDate,
+  getCalendarMonthStartDate
+} from '../utils/tradeClassification';
 
 const formatR = (val) => {
   const num = Number(val || 0);
   return `${num >= 0 ? '+' : ''}${num.toFixed(2)}R`;
 };
 
-const formatPnL = (trade) => {
-  const pnlVal = getTradeTakeProfitUSD(trade);
-  if (pnlVal > 0) return `+$${pnlVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  if (pnlVal < 0) return `-$${Math.abs(pnlVal).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  return '$0.00';
-};
-
 const matchesViewFilter = (trade, view) => {
   if (!trade) return false;
   if (!view || view === 'All Trades') return true;
 
-  const now = new Date();
-  const todayUtc = now.toISOString().slice(0, 10);
-  const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  const tradeDate = (trade.date || '').slice(0, 10);
+  const todayLocal = getLocalTodayDateString();
+  const weekStart = getCalendarWeekStartDate(todayLocal);
+  const monthStart = getCalendarMonthStartDate(todayLocal);
+  const tradeDate = String(trade.date || '').slice(0, 10);
+  const normRes = normalizeTradeResult(trade);
 
   if (view === 'Today') {
-    return tradeDate === todayUtc || tradeDate === todayLocal;
+    return tradeDate === todayLocal;
   }
   if (view === 'This Week') {
-    const past7 = new Date();
-    past7.setDate(now.getDate() - 7);
-    return tradeDate >= past7.toISOString().slice(0, 10);
+    return tradeDate >= weekStart && tradeDate <= todayLocal;
   }
   if (view === 'This Month') {
-    const past30 = new Date();
-    past30.setDate(now.getDate() - 30);
-    return tradeDate >= past30.toISOString().slice(0, 10);
+    return tradeDate >= monthStart && tradeDate <= todayLocal;
   }
   if (view === 'Winning Trades') {
-    return trade.result === 'WIN' || Number(trade.rResult || trade.rr || 0) > 0 || Number(trade.pips || 0) > 0;
+    return normRes === 'WIN';
   }
   if (view === 'Losing Trades') {
-    return trade.result === 'LOSS' || Number(trade.rResult || 0) < 0 || Number(trade.pips || 0) < 0;
+    return normRes === 'LOSS';
+  }
+  if (view === 'Breakeven Trades') {
+    return normRes === 'BE';
+  }
+  if (view === 'Pending / Draft') {
+    return normRes === 'PENDING' || normRes === 'DRAFT' || normRes === 'UNKNOWN';
   }
   if (view === 'A+ Trades') {
     return trade.setupRating === 'A+' || trade.tradeGrade === 'A+';
@@ -88,21 +120,33 @@ export const TradesTableView = ({
 }) => {
   const { user } = useAuth();
   const { currency, symbol, convert, format } = useCurrency();
+  const { showToast } = useToast();
 
   const formatPnL = (trade) => {
-    const pnlVal = getTradeTakeProfitUSD(trade);
+    const pnlVal = getTradeProfitUSD(trade);
     return format(pnlVal, { showSign: true, decimals: currency === 'JPY' ? 0 : 2 });
   };
   const [masterTrades, setMasterTrades] = useState(() => Array.isArray(initialTrades) && initialTrades.length > 0 ? initialTrades : []);
   const [trades, setTrades] = useState(() => Array.isArray(initialTrades) && initialTrades.length > 0 ? initialTrades : []);
   const [loading, setLoading] = useState(false);
+  const [fetchError, setFetchError] = useState('');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalCount, setTotalCount] = useState(() => Array.isArray(initialTrades) ? initialTrades.length : 0);
+  const [serverFilterCounts, setServerFilterCounts] = useState(null);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [viewFilter, setViewFilter] = useState('All Trades');
   const [sortBy, setSortBy] = useState('date');
   const [order, setOrder] = useState('desc');
+  const [updatingDirectionId, setUpdatingDirectionId] = useState(null);
+  const [expandedCardIds, setExpandedCardIds] = useState({});
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const [suspectedDuplicates, setSuspectedDuplicates] = useState(null);
+  const [checkingDuplicates, setCheckingDuplicates] = useState(false);
+  const fetchAbortRef = useRef(null);
+  const fetchSeqRef = useRef(0);
   const [selectedTrade, setSelectedTrade] = useState(() => {
     if (typeof window !== 'undefined' && window.location.search.includes('openDetail=true')) {
       return (Array.isArray(initialTrades) && initialTrades[0]) ? initialTrades[0] : null;
@@ -193,7 +237,7 @@ export const TradesTableView = ({
     if (!targetTrade) return;
     const currentImgs = getTradeImages(targetTrade);
     if (currentImgs.length >= 3) {
-      alert('Maximum 3 images allowed per trade. Please remove an existing image first.');
+      showToast('Maximum 3 images allowed per trade. Please remove an existing image first.', 'warning', { dedupeKey: 'max-images-limit' });
       return;
     }
     try {
@@ -217,7 +261,7 @@ export const TradesTableView = ({
       }
       if (onTradeUpdated) onTradeUpdated(updated);
     } catch (err) {
-      alert('Failed to save chart image: ' + err.message);
+      showToast(err.message || 'Your screenshot could not be uploaded.', 'error', { dedupeKey: 'trade-chart-save-err' });
     } finally {
       setUploadingChart(false);
       if (chartUploadInputRef.current) chartUploadInputRef.current.value = '';
@@ -246,7 +290,7 @@ export const TradesTableView = ({
       }
       if (onTradeUpdated) onTradeUpdated(updated);
     } catch (err) {
-      alert('Failed to remove chart image: ' + err.message);
+      showToast(err.message || 'Could not remove chart image.', 'error', { dedupeKey: 'trade-chart-remove-err' });
     } finally {
       setUploadingChart(false);
     }
@@ -256,7 +300,7 @@ export const TradesTableView = ({
     if (!file || !selectedTrade) return;
     const currentImgs = getTradeImages(selectedTrade);
     if (currentImgs.length >= 3) {
-      alert('Maximum 3 images allowed per trade. Please remove an existing image first.');
+      showToast('Maximum 3 images allowed per trade. Please remove an existing image first.', 'warning', { dedupeKey: 'max-images-limit' });
       return;
     }
     try {
@@ -279,7 +323,7 @@ export const TradesTableView = ({
       }
       if (onTradeUpdated) onTradeUpdated(updated);
     } catch (err) {
-      alert('Failed to update trade image: ' + err.message);
+      showToast(err.message || 'Your screenshot could not be uploaded.', 'error', { dedupeKey: 'trade-detail-img-err' });
     } finally {
       setUpdatingImage(false);
       if (detailFileInputRef.current) detailFileInputRef.current.value = '';
@@ -307,7 +351,7 @@ export const TradesTableView = ({
       }
       if (onTradeUpdated) onTradeUpdated(updated);
     } catch (err) {
-      alert('Failed to remove trade image: ' + err.message);
+      showToast(err.message || 'Could not remove trade image.', 'error', { dedupeKey: 'trade-detail-rm-err' });
     } finally {
       setUpdatingImage(false);
     }
@@ -332,7 +376,7 @@ export const TradesTableView = ({
       setIsEditingNotes(false);
       if (onTradeUpdated) onTradeUpdated(updated);
     } catch (err) {
-      alert('Failed to save execution notes: ' + err.message);
+      showToast(err.message || 'Failed to save execution notes.', 'error', { dedupeKey: 'trade-notes-err' });
     } finally {
       setSavingNotes(false);
     }
@@ -345,6 +389,8 @@ export const TradesTableView = ({
     'This Month',
     'Winning Trades',
     'Losing Trades',
+    'Breakeven Trades',
+    'Pending / Draft',
     'A+ Trades',
     'Early Exits',
     'Emotional Trades',
@@ -354,40 +400,28 @@ export const TradesTableView = ({
     'Asian Session'
   ];
 
-  // Sync initialTrades when passed or updated from parent
+  // Debounce search input cleanly to reduce redundant queries on large ledgers
+  useEffect(() => {
+    if (!search.trim()) {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  // Sync initialTrades when passed or updated from parent (never overwrites full server counts)
   useEffect(() => {
     if (Array.isArray(initialTrades) && initialTrades.length > 0) {
       setMasterTrades(initialTrades);
-      setTrades(prev => (prev.length === 0 && viewFilter === 'All Trades' && !search) ? initialTrades.slice(0, isFullScreen ? 20 : 15) : prev);
-      setTotalCount(prev => prev === 0 ? initialTrades.length : prev);
-      setTotalPages(prev => prev <= 1 ? Math.ceil(initialTrades.length / (isFullScreen ? 20 : 15)) : prev);
+      setTrades(prev => (prev.length === 0 && viewFilter === 'All Trades' && !debouncedSearch) ? initialTrades.slice(0, isFullScreen ? 20 : 15) : prev);
       if (window.location.search.includes('openDetail=true')) {
         setSelectedTrade(prev => prev || initialTrades[0]);
       }
     }
-  }, [initialTrades, isFullScreen, viewFilter, search]);
-
-  // Load master pool once if initialTrades is empty
-  useEffect(() => {
-    let isSubscribed = true;
-    const loadMasterList = async () => {
-      try {
-        if (!initialTrades || initialTrades.length === 0) {
-          const res = await api.getTrades({ limit: 1000 });
-          if (isSubscribed && res?.success && Array.isArray(res.trades)) {
-            setMasterTrades(res.trades);
-            setTrades(prev => (prev.length === 0 && viewFilter === 'All Trades' && !search) ? res.trades.slice(0, isFullScreen ? 20 : 15) : prev);
-            setTotalCount(prev => prev === 0 ? res.trades.length : prev);
-            setTotalPages(prev => prev <= 1 ? Math.ceil(res.trades.length / (isFullScreen ? 20 : 15)) : prev);
-          }
-        }
-      } catch (err) {
-        console.warn('Could not load master trades pool:', err.message);
-      }
-    };
-    loadMasterList();
-    return () => { isSubscribed = false; };
-  }, [initialTrades, isFullScreen]);
+  }, [initialTrades, isFullScreen, viewFilter, debouncedSearch]);
 
   const pool = useMemo(() => {
     if (Array.isArray(masterTrades) && masterTrades.length > 0) return masterTrades;
@@ -395,8 +429,11 @@ export const TradesTableView = ({
     return [];
   }, [masterTrades, initialTrades]);
 
-  // Compute dynamic badge counts for each view chip
+  // Prefer server-side filterCounts across ALL matching records; fall back to local pool if server hasn't answered
   const viewCounts = useMemo(() => {
+    if (serverFilterCounts && typeof serverFilterCounts === 'object') {
+      return serverFilterCounts;
+    }
     const counts = {};
     for (const v of views) {
       if (v === 'All Trades') {
@@ -406,88 +443,98 @@ export const TradesTableView = ({
       }
     }
     return counts;
-  }, [pool]);
+  }, [serverFilterCounts, pool]);
 
   useEffect(() => {
     fetchTrades();
-  }, [page, viewFilter, search, sortBy, order]);
+    return () => {
+      if (fetchAbortRef.current) fetchAbortRef.current.abort();
+    };
+  }, [page, viewFilter, debouncedSearch, sortBy, order]);
 
   const fetchTrades = async () => {
+    if (fetchAbortRef.current) {
+      fetchAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+    const seq = ++fetchSeqRef.current;
+
     try {
       setLoading(true);
       const params = {
         page,
         limit: isFullScreen ? 20 : 15,
         sortBy,
-        order
+        order,
+        todayDate: getLocalTodayDateString()
       };
-      if (search && search.trim()) {
-        params.search = search.trim();
+      if (debouncedSearch && debouncedSearch.trim()) {
+        params.search = debouncedSearch.trim();
       }
       if (viewFilter && viewFilter !== 'All Trades') {
         params.view = viewFilter;
       }
 
-      const res = await api.getTrades(params);
+      setFetchError('');
+      const res = await api.getTrades(params, { signal: controller.signal });
+      if (seq !== fetchSeqRef.current) return;
       if (res && res.success) {
-        if (res.trades && res.trades.length > 0) {
-          setTrades(res.trades);
-          setTotalPages(res.totalPages || 1);
-          setTotalCount(res.totalCount || res.trades.length);
-          if (viewFilter === 'All Trades' && !search && res.trades.length > masterTrades.length) {
-            setMasterTrades(res.trades);
-          }
-        } else {
-          // If server returned 0 results or filter has local pool matches, fallback cleanly
-          const availablePool = (Array.isArray(masterTrades) && masterTrades.length > 0) ? masterTrades : pool;
-          const localFiltered = availablePool.filter(t => {
-            const matchesV = matchesViewFilter(t, viewFilter);
-            if (!matchesV) return false;
-            if (search.trim()) {
-              const q = search.toLowerCase();
-              return (
-                (t.tradeName || '').toLowerCase().includes(q) ||
-                (t.instrument || '').toLowerCase().includes(q) ||
-                (t.notes || '').toLowerCase().includes(q) ||
-                (t.levelTraded || '').toLowerCase().includes(q)
-              );
-            }
-            return true;
-          });
-
-          if (localFiltered.length > 0) {
-            const pageSize = isFullScreen ? 20 : 15;
-            const start = (page - 1) * pageSize;
-            setTrades(localFiltered.slice(start, start + pageSize));
-            setTotalCount(localFiltered.length);
-            setTotalPages(Math.ceil(localFiltered.length / pageSize));
-          } else {
-            setTrades([]);
-            setTotalCount(0);
-            setTotalPages(1);
-          }
+        setTrades(Array.isArray(res.trades) ? res.trades : []);
+        setTotalPages(res.totalPages || 1);
+        setTotalCount(res.totalCount ?? (Array.isArray(res.trades) ? res.trades.length : 0));
+        if (res.filterCounts) {
+          setServerFilterCounts(res.filterCounts);
         }
-      } else if (pool.length > 0) {
-        const localFiltered = pool.filter(t => matchesViewFilter(t, viewFilter));
-        const pageSize = isFullScreen ? 20 : 15;
-        const start = (page - 1) * pageSize;
-        setTrades(localFiltered.slice(start, start + pageSize));
-        setTotalCount(localFiltered.length);
-        setTotalPages(Math.ceil(localFiltered.length / pageSize));
+        if (viewFilter === 'All Trades' && !debouncedSearch && Array.isArray(res.trades) && res.trades.length > masterTrades.length) {
+          setMasterTrades(res.trades);
+        }
       }
     } catch (err) {
-      console.error('Failed to fetch trades:', err);
-      if (pool.length > 0) {
-        const localFiltered = pool.filter(t => matchesViewFilter(t, viewFilter));
-        const pageSize = isFullScreen ? 20 : 15;
-        const start = (page - 1) * pageSize;
-        setTrades(localFiltered.slice(start, start + pageSize));
-        setTotalCount(localFiltered.length);
-        setTotalPages(Math.ceil(localFiltered.length / pageSize));
-      }
+      if (err?.isAborted || err?.name === 'AbortError' || seq !== fetchSeqRef.current) return;
+      const msg = err?.code === 'NETWORK_ERROR'
+        ? 'Unable to connect. Please check your internet connection.'
+        : (err.message || 'Unable to load ledger records. Please try again.');
+      setFetchError(msg);
+      showToast(msg, 'error', { dedupeKey: 'ledger-fetch-error' });
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
+  };
+
+  // Shared direction toggle helper: sends ONLY { direction }, preserves independent market bias, updates from server response
+  const handleToggleDirection = async (trade, e) => {
+    if (e) e.stopPropagation();
+    const tradeId = trade?._id || trade?.id;
+    if (!tradeId || updatingDirectionId === tradeId) return;
+
+    const currentSide = getTradeDisplaySide(trade);
+    const newDir = currentSide === 'Sell' ? 'Buy' : 'Sell';
+
+    try {
+      setUpdatingDirectionId(tradeId);
+      const res = await api.updateTrade(tradeId, { direction: newDir });
+      const confirmed = res?.trade || { ...trade, direction: newDir };
+      setTrades(prev => prev.map(t => (t._id || t.id) === tradeId ? confirmed : t));
+      setMasterTrades(prev => prev.map(t => (t._id || t.id) === tradeId ? confirmed : t));
+      setSelectedTrade(prev => (prev && (prev._id || prev.id) === tradeId) ? confirmed : prev);
+      showToast(`Trade direction updated to ${newDir.toUpperCase()}.`, 'success', { dedupeKey: `trade-dir-${tradeId}` });
+      if (onTradeUpdated) onTradeUpdated(confirmed);
+    } catch (err) {
+      showToast(err?.message || 'Failed to update trade direction.', 'error', { dedupeKey: 'trade-dir-err' });
+    } finally {
+      setUpdatingDirectionId(null);
+    }
+  };
+
+  const toggleMobileCardExpand = (tradeId, e) => {
+    if (e) e.stopPropagation();
+    setExpandedCardIds(prev => ({
+      ...prev,
+      [tradeId]: !prev[tradeId]
+    }));
   };
 
   const handleSort = (field) => {
@@ -502,24 +549,31 @@ export const TradesTableView = ({
 
   const handleDelete = async (id, e) => {
     e.stopPropagation();
-    if (confirm('Delete this trade record permanently from MongoDB?')) {
+    if (!window.confirm('Delete this trade record permanently?')) return;
+    try {
       await api.deleteTrade(id);
       setMasterTrades(prev => prev.filter(t => (t._id || t.id) !== id));
+      setTrades(prev => prev.filter(t => (t._id || t.id) !== id));
+      showToast('Trade deleted successfully.', 'success', { dedupeKey: 'trade-delete-ok' });
       fetchTrades();
       if (onTradeDeleted) onTradeDeleted();
+    } catch (err) {
+      showToast(err.message || 'Could not delete trade. Please try again.', 'error', { dedupeKey: 'trade-delete-err' });
     }
   };
 
   const handleExportPDF = async () => {
+    if (exportingPdf) return;
     try {
+      setExportingPdf(true);
       let tradesToExport = [];
       try {
-        const res = await api.getTrades({
-          limit: 5000,
+        const res = await api.getAllTradesForExport({
           sortBy,
           order,
-          search: search.trim() || undefined,
-          view: viewFilter !== 'All Trades' ? viewFilter : undefined
+          search: debouncedSearch.trim() || undefined,
+          view: viewFilter !== 'All Trades' ? viewFilter : undefined,
+          todayDate: getLocalTodayDateString()
         });
         if (res?.success && Array.isArray(res.trades) && res.trades.length > 0) {
           tradesToExport = res.trades;
@@ -528,7 +582,6 @@ export const TradesTableView = ({
         console.warn('API fetch for PDF export failed:', e);
       }
 
-      // Robust Fallbacks if API query returned 0 trades or failed
       if (!tradesToExport || tradesToExport.length === 0) {
         if (pool && pool.length > 0) {
           tradesToExport = pool.filter(t => matchesViewFilter(t, viewFilter));
@@ -546,12 +599,62 @@ export const TradesTableView = ({
         }
       });
     } catch (err) {
-      alert('Failed to generate PDF: ' + err.message);
+      showToast(err.message || 'Failed to generate PDF export.', 'error', { dedupeKey: 'table-pdf-err' });
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const handleExportCSV = async () => {
+    if (exportingCsv) return;
+    try {
+      setExportingCsv(true);
+      await api.exportTradesCSV();
+      showToast('CSV ledger exported cleanly.', 'success', { dedupeKey: 'table-csv-ok' });
+    } catch (err) {
+      showToast(err?.message || 'Failed to export CSV ledger.', 'error', { dedupeKey: 'table-csv-err' });
+    } finally {
+      setExportingCsv(false);
+    }
+  };
+
+  const handleCheckDuplicates = async () => {
+    if (checkingDuplicates) return;
+    try {
+      setCheckingDuplicates(true);
+      const res = await api.getSuspectedDuplicates();
+      if (res?.success) {
+        setSuspectedDuplicates(res.duplicateGroups || []);
+        if (!res.duplicateGroups?.length) {
+          showToast('No suspected duplicate executions found.', 'success', { dedupeKey: 'dup-check-clean' });
+        }
+      }
+    } catch (err) {
+      showToast(err?.message || 'Could not inspect duplicates right now.', 'error', { dedupeKey: 'dup-check-err' });
+    } finally {
+      setCheckingDuplicates(false);
     }
   };
 
   return (
     <div className={`dashboard-panel ${isFullScreen ? 'fullscreen-ledger-panel' : ''}`}>
+      {fetchError && (
+        <div className="tj-data-banner tj-data-banner-error" role="alert">
+          <div className="tj-data-banner-left">
+            <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+            <span>{fetchError}</span>
+          </div>
+          <button
+            type="button"
+            className="tj-data-banner-retry"
+            onClick={fetchTrades}
+            disabled={loading}
+          >
+            <RefreshCw size={14} className={loading ? 'spin' : ''} />
+            <span>{loading ? 'Retrying...' : 'Retry'}</span>
+          </button>
+        </div>
+      )}
       {/* Header & Search Bar */}
       <div className="panel-header ledger-panel-header">
         <div className="ledger-title-group">
@@ -606,13 +709,62 @@ export const TradesTableView = ({
             type="button"
             className="btn-secondary ledger-pdf-btn"
             onClick={handleExportPDF}
+            disabled={exportingPdf}
             title="Download full audited trade history as PDF with proper columns & rows"
           >
             <FileText size={15} />
-            <span>Download PDF</span>
+            <span>{exportingPdf ? 'Preparing...' : 'Download PDF'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn-secondary ledger-pdf-btn ledger-csv-btn"
+            onClick={handleExportCSV}
+            disabled={exportingCsv}
+            title="Export complete trade journal as CSV"
+          >
+            <Download size={15} />
+            <span>{exportingCsv ? 'Exporting...' : 'CSV'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn-secondary ledger-pdf-btn ledger-dup-btn"
+            onClick={handleCheckDuplicates}
+            disabled={checkingDuplicates}
+            title="Inspect suspected duplicate records without deleting any trades"
+          >
+            <CopyCheck size={15} />
+            <span>{checkingDuplicates ? 'Scanning...' : 'Duplicates'}</span>
           </button>
         </div>
       </div>
+
+      {/* Non-Destructive Suspected Duplicate Review Banner */}
+      {Array.isArray(suspectedDuplicates) && suspectedDuplicates.length > 0 && (
+        <div className="tj-data-banner ledger-duplicate-banner" role="region" aria-label="Suspected Duplicates Review" style={{ marginBottom: '14px', flexDirection: 'column', alignItems: 'stretch', gap: '8px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: '700', fontSize: '0.84rem' }}>
+              Suspected Duplicate Groups Detected ({suspectedDuplicates.length}) — No trades were auto-deleted. Please review before making any changes.
+            </span>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => setSuspectedDuplicates(null)}
+              style={{ padding: '4px 8px', fontSize: '0.76rem' }}
+            >
+              Dismiss
+            </button>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', fontSize: '0.78rem' }}>
+            {suspectedDuplicates.slice(0, 6).map((grp, idx) => (
+              <span key={idx} className="ledger-dup-chip">
+                {grp._id?.instrument} • {grp._id?.date} {grp._id?.time} ({grp._id?.direction}) × {grp.count}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Filter Quick Chips */}
       <div className="ledger-filter-chips-container">
@@ -649,8 +801,11 @@ export const TradesTableView = ({
               {trades.map(trade => {
                 const tradeImages = getTradeImages(trade);
                 const hasImg = tradeImages.length > 0;
-                const isWin = trade.result === 'WIN';
-                const isLoss = trade.result === 'LOSS';
+                const normRes = normalizeTradeResult(trade);
+                const isWin = normRes === 'WIN';
+                const isLoss = normRes === 'LOSS';
+                const effR = getTradeR(trade);
+                const effPips = getTradePips(trade);
                 return (
                   <div
                     key={trade._id}
@@ -720,7 +875,7 @@ export const TradesTableView = ({
                       {/* Result Badge */}
                       <div className="gallery-badge-result">
                         <span className={`badge ${isWin ? 'badge-win' : isLoss ? 'badge-loss' : 'badge-be'}`}>
-                          {trade.result} {formatR(trade.rResult)}
+                          {normRes} {formatR(effR)}
                         </span>
                       </div>
 
@@ -759,7 +914,7 @@ export const TradesTableView = ({
                         <div className="gallery-metric-cell">
                           <span className="gallery-metric-label">PIPS</span>
                           <strong className="gallery-metric-value metric-pips">
-                            {trade.pips || 0}
+                            {effPips}
                           </strong>
                         </div>
                         <div className="gallery-metric-cell">
@@ -784,204 +939,339 @@ export const TradesTableView = ({
           )}
         </div>
       ) : (
-        /* Table View */
-        <div className="table-responsive">
-          <table>
-            <thead>
-              <tr>
-                <th style={{ width: '58px', textAlign: 'center' }}>Chart</th>
-                <th onClick={() => handleSort('tradeName')} style={{ cursor: 'pointer' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                    Trade Identifier <ArrowUpDown size={12} />
-                  </span>
-                </th>
-                <th onClick={() => handleSort('date')} style={{ cursor: 'pointer' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                    Timestamp <ArrowUpDown size={12} />
-                  </span>
-                </th>
-                <th onClick={() => handleSort('instrument')} style={{ cursor: 'pointer' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                    Ticker <ArrowUpDown size={12} />
-                  </span>
-                </th>
-                <th>Side</th>
-                <th>Session</th>
-                <th>Setup Quality</th>
-                <th onClick={() => handleSort('result')} style={{ cursor: 'pointer' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                    Outcome <ArrowUpDown size={12} />
-                  </span>
-                </th>
-                <th onClick={() => handleSort('rResult')} style={{ cursor: 'pointer' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                    Net R <ArrowUpDown size={12} />
-                  </span>
-                </th>
-                <th>Pips</th>
-                <th>P&L ({symbol})</th>
-                <th>Discipline</th>
-                <th style={{ textAlign: 'right' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan="13" style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>Querying MongoDB ledger...</td></tr>
-              ) : trades.length === 0 ? (
-                <tr>
-                  <td colSpan="13" style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-muted)' }}>
-                    <p style={{ margin: 0, fontSize: '0.92rem', color: '#94a3b8' }}>No trade records match your filter criteria.</p>
-                  </td>
-                </tr>
-              ) : (
-                trades.map(trade => (
-                  <tr
-                    key={trade._id}
-                    onClick={() => openTradeDetails(trade)}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    {/* Dedicated Chart Column: Only chart view or add icon */}
-                    <td style={{ width: '58px', padding: '6px 8px', textAlign: 'center' }}>
-                      {(() => {
-                        const tradeImages = getTradeImages(trade);
-                        if (tradeImages.length > 0) {
-                          return (
-                            <div
-                              className="table-chart-thumb"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setActiveChartTrade(trade);
-                                setActiveChartImageIndex(0);
-                              }}
-                              title={tradeImages.length > 1 ? `${tradeImages.length} chart images attached • Click to view all` : 'Click to view chart'}
-                            >
-                              <img
-                                src={tradeImages[0]}
-                                alt="Trade Chart"
-                                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                              />
-                              {tradeImages.length > 1 && (
-                                <span className="table-chart-count-badge">
-                                  {tradeImages.length}
-                                </span>
-                              )}
-                            </div>
-                          );
-                        }
-                        return (
-                          <div
-                            className="table-chart-add-btn"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveChartTrade(trade);
-                              setActiveChartImageIndex(0);
-                            }}
-                            title="Add chart image (up to 3)"
-                          >
-                            <Camera size={13} />
-                            <Plus size={10} strokeWidth={3} />
-                          </div>
-                        );
-                      })()}
-                    </td>
+        /* Table View (Desktop / Tablet with smooth horizontal scroll) + Compact Expandable Cards on Small Screens */
+        <>
+          <div className="ledger-mobile-cards" role="list">
+            {loading ? (
+              <div style={{ textAlign: 'center', padding: '28px', color: 'var(--text-muted)' }}>Querying MongoDB ledger...</div>
+            ) : trades.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '32px 16px', color: 'var(--text-muted)' }}>
+                <p style={{ margin: 0, fontSize: '0.9rem' }}>No trade records match your filter criteria.</p>
+              </div>
+            ) : (
+              trades.map((trade) => {
+                const tradeId = trade._id || trade.id;
+                const normRes = normalizeTradeResult(trade);
+                const side = getTradeDisplaySide(trade);
+                const effR = getTradeR(trade);
+                const effPips = getTradePips(trade);
+                const tradeImages = getTradeImages(trade);
+                const isExpanded = Boolean(expandedCardIds[tradeId]);
+                const isSwitching = updatingDirectionId === tradeId;
 
-                    <td style={{ fontWeight: '700', color: 'var(--text-white)' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-                        <span>{trade.tradeName}</span>
-                        {trade.isFromMT5 && (
-                          <span style={{
-                            fontSize: '0.62rem',
-                            fontWeight: '800',
-                            padding: '1px 5px',
-                            borderRadius: '4px',
-                            background: 'rgba(14, 165, 233, 0.15)',
-                            color: 'var(--accent-cyan)',
-                            border: '1px solid rgba(14, 165, 233, 0.3)'
-                          }}>
-                            MT5 #{trade.mt5PositionId || ''}
-                          </span>
-                        )}
-                        {trade.mt5DataChanged && (
-                          <span style={{
-                            fontSize: '0.60rem',
-                            fontWeight: '800',
-                            padding: '1px 4px',
-                            borderRadius: '4px',
-                            background: 'rgba(245, 158, 11, 0.15)',
-                            color: 'var(--warning)',
-                            border: '1px solid rgba(245, 158, 11, 0.3)'
-                          }}>
-                            Adjusted
-                          </span>
-                        )}
+                return (
+                  <div
+                    key={tradeId}
+                    role="listitem"
+                    className="ledger-mobile-card"
+                    onClick={() => openTradeDetails(trade)}
+                  >
+                    <div className="ledger-mobile-card-top">
+                      <div className="ledger-mobile-card-ident">
+                        <span className="ledger-mobile-ticker">{trade.instrument}</span>
+                        <button
+                          type="button"
+                          className={`badge ${side === 'Sell' ? 'badge-loss' : 'badge-win'} ledger-side-toggle`}
+                          onClick={(e) => handleToggleDirection(trade, e)}
+                          disabled={isSwitching}
+                          title="Tap to switch BUY / SELL"
+                        >
+                          {isSwitching ? '...' : (side === 'Sell' ? '▼ SELL' : '▲ BUY')}
+                        </button>
+                        <span className={`badge ${normRes === 'WIN' ? 'badge-win' : normRes === 'LOSS' ? 'badge-loss' : 'badge-be'}`}>
+                          {normRes}
+                        </span>
                       </div>
-                    </td>
-                    <td style={{ color: 'var(--text-secondary)', fontSize: '0.82rem' }}>{trade.date} {trade.time}</td>
-                    <td>
-                      <span style={{ fontWeight: '800', fontFamily: 'var(--font-mono)', color: 'var(--accent-cyan)' }}>
-                        {trade.instrument}
-                      </span>
-                    </td>
-                    <td>
-                      <span
-                        className={`badge ${trade.direction === 'Sell' || (!trade.direction && trade.bias === 'Bearish') ? 'badge-loss' : 'badge-win'}`}
-                        style={{ fontSize: '0.72rem', padding: '2px 7px', fontWeight: '800', letterSpacing: '0.02em' }}
-                      >
-                        {trade.direction === 'Sell' || (!trade.direction && trade.bias === 'Bearish') ? '▼ SELL' : '▲ BUY'}
-                      </span>
-                    </td>
-                    <td>{trade.session}</td>
-                    <td>
-                      <span className={`pill-grade ${(trade.setupRating || '').toLowerCase().replace(/[^a-z]/g, '')}`}>
-                        {trade.setupRating}
-                      </span>
-                    </td>
-                    <td>
-                      <span className={`badge ${trade.result === 'WIN' ? 'badge-win' : trade.result === 'LOSS' ? 'badge-loss' : 'badge-be'}`}>
-                        {trade.result}
-                      </span>
-                    </td>
-                    <td style={{ fontFamily: 'var(--font-mono)', fontWeight: '800', color: trade.rResult >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
-                      {formatR(trade.rResult)}
-                    </td>
-                    <td style={{ fontFamily: 'var(--font-mono)' }}>{trade.pips}</td>
-                    <td style={{ fontFamily: 'var(--font-mono)', fontWeight: '800', color: trade.result === 'WIN' ? 'var(--profit)' : trade.result === 'LOSS' ? 'var(--loss)' : 'var(--text-muted)' }}>
-                      {formatPnL(trade)}
-                    </td>
-                    <td>
-                      <span style={{ fontSize: '0.82rem', fontWeight: '800', fontFamily: 'var(--font-mono)', color: trade.disciplineScore >= 75 ? 'var(--profit)' : 'var(--warning)' }}>
-                        {trade.disciplineScore}/100
-                      </span>
-                    </td>
-                    <td style={{ textAlign: 'right' }}>
+                      <div className="ledger-mobile-pnl-wrap">
+                        <span
+                          className="ledger-mobile-pnl"
+                          style={{ color: normRes === 'WIN' ? 'var(--profit)' : normRes === 'LOSS' ? 'var(--loss)' : 'var(--text-muted)' }}
+                        >
+                          {formatPnL(trade)}
+                        </span>
+                        <span
+                          className="ledger-mobile-r"
+                          style={{ color: effR >= 0 ? 'var(--profit)' : 'var(--loss)' }}
+                        >
+                          {formatR(effR)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="ledger-mobile-card-sub">
+                      <span className="ledger-mobile-name">{trade.tradeName}</span>
+                      <span className="ledger-mobile-date">{trade.date} {trade.time}</span>
+                    </div>
+
+                    <div className="ledger-mobile-card-actions" onClick={(e) => e.stopPropagation()}>
                       <button
-                        className="btn-ghost"
-                        onClick={(e) => handleDelete(trade._id, e)}
-                        style={{ padding: '6px', color: 'var(--text-muted)' }}
-                        title="Delete Trade"
+                        type="button"
+                        className="btn-ghost ledger-mobile-action-btn"
+                        onClick={() => {
+                          setActiveChartTrade(trade);
+                          setActiveChartImageIndex(0);
+                        }}
+                      >
+                        <Camera size={14} />
+                        <span>{tradeImages.length > 0 ? `Chart (${tradeImages.length})` : '+ Chart'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost ledger-mobile-action-btn"
+                        onClick={(e) => toggleMobileCardExpand(tradeId, e)}
+                        aria-expanded={isExpanded}
+                      >
+                        {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                        <span>{isExpanded ? 'Hide Details' : 'Details'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost ledger-mobile-action-btn ledger-mobile-delete-btn"
+                        onClick={(e) => handleDelete(tradeId, e)}
+                        aria-label="Delete trade"
                       >
                         <Trash2 size={14} />
                       </button>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="ledger-mobile-card-expanded" onClick={(e) => e.stopPropagation()}>
+                        <div className="ledger-mobile-detail-grid">
+                          <div><span>Session</span><strong>{trade.session || '-'}</strong></div>
+                          <div><span>Setup Grade</span><strong>{trade.setupRating || '-'}</strong></div>
+                          <div><span>Pips</span><strong>{effPips}</strong></div>
+                          <div><span>Macro Bias</span><strong>{trade.bias || '-'}</strong></div>
+                          <div><span>Discipline</span><strong>{trade.disciplineScore ?? 0}/100</strong></div>
+                          <div><span>Emotion</span><strong>{trade.emotion || '-'}</strong></div>
+                        </div>
+                        {trade.notes && (
+                          <p className="ledger-mobile-expanded-notes">{trade.notes}</p>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ width: '100%', minHeight: '40px', marginTop: '8px', justifyContent: 'center' }}
+                          onClick={() => openTradeDetails(trade)}
+                        >
+                          <Eye size={14} />
+                          <span>Open Full Trade Audit</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="table-responsive ledger-desktop-table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style={{ width: '58px', textAlign: 'center' }}>Chart</th>
+                  <th onClick={() => handleSort('tradeName')} style={{ cursor: 'pointer' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      Trade Identifier <ArrowUpDown size={12} />
+                    </span>
+                  </th>
+                  <th onClick={() => handleSort('date')} style={{ cursor: 'pointer' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      Timestamp <ArrowUpDown size={12} />
+                    </span>
+                  </th>
+                  <th onClick={() => handleSort('instrument')} style={{ cursor: 'pointer' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      Ticker <ArrowUpDown size={12} />
+                    </span>
+                  </th>
+                  <th>Side</th>
+                  <th>Session</th>
+                  <th>Setup Quality</th>
+                  <th onClick={() => handleSort('result')} style={{ cursor: 'pointer' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      Outcome <ArrowUpDown size={12} />
+                    </span>
+                  </th>
+                  <th onClick={() => handleSort('rResult')} style={{ cursor: 'pointer' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      Net R <ArrowUpDown size={12} />
+                    </span>
+                  </th>
+                  <th>Pips</th>
+                  <th>P&L ({symbol})</th>
+                  <th>Discipline</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  <tr><td colSpan="13" style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>Querying MongoDB ledger...</td></tr>
+                ) : trades.length === 0 ? (
+                  <tr>
+                    <td colSpan="13" style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-muted)' }}>
+                      <p style={{ margin: 0, fontSize: '0.92rem', color: '#94a3b8' }}>No trade records match your filter criteria.</p>
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                ) : (
+                  trades.map(trade => {
+                    const normRes = normalizeTradeResult(trade);
+                    const side = getTradeDisplaySide(trade);
+                    const effR = getTradeR(trade);
+                    const effPips = getTradePips(trade);
+                    const isSwitching = updatingDirectionId === trade._id;
+                    return (
+                      <tr
+                        key={trade._id}
+                        onClick={() => openTradeDetails(trade)}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        {/* Dedicated Chart Column: Only chart view or add icon */}
+                        <td style={{ width: '58px', padding: '6px 8px', textAlign: 'center' }}>
+                          {(() => {
+                            const tradeImages = getTradeImages(trade);
+                            if (tradeImages.length > 0) {
+                              return (
+                                <div
+                                  className="table-chart-thumb"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActiveChartTrade(trade);
+                                    setActiveChartImageIndex(0);
+                                  }}
+                                  title={tradeImages.length > 1 ? `${tradeImages.length} chart images attached • Click to view all` : 'Click to view chart'}
+                                >
+                                  <img
+                                    src={tradeImages[0]}
+                                    alt="Trade Chart"
+                                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                                  />
+                                  {tradeImages.length > 1 && (
+                                    <span className="table-chart-count-badge">
+                                      {tradeImages.length}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            }
+                            return (
+                              <div
+                                className="table-chart-add-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setActiveChartTrade(trade);
+                                  setActiveChartImageIndex(0);
+                                }}
+                                title="Add chart image (up to 3)"
+                              >
+                                <Camera size={13} />
+                                <Plus size={10} strokeWidth={3} />
+                              </div>
+                            );
+                          })()}
+                        </td>
+
+                        <td style={{ fontWeight: '700', color: 'var(--text-white)' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                            <span>{trade.tradeName}</span>
+                            {trade.isFromMT5 && (
+                              <span style={{
+                                fontSize: '0.62rem',
+                                fontWeight: '800',
+                                padding: '1px 5px',
+                                borderRadius: '4px',
+                                background: 'rgba(14, 165, 233, 0.15)',
+                                color: 'var(--accent-cyan)',
+                                border: '1px solid rgba(14, 165, 233, 0.3)'
+                              }}>
+                                MT5 #{trade.mt5PositionId || ''}
+                              </span>
+                            )}
+                            {trade.mt5DataChanged && (
+                              <span style={{
+                                fontSize: '0.60rem',
+                                fontWeight: '800',
+                                padding: '1px 4px',
+                                borderRadius: '4px',
+                                background: 'rgba(245, 158, 11, 0.15)',
+                                color: 'var(--warning)',
+                                border: '1px solid rgba(245, 158, 11, 0.3)'
+                              }}>
+                                Adjusted
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td style={{ color: 'var(--text-secondary)', fontSize: '0.82rem' }}>{trade.date} {trade.time}</td>
+                        <td>
+                          <span style={{ fontWeight: '800', fontFamily: 'var(--font-mono)', color: 'var(--accent-cyan)' }}>
+                            {trade.instrument}
+                          </span>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className={`badge ${side === 'Sell' ? 'badge-loss' : 'badge-win'} ledger-side-toggle`}
+                            onClick={(e) => handleToggleDirection(trade, e)}
+                            disabled={isSwitching}
+                            title="Click to toggle BUY / SELL"
+                            style={{ fontSize: '0.72rem', padding: '2px 7px', fontWeight: '800', letterSpacing: '0.02em', cursor: 'pointer', border: 'none' }}
+                          >
+                            {isSwitching ? '...' : (side === 'Sell' ? '▼ SELL' : '▲ BUY')}
+                          </button>
+                        </td>
+                        <td>{trade.session}</td>
+                        <td>
+                          <span className={`pill-grade ${(trade.setupRating || '').toLowerCase().replace(/[^a-z]/g, '')}`}>
+                            {trade.setupRating}
+                          </span>
+                        </td>
+                        <td>
+                          <span className={`badge ${normRes === 'WIN' ? 'badge-win' : normRes === 'LOSS' ? 'badge-loss' : 'badge-be'}`}>
+                            {normRes}
+                          </span>
+                        </td>
+                        <td style={{ fontFamily: 'var(--font-mono)', fontWeight: '800', color: effR >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
+                          {formatR(effR)}
+                        </td>
+                        <td style={{ fontFamily: 'var(--font-mono)' }}>{effPips}</td>
+                        <td style={{ fontFamily: 'var(--font-mono)', fontWeight: '800', color: normRes === 'WIN' ? 'var(--profit)' : normRes === 'LOSS' ? 'var(--loss)' : 'var(--text-muted)' }}>
+                          {formatPnL(trade)}
+                        </td>
+                        <td>
+                          <span style={{ fontSize: '0.82rem', fontWeight: '800', fontFamily: 'var(--font-mono)', color: trade.disciplineScore >= 75 ? 'var(--profit)' : 'var(--warning)' }}>
+                            {trade.disciplineScore}/100
+                          </span>
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <button
+                            className="btn-ghost"
+                            onClick={(e) => handleDelete(trade._id, e)}
+                            style={{ padding: '6px', color: 'var(--text-muted)' }}
+                            title="Delete Trade"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
 
       {/* Pagination Footer */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '18px', paddingTop: '14px', borderTop: '1px solid var(--border-subtle)' }}>
-        <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+      <div className="ledger-pagination-footer">
+        <span className="ledger-pagination-info">
           Displaying page {page} of {totalPages} ({totalCount} verified records)
         </span>
-        <div style={{ display: 'flex', gap: '8px' }}>
+        <div className="ledger-pagination-btns">
           <button
             className="btn-secondary"
             disabled={page <= 1}
             onClick={() => setPage(p => Math.max(1, p - 1))}
-            style={{ padding: '6px 14px', fontSize: '0.8rem' }}
           >
             <ChevronLeft size={16} />
             <span>Previous</span>
@@ -990,7 +1280,6 @@ export const TradesTableView = ({
             className="btn-secondary"
             disabled={page >= totalPages}
             onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-            style={{ padding: '6px 14px', fontSize: '0.8rem' }}
           >
             <span>Next</span>
             <ChevronRight size={16} />
@@ -1015,63 +1304,60 @@ export const TradesTableView = ({
             </div>
 
             {/* Quick Metrics */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '14px', marginBottom: '20px' }}>
-              <div className="detail-stat-card">
-                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: '700' }}>PnL Return</span>
-                <p style={{ fontSize: '1.15rem', fontWeight: '800', color: selectedTrade.result === 'WIN' ? 'var(--profit)' : selectedTrade.result === 'LOSS' ? 'var(--loss)' : 'var(--text-muted)' }}>
-                  {selectedTrade.result} ({formatR(selectedTrade.rResult)}) • {formatPnL(selectedTrade)}
-                </p>
-              </div>
+            {(() => {
+              const normModalRes = normalizeTradeResult(selectedTrade);
+              const effModalR = getTradeR(selectedTrade);
+              const modalSide = getTradeDisplaySide(selectedTrade);
+              const isSwitchingModal = updatingDirectionId === (selectedTrade._id || selectedTrade.id);
+              return (
+                <>
+                  <div className="detail-stat-grid">
+                    <div className="detail-stat-card">
+                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: '700' }}>PnL Return</span>
+                      <p style={{ fontSize: '1.15rem', fontWeight: '800', color: normModalRes === 'WIN' ? 'var(--profit)' : normModalRes === 'LOSS' ? 'var(--loss)' : 'var(--text-muted)' }}>
+                        {normModalRes} ({formatR(effModalR)}) • {formatPnL(selectedTrade)}
+                      </p>
+                    </div>
 
-              <div className="detail-stat-card">
-                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: '700' }}>Discipline Audit</span>
-                <p style={{ fontSize: '1.3rem', fontWeight: '800', color: selectedTrade.disciplineScore >= 75 ? 'var(--profit)' : 'var(--warning)' }}>
-                  {selectedTrade.disciplineScore}/100 ({selectedTrade.tradeGrade})
-                </p>
-              </div>
+                    <div className="detail-stat-card">
+                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: '700' }}>Discipline Audit</span>
+                      <p style={{ fontSize: '1.3rem', fontWeight: '800', color: selectedTrade.disciplineScore >= 75 ? 'var(--profit)' : 'var(--warning)' }}>
+                        {selectedTrade.disciplineScore}/100 ({selectedTrade.tradeGrade})
+                      </p>
+                    </div>
 
-              <div className="detail-stat-card">
-                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: '700' }}>Setup & Emotion</span>
-                <p className="detail-stat-white-text" style={{ fontSize: '1.15rem', fontWeight: '800', color: 'var(--text-white)' }}>
-                  {selectedTrade.setupRating} • {selectedTrade.emotion}
-                </p>
-              </div>
-            </div>
+                    <div className="detail-stat-card">
+                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: '700' }}>Setup & Emotion</span>
+                      <p className="detail-stat-white-text" style={{ fontSize: '1.15rem', fontWeight: '800', color: 'var(--text-white)' }}>
+                        {selectedTrade.setupRating} • {selectedTrade.emotion}
+                      </p>
+                    </div>
+                  </div>
 
-            {/* Comprehensive Execution Breakdown */}
-            <div className="detail-breakdown-card" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', fontSize: '0.88rem', padding: '16px', borderRadius: '10px' }}>
-              <p>
-                <strong>Trade Side:</strong>{' '}
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const isCurrentlySell = selectedTrade.direction === 'Sell' || (!selectedTrade.direction && selectedTrade.bias === 'Bearish');
-                    const newDir = isCurrentlySell ? 'Buy' : 'Sell';
-                    const newBias = isCurrentlySell ? 'Bullish' : 'Bearish';
-                    try {
-                      await api.updateTrade(selectedTrade._id, { direction: newDir, bias: newBias });
-                      const updated = { ...selectedTrade, direction: newDir, bias: newBias };
-                      setSelectedTrade(updated);
-                      setTrades(prev => prev.map(t => t._id === selectedTrade._id ? updated : t));
-                      setMasterTrades(prev => prev.map(t => t._id === selectedTrade._id ? updated : t));
-                    } catch (e) {
-                      alert('Failed to update direction: ' + e.message);
-                    }
-                  }}
-                  title="Click to toggle BUY / SELL"
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    padding: 0,
-                    marginLeft: '4px'
-                  }}
-                >
-                  <span className={`badge ${selectedTrade.direction === 'Sell' || (!selectedTrade.direction && selectedTrade.bias === 'Bearish') ? 'badge-loss' : 'badge-win'}`} style={{ cursor: 'pointer', padding: '3px 8px' }}>
-                    {selectedTrade.direction === 'Sell' || (!selectedTrade.direction && selectedTrade.bias === 'Bearish') ? '▼ SELL (Click to switch)' : '▲ BUY (Click to switch)'}
-                  </span>
-                </button>
-              </p>
+                  {/* Comprehensive Execution Breakdown */}
+                  <div className="detail-breakdown-card detail-breakdown-grid">
+                    <p>
+                      <strong>Trade Side:</strong>{' '}
+                      <button
+                        type="button"
+                        disabled={isSwitchingModal}
+                        onClick={(e) => handleToggleDirection(selectedTrade, e)}
+                        title="Click to toggle BUY / SELL (preserves macro bias)"
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          cursor: 'pointer',
+                          padding: 0,
+                          marginLeft: '4px'
+                        }}
+                      >
+                        <span className={`badge ${modalSide === 'Sell' ? 'badge-loss' : 'badge-win'}`} style={{ cursor: 'pointer', padding: '3px 8px' }}>
+                          {isSwitchingModal
+                            ? 'Updating...'
+                            : (modalSide === 'Sell' ? '▼ SELL (Click to switch)' : '▲ BUY (Click to switch)')}
+                        </span>
+                      </button>
+                    </p>
               <p><strong>Macro Bias:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.bias || 'Bullish'}</span></p>
               <p><strong>Session:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.session}</span></p>
               <p><strong>Technical Level:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.levelTraded || '-'}</span></p>
@@ -1091,8 +1377,11 @@ export const TradesTableView = ({
               <p><strong>Market Regime:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.marketCondition}</span></p>
               <p><strong>Prop Firm Challenge:</strong> <span style={{ color: selectedTrade.isPropTrade === true ? 'var(--profit)' : 'var(--text-muted)', fontWeight: '700' }}>{selectedTrade.isPropTrade === true ? 'Yes (Counted)' : 'No (Excluded)'}</span></p>
               <p><strong>Early Exit Catalyst:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.reasonEarlyExit}</span></p>
-              <p className="span-full"><strong>Mistakes Recorded:</strong> <span style={{ color: '#ff6685' }}>{(selectedTrade.mistakes || []).join(', ') || 'None (Clean Execution)'}</span></p>
-            </div>
+                    <p><strong>Mistakes Recorded:</strong> <span style={{ color: '#ff6685' }}>{(selectedTrade.mistakes || []).join(', ') || 'None (Clean Execution)'}</span></p>
+                  </div>
+                </>
+              );
+            })()}
 
             {/* Notes Section */}
             <div className="detail-notes-card">

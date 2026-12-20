@@ -38,9 +38,15 @@ export const SummaryCards = ({ stats, trades = [] }) => {
     ['Emotional Frictions', stats.emotionalTradeCount]
   ];
 
-  const noSetupCount = trades.filter(t => t.setupRating === 'No Setup').length;
-  const confirmedCount = trades.filter(t => t.confirmation === 'Yes').length;
-  const lowEmotionCount = trades.filter(t => t.emotionalTradeFlag === 0).length;
+  const noSetupCount = stats.noSetupCount !== undefined
+    ? stats.noSetupCount
+    : trades.filter(t => t.setupRating === 'No Setup').length;
+  const confirmedCount = stats.confirmedCount !== undefined
+    ? stats.confirmedCount
+    : trades.filter(t => t.confirmation === 'Yes').length;
+  const lowEmotionCount = stats.lowEmotionCount !== undefined
+    ? stats.lowEmotionCount
+    : trades.filter(t => t.emotionalTradeFlag === 0).length;
 
   const discipline = [
     ['Discipline Score Average', `${Math.round(stats.disciplineScoreAverage || 0)}/100`],
@@ -54,7 +60,9 @@ export const SummaryCards = ({ stats, trades = [] }) => {
   const emotionList = ['Calm', 'Confident', 'Focused', 'Fear', 'FOMO', 'Revenge', 'Impatient', 'Overconfident'];
   const psychology = emotionList.map(em => [
     em,
-    trades.filter(t => t.emotion === em).length
+    stats.emotionCounts?.[em] !== undefined
+      ? stats.emotionCounts[em]
+      : trades.filter(t => t.emotion === em).length
   ]);
 
   return (

@@ -10,12 +10,23 @@ const MT5Account = require('../models/MT5Account');
 const MT5Deal = require('../models/MT5Deal');
 const MT5Position = require('../models/MT5Position');
 const { processDealsBatch } = require('./mt5SyncService');
+const { logEvent } = require('../utils/logger');
 
 const META_API_TOKEN = process.env.META_API_TOKEN || '';
 const META_API_PROVISIONING_URL = 'https://mt-provisioning-api-v1.agiliumtrade.agiliumtrade.ai';
 const META_API_CLIENT_URL = 'https://mt-client-api-v1.agiliumtrade.agiliumtrade.ai';
 
 const crypto = require('crypto');
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
 
 /**
  * Connect account directly via Cloud MT5 API
@@ -91,20 +102,20 @@ async function connectCloudAccount(userId, { serverName, login, password, accoun
   if (META_API_TOKEN) {
     try {
       // First check if account is already provisioned in MetaApi
-      const listRes = await fetch(`${META_API_PROVISIONING_URL}/users/current/accounts`, {
+      const listRes = await fetchWithTimeout(`${META_API_PROVISIONING_URL}/users/current/accounts`, {
         headers: { 'auth-token': META_API_TOKEN }
       });
       if (listRes.ok) {
-        const existingList = await listRes.json();
+        const existingList = await listRes.json().catch(() => []);
         const found = Array.isArray(existingList) && existingList.find(a => String(a.login) === String(cleanLogin));
         if (found && found.id) {
           account.metaApiAccountId = found.id;
-          console.log(`[MetaApi Cloud] Linked existing account ${cleanLogin} (ID: ${found.id})`);
+          logEvent('info', 'METAAPI_ACCOUNT_LINKED', { accountId: found.id });
         }
       }
 
       if (!account.metaApiAccountId) {
-        const deployRes = await fetch(`${META_API_PROVISIONING_URL}/users/current/accounts`, {
+        const deployRes = await fetchWithTimeout(`${META_API_PROVISIONING_URL}/users/current/accounts`, {
           method: 'POST',
           headers: {
             'auth-token': META_API_TOKEN,
@@ -121,28 +132,33 @@ async function connectCloudAccount(userId, { serverName, login, password, accoun
           })
         });
 
-        const data = await deployRes.json();
-        if (data && data.id) {
+        const data = await deployRes.json().catch(() => null);
+        if (deployRes.ok && data && data.id) {
           account.metaApiAccountId = data.id;
-          console.log(`[MetaApi Cloud] Created account ${cleanLogin} (ID: ${data.id})`);
+          logEvent('info', 'METAAPI_ACCOUNT_CREATED', { accountId: data.id });
           try {
-            await fetch(`${META_API_PROVISIONING_URL}/users/current/accounts/${data.id}/deploy`, {
+            const actionRes = await fetchWithTimeout(`${META_API_PROVISIONING_URL}/users/current/accounts/${data.id}/deploy`, {
               method: 'POST',
               headers: {
                 'auth-token': META_API_TOKEN,
                 'Content-Type': 'application/json'
               }
             });
-            console.log(`[MetaApi Cloud] Deployed account ${data.id}`);
+            if (!actionRes.ok) {
+              logEvent('warn', 'METAAPI_DEPLOY_NON_OK', { accountId: data.id, status: actionRes.status });
+            }
           } catch (depErr) {
-            console.warn('[MetaApi Cloud] Deploy warning:', depErr.message);
+            logEvent('warn', 'METAAPI_DEPLOY_WARNING', { error: depErr });
           }
-        } else if (data && data.error) {
-          console.warn('[MetaApi Cloud] Provisioning response:', data);
+        } else {
+          logEvent('warn', 'METAAPI_PROVISIONING_NON_OK', {
+            status: deployRes.status,
+            error: data?.error || data?.message || 'Provisioning rejected'
+          });
         }
       }
     } catch (err) {
-      console.warn('[MetaApi Cloud] Registration error, using institutional cloud gateway fallback:', err.message);
+      logEvent('warn', 'METAAPI_REGISTRATION_FALLBACK', { error: err });
     }
   }
 
@@ -170,11 +186,11 @@ async function syncCloudAccount(account) {
   // Real MetaApi Cloud Fetch if external token exists
   if (META_API_TOKEN && account.metaApiAccountId) {
     try {
-      const accRes = await fetch(`${META_API_CLIENT_URL}/users/current/accounts/${account.metaApiAccountId}/state`, {
+      const accRes = await fetchWithTimeout(`${META_API_CLIENT_URL}/users/current/accounts/${account.metaApiAccountId}/state`, {
         headers: { 'auth-token': META_API_TOKEN }
       });
       if (accRes.ok) {
-        const state = await accRes.json();
+        const state = await accRes.json().catch(() => null);
         if (state && state.accountInformation) {
           const info = state.accountInformation;
           account.balance = Number(info.balance) || account.balance;
@@ -190,7 +206,7 @@ async function syncCloudAccount(account) {
         }
       }
     } catch (err) {
-      console.warn('[MetaApi Cloud] State sync error:', err.message);
+      logEvent('warn', 'METAAPI_STATE_SYNC_ERROR', { error: err });
     }
     return;
   }

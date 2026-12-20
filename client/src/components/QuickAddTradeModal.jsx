@@ -21,6 +21,15 @@ import {
 import { api } from '../services/api';
 import { compressImageFile, processAndUploadChartImage, processAndUploadMultipleImages } from '../utils/imageHelper';
 import { useCurrency } from '../context/CurrencyContext';
+import {
+  isValidCalendarDate,
+  isValidTimeHHmm,
+  normalizeDirection,
+  normalizeTradeResult,
+  getLocalTodayDateString
+} from '../utils/tradeClassification';
+
+const PENDING_SUBMIT_KEY = 'tradejourn_pending_trade_submit';
 
 export const PRESET_INSTRUMENTS = [
   'XAUUSD',
@@ -52,10 +61,7 @@ export const PRESET_INSTRUMENTS = [
 
 const getInitialFormState = () => {
   const now = new Date();
-  const localYear = now.getFullYear();
-  const localMonth = String(now.getMonth() + 1).padStart(2, '0');
-  const localDay = String(now.getDate()).padStart(2, '0');
-  const todayStr = `${localYear}-${localMonth}-${localDay}`;
+  const todayStr = getLocalTodayDateString(now);
   const roundedMinutes = (Math.round(now.getMinutes() / 15) * 15) % 60;
   const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(roundedMinutes).padStart(2, '0')}`;
 
@@ -101,10 +107,25 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
   const [previewZoomIndex, setPreviewZoomIndex] = useState(0);
   const fileInputRef = useRef(null);
   const mistakesDropdownRef = useRef(null);
+  const submitLockRef = useRef(false);
+  const draftRequestIdRef = useRef('');
 
   const [isMistakesDropdownOpen, setIsMistakesDropdownOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [recoveredInterruptedDraft, setRecoveredInterruptedDraft] = useState(false);
+
+  const createDraftRequestId = () => (
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `tr_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+  );
+
+  const clearPendingSubmitStorage = () => {
+    try {
+      sessionStorage.removeItem(PENDING_SUBMIT_KEY);
+    } catch (e) {}
+  };
 
   const resetModalState = () => {
     setForm(getInitialFormState());
@@ -118,14 +139,39 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
     setPreviewZoomIndex(0);
     setIsMistakesDropdownOpen(false);
     setError('');
+    setRecoveredInterruptedDraft(false);
+    draftRequestIdRef.current = createDraftRequestId();
+    submitLockRef.current = false;
+    clearPendingSubmitStorage();
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
   };
 
-  // Reset all fields, screenshots, notes, and mistakes every time a new trade modal opens
+  // Reset on open, OR restore an in-flight interrupted submission so refresh preserves idempotency key + form values
   useEffect(() => {
     if (isOpen) {
+      try {
+        const raw = sessionStorage.getItem(PENDING_SUBMIT_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          const isRecent = parsed?.ts && (Date.now() - parsed.ts < 15 * 60 * 1000);
+          if (isRecent && parsed?.form && parsed?.clientRequestId) {
+            setForm(parsed.form);
+            if (parsed.form.instrument && !PRESET_INSTRUMENTS.includes(parsed.form.instrument)) {
+              setIsOtherInstrument(true);
+              setCustomInstrument(parsed.form.instrument);
+            } else {
+              setIsOtherInstrument(false);
+              setCustomInstrument('');
+            }
+            draftRequestIdRef.current = parsed.clientRequestId;
+            setRecoveredInterruptedDraft(true);
+            setError('A previous save did not finish confirming before reload. Your entries and duplicate-protection ID have been restored — please check your journal before submitting again.');
+            return;
+          }
+        }
+      } catch (e) {}
       resetModalState();
     } else {
       setIsMistakesDropdownOpen(false);
@@ -163,6 +209,7 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
             e.preventDefault();
             try {
               setIsCompressing(true);
+              setError('');
               const cdnUrl = await processAndUploadChartImage(file);
               if (cdnUrl) {
                 setForm(prev => {
@@ -177,7 +224,7 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
                 });
               }
             } catch (err) {
-              console.warn('Clipboard image compression failed:', err);
+              setError(err.message || 'Your screenshot could not be uploaded.');
             } finally {
               setIsCompressing(false);
             }
@@ -215,7 +262,18 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
         });
       }
     } catch (err) {
-      setError(err.message || 'Failed to process image');
+      if (Array.isArray(err?.partialResults) && err.partialResults.length > 0) {
+        setForm(prev => {
+          const curr = Array.isArray(prev.images) ? prev.images : [];
+          const nextImages = [...curr, ...err.partialResults].slice(0, 3);
+          return {
+            ...prev,
+            images: nextImages,
+            screenshotUrl: nextImages[0] || ''
+          };
+        });
+      }
+      setError(err.message || 'Your screenshot could not be uploaded.');
     } finally {
       setIsCompressing(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -258,20 +316,36 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
         });
       }
     } catch (err) {
-      setError(err.message || 'Failed to process dropped image');
+      if (Array.isArray(err?.partialResults) && err.partialResults.length > 0) {
+        setForm(prev => {
+          const curr = Array.isArray(prev.images) ? prev.images : [];
+          const nextImages = [...curr, ...err.partialResults].slice(0, 3);
+          return {
+            ...prev,
+            images: nextImages,
+            screenshotUrl: nextImages[0] || ''
+          };
+        });
+      }
+      setError(err.message || 'Your screenshot could not be uploaded.');
     } finally {
       setIsCompressing(false);
     }
   };
 
   const handleApplyUrl = () => {
-    if (!urlInput.trim()) return;
+    const cleanUrl = urlInput.trim();
+    if (!cleanUrl) return;
+    if (!/^https?:\/\/.+/i.test(cleanUrl)) {
+      setError('Please enter a valid screenshot URL starting with http:// or https://.');
+      return;
+    }
     const currentImages = Array.isArray(form.images) ? form.images : [];
     if (currentImages.length >= 3) {
       setError('Maximum 3 images allowed per trade. Please remove an existing image first.');
       return;
     }
-    const cleanUrl = urlInput.trim();
+    setError('');
     setForm(prev => {
       const curr = Array.isArray(prev.images) ? prev.images : [];
       const nextImages = [...curr, cleanUrl].slice(0, 3);
@@ -328,6 +402,8 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitLockRef.current || saving) return;
+
     if (!form.tradeName.trim()) {
       setError('Please provide a Trade Identifier / Rationale (e.g. EURUSD London Liquidity Sweep)');
       return;
@@ -337,70 +413,107 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
       setError('Please enter your custom market name (e.g. RELIANCE, NIFTY 25000 CE, MIDCAP)');
       return;
     }
+
+    if (!form.date || !isValidCalendarDate(String(form.date).trim())) {
+      setError('Please enter a valid calendar date in YYYY-MM-DD format (e.g. invalid dates like 2026-02-31 are not permitted).');
+      return;
+    }
+
+    if (form.time && !isValidTimeHHmm(String(form.time).trim())) {
+      setError('Please enter a valid 24-hour execution time in HH:mm format (00:00 to 23:59).');
+      return;
+    }
+
+    const rrNum = form.rr === '' || form.rr === undefined ? 0 : Number(form.rr);
+    const pipsNum = form.pips === '' || form.pips === undefined ? 0 : Number(form.pips);
+    const tpNum = form.takeProfit === '' || form.takeProfit === undefined ? 0 : Number(form.takeProfit);
+    if (!Number.isFinite(rrNum) || !Number.isFinite(pipsNum) || !Number.isFinite(tpNum)) {
+      setError('Please enter valid numeric values for Risk-to-Reward, Pips, and P&L.');
+      return;
+    }
     setError('');
 
     const resolvedInstrument = isOtherInstrument
       ? (customInstrument.trim().toUpperCase() || 'OTHER')
       : (form.instrument || 'EURUSD');
 
-    const rrVal = form.rr === '' || form.rr === undefined || isNaN(Number(form.rr)) ? 0 : Number(form.rr);
-    const pipsVal = form.pips === '' || form.pips === undefined || isNaN(Number(form.pips)) ? 0 : Number(form.pips);
-    const userTpVal = form.takeProfit === '' || form.takeProfit === undefined || isNaN(Number(form.takeProfit)) ? 0 : Number(form.takeProfit);
-    // Convert to USD base if entered in a foreign currency so internal metrics remain unified
-    const baseUsdVal = (currency && currency !== 'USD') ? convertFrom(userTpVal, currency) : userTpVal;
+    const normalizedDir = normalizeDirection(form.direction);
+    const normalizedResult = normalizeTradeResult(form.result);
+    const baseUsdVal = (currency && currency !== 'USD') ? convertFrom(tpNum, currency) : tpNum;
     const finalImages = Array.isArray(form.images)
       ? form.images.filter(img => typeof img === 'string' && img.trim() !== '').slice(0, 3)
       : [];
 
+    if (!draftRequestIdRef.current) {
+      draftRequestIdRef.current = createDraftRequestId();
+    }
+
+    const normalizedDate = String(form.date).trim();
+    const normalizedTime = String(form.time || '00:00').trim();
+
     const payload = {
       ...form,
+      date: normalizedDate,
+      time: normalizedTime,
+      direction: normalizedDir,
+      result: normalizedResult,
+      clientRequestId: draftRequestIdRef.current,
       instrument: resolvedInstrument,
       images: finalImages,
       screenshotUrl: finalImages[0] || form.screenshotUrl || '',
       imageUrl: finalImages[0] || form.screenshotUrl || '',
       isPropTrade: Boolean(form.isPropTrade),
-      rr: rrVal,
-      pips: pipsVal,
-      takeProfit: baseUsdVal,
-      takeProfitUSD: baseUsdVal
+      rr: rrNum,
+      pips: normalizedResult === 'BE' || normalizedResult === 'PENDING' || normalizedResult === 'DRAFT' ? 0 : pipsNum,
+      takeProfit: normalizedResult === 'BE' || normalizedResult === 'PENDING' || normalizedResult === 'DRAFT' ? 0 : baseUsdVal,
+      takeProfitUSD: normalizedResult === 'BE' || normalizedResult === 'PENDING' || normalizedResult === 'DRAFT' ? 0 : baseUsdVal
     };
 
     const persistLocalOverride = (resTrade) => {
       try {
         const overrides = JSON.parse(localStorage.getItem('tradejourn_tp_overrides') || '{}');
+        const effectiveTpVal = payload.takeProfit;
         if (resTrade && resTrade._id) {
-          overrides[resTrade._id] = baseUsdVal;
+          overrides[resTrade._id] = effectiveTpVal;
         }
         const sig = `${payload.tradeName}_${payload.date}_${payload.time || '00:00'}`;
-        overrides[sig] = baseUsdVal;
+        overrides[sig] = effectiveTpVal;
         const dateKey = `${payload.date}_${payload.time || '00:00'}`;
-        overrides[dateKey] = baseUsdVal;
+        overrides[dateKey] = effectiveTpVal;
         localStorage.setItem('tradejourn_tp_overrides', JSON.stringify(overrides));
       } catch (err) {
         console.warn('Local storage override error:', err);
       }
     };
 
+    // Persist in-flight draft + idempotency key so a page refresh mid-request never causes silent duplicate retries
+    try {
+      sessionStorage.setItem(PENDING_SUBMIT_KEY, JSON.stringify({
+        clientRequestId: draftRequestIdRef.current,
+        form: { ...form, date: normalizedDate, time: normalizedTime, direction: normalizedDir, result: normalizedResult, instrument: resolvedInstrument },
+        ts: Date.now()
+      }));
+    } catch (e) {}
+
+    submitLockRef.current = true;
     try {
       setSaving(true);
-      const res = await api.createTrade(payload);
+      const res = await api.createTrade(payload, { idempotencyKey: draftRequestIdRef.current });
       persistLocalOverride(res?.trade);
       resetModalState();
       if (onTradeSaved) onTradeSaved();
       onClose();
     } catch (err) {
-      console.warn('Initial save attempt failed, retrying with fresh session:', err.message);
-      try {
-        await api.demoLogin();
-        const res = await api.createTrade(payload);
-        persistLocalOverride(res?.trade);
-        resetModalState();
-        if (onTradeSaved) onTradeSaved();
-        onClose();
-      } catch (retryErr) {
-        setError(retryErr.message || 'Failed to record trade. Please try again.');
+      if (err?.isAmbiguous) {
+        setError('We could not confirm whether your trade was saved. Please check your journal before submitting again.');
+      } else {
+        if (err?.status >= 400 && err?.status < 500 && err?.status !== 409) {
+          clearPendingSubmitStorage();
+        }
+        setError(err?.message || 'Unable to save trade right now. Your form entries have been kept.');
       }
     } finally {
+      submitLockRef.current = false;
       setSaving(false);
     }
   };
@@ -448,9 +561,21 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
         </div>
 
         {error && (
-          <div style={{ background: 'var(--loss-soft)', border: '1px solid var(--loss)', padding: '12px 16px', borderRadius: '10px', color: '#ff6685', fontSize: '0.85rem', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <AlertTriangle size={18} />
-            <span>{error}</span>
+          <div className="tj-inline-error" role="alert" style={{ marginBottom: '16px', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+              <AlertTriangle size={18} style={{ flexShrink: 0 }} />
+              <span>{error}</span>
+            </span>
+            {recoveredInterruptedDraft && (
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={resetModalState}
+                style={{ fontSize: '0.76rem', padding: '4px 10px' }}
+              >
+                Discard Draft
+              </button>
+            )}
           </div>
         )}
 
@@ -674,6 +799,8 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
                 <option value="WIN">WIN (Profit Target)</option>
                 <option value="LOSS">LOSS (Stop Hit)</option>
                 <option value="BE">BE (Breakeven)</option>
+                <option value="PENDING">PENDING (Open / Running)</option>
+                <option value="DRAFT">DRAFT (Incomplete Setup)</option>
               </select>
             </label>
 
@@ -1146,12 +1273,18 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
           </div>
 
           {/* Actions */}
+          {error && (
+            <div className="tj-inline-error" role="alert">
+              <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+              <span>{error}</span>
+            </div>
+          )}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '8px', paddingTop: '16px', borderTop: '1px solid var(--border-subtle)' }}>
-            <button type="button" className="btn-ghost" onClick={onClose}>
+            <button type="button" className="btn-ghost" onClick={onClose} disabled={saving}>
               Cancel
             </button>
             <button type="submit" className="btn-primary" disabled={saving || isCompressing}>
-              {saving ? 'Recording to MongoDB...' : 'Save Trade to Journal'}
+              {saving ? 'Recording Trade...' : 'Save Trade to Journal'}
             </button>
           </div>
         </form>

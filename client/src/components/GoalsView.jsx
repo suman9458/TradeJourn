@@ -1,57 +1,23 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Target, Edit3, Check, Trophy, ShieldCheck, DollarSign, Calendar, ShieldAlert, CheckCircle2, AlertTriangle, RotateCcw, Clock } from 'lucide-react';
 import { useCurrency } from '../context/CurrencyContext';
+import { useToast } from '../context/ToastContext';
 import { api } from '../services/api';
-
-const getTradeTakeProfitUSD = (t) => {
-  if (!t) return 0;
-  let rawTp = (t.takeProfit !== undefined && t.takeProfit !== null && t.takeProfit !== '')
-    ? t.takeProfit
-    : (t.takeProfitUSD !== undefined && t.takeProfitUSD !== null && t.takeProfitUSD !== '' ? t.takeProfitUSD : null);
-
-  if (rawTp === null || Number(rawTp) === 0) {
-    try {
-      const overrides = JSON.parse(localStorage.getItem('tradejourn_tp_overrides') || '{}');
-      if (t._id && overrides[t._id] !== undefined) {
-        rawTp = overrides[t._id];
-      } else if (t.tradeName && t.date) {
-        const sig = `${t.tradeName}_${t.date}_${t.time || '00:00'}`;
-        if (overrides[sig] !== undefined) {
-          rawTp = overrides[sig];
-        }
-      } else if (t.date) {
-        const dateKey = `${t.date}_${t.time || '00:00'}`;
-        if (overrides[dateKey] !== undefined) {
-          rawTp = overrides[dateKey];
-        }
-      }
-    } catch (e) {}
-  }
-
-  if (rawTp !== null && rawTp !== undefined && rawTp !== '') {
-    const tp = Number(rawTp);
-    if (!isNaN(tp) && tp !== 0) {
-      if (t.result === 'WIN') return Math.abs(tp);
-      if (t.result === 'LOSS') return tp < 0 ? tp : -tp;
-      if (t.result === 'BE') return 0;
-      return tp;
-    }
-  }
-
-  const pips = Number(t.pips || 0);
-  if (pips !== 0) {
-    if (t.result === 'LOSS' && pips > 0) return -pips;
-    if (t.result === 'WIN' && pips < 0) return Math.abs(pips);
-    if (t.result === 'BE') return 0;
-    return pips;
-  }
-  return 0;
-};
+import {
+  getTradeProfitUSD,
+  isCompletedTrade,
+  getLocalTodayDateString
+} from '../utils/tradeClassification';
 
 export const GoalsView = ({ stats, trades = [] }) => {
   const { currency, symbol, convert, format } = useCurrency();
+  const { showToast } = useToast();
   const [goals, setGoals] = useState(null);
+  const [serverChallengeSummary, setServerChallengeSummary] = useState(null);
+  const [goalsLoading, setGoalsLoading] = useState(true);
+  const [goalsError, setGoalsError] = useState('');
   const [isEditing, setIsEditing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [editForm, setEditForm] = useState({
     isChallengeActive: false,
     challengeStartedAt: null,
@@ -64,15 +30,16 @@ export const GoalsView = ({ stats, trades = [] }) => {
     minTradingDays: 5
   });
 
-  useEffect(() => {
-    loadGoals();
-  }, []);
-
-  const loadGoals = async () => {
+  const loadGoals = useCallback(async () => {
     try {
-      const res = await api.getGoals();
+      setGoalsLoading(true);
+      setGoalsError('');
+      const res = await api.getGoals({ todayDate: getLocalTodayDateString() });
       if (res.success && res.goal) {
         setGoals(res.goal);
+        if (res.challengeSummary) {
+          setServerChallengeSummary(res.challengeSummary);
+        }
         const hasRule = res.goal.hasConsistencyRule !== undefined
           ? Boolean(res.goal.hasConsistencyRule)
           : (res.goal.consistencyPct > 0);
@@ -90,9 +57,15 @@ export const GoalsView = ({ stats, trades = [] }) => {
         });
       }
     } catch (err) {
-      console.error('Failed to load goals:', err);
+      setGoalsError(err.message || 'Unable to load prop firm challenge goals. Please try again.');
+    } finally {
+      setGoalsLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    loadGoals();
+  }, [loadGoals, stats?.totalTrades, stats?.totalProfit]);
 
   const handleFormChange = (field, value) => {
     let cleanVal = value;
@@ -134,9 +107,14 @@ export const GoalsView = ({ stats, trades = [] }) => {
       const res = await api.updateGoals(payload);
       if (res.success && res.goal) {
         setGoals(res.goal);
+        if (res.challengeSummary) {
+          setServerChallengeSummary(res.challengeSummary);
+        }
       }
     } catch (err) {
-      console.error('Failed to toggle challenge active state:', err);
+      setGoals(prev => prev ? { ...prev, isChallengeActive: currentActive } : null);
+      setEditForm(prev => ({ ...prev, isChallengeActive: currentActive }));
+      showToast(err.message || 'Could not update challenge tracking status.', 'error', { dedupeKey: 'goals-toggle-error' });
     }
   };
 
@@ -168,14 +146,18 @@ export const GoalsView = ({ stats, trades = [] }) => {
       const res = await api.updateGoals(payload);
       if (res.success && res.goal) {
         setGoals(res.goal);
+        if (res.challengeSummary) {
+          setServerChallengeSummary(res.challengeSummary);
+        }
       }
     } catch (err) {
-      console.error('Failed to reset challenge:', err);
+      showToast(err.message || 'Could not reset challenge cycle. Please try again.', 'error', { dedupeKey: 'goals-reset-error' });
     }
   };
 
   const handleSave = async (e) => {
     e.preventDefault();
+    if (isSaving) return;
     const payload = {
       isChallengeActive: Boolean(editForm.isChallengeActive),
       challengeStartedAt: editForm.challengeStartedAt || goals?.challengeStartedAt || null,
@@ -190,13 +172,20 @@ export const GoalsView = ({ stats, trades = [] }) => {
       minTradingDays: Number(editForm.minTradingDays) || 5
     };
     try {
+      setIsSaving(true);
       const res = await api.updateGoals(payload);
       if (res.success) {
         setGoals(res.goal);
+        if (res.challengeSummary) {
+          setServerChallengeSummary(res.challengeSummary);
+        }
         setIsEditing(false);
+        showToast('Challenge rules saved.', 'success', { dedupeKey: 'goals-save-ok' });
       }
     } catch (err) {
-      console.error('Failed to update goals:', err);
+      showToast(err.message || 'Could not save challenge rules. Please try again.', 'error', { dedupeKey: 'goals-save-error' });
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -230,103 +219,101 @@ export const GoalsView = ({ stats, trades = [] }) => {
     const consistencyPct = goals?.consistencyPct !== undefined ? goals.consistencyPct : (editForm.consistencyPct || 50);
     const minTradingDays = goals?.minTradingDays || editForm.minTradingDays || 5;
 
-    // Rule: Only trades added AFTER turning ON the challenge button are counted!
-    // When Challenge is OFF, no trades are counted.
-    let challengeTrades = [];
-    if (isChallengeActive) {
-      // 2000ms buffer to ensure trades logged right at start timestamp are captured
-      const startTimeMs = challengeStartedAt ? (new Date(challengeStartedAt).getTime() - 2000) : 0;
-      challengeTrades = trades.filter(t => {
-        if (t.isPropTrade === false) return false;
-        if (!startTimeMs) return true;
-
-        if (t.createdAt) {
-          const cTime = new Date(t.createdAt).getTime();
-          if (!isNaN(cTime)) return cTime >= startTimeMs;
-        }
-
-        if (t.date) {
-          const timeStr = t.time || '00:00';
-          const pDate = new Date(`${t.date}T${timeStr}:00`).getTime();
-          if (!isNaN(pDate)) return pDate >= startTimeMs;
-          const dayStr = t.date.slice(0, 10);
-          const startDayStr = new Date(startTimeMs).toISOString().slice(0, 10);
-          return dayStr >= startDayStr;
-        }
-
-        return false;
-      });
-    }
-
     let totalNetProfitUSD = 0;
     let totalGrossProfit = 0;
     let bestSingleTradeProfit = 0;
-    const dailyProfitsMap = {};
-    const dailyTradesCountMap = {};
-
-    const sortedTrades = [...challengeTrades].sort((a, b) => new Date(a.date || a.createdAt || 0) - new Date(b.date || b.createdAt || 0));
-
-    sortedTrades.forEach(t => {
-      const pnl = getTradeTakeProfitUSD(t);
-      totalNetProfitUSD += pnl;
-
-      if (pnl > 0) {
-        totalGrossProfit += pnl;
-        if (pnl > bestSingleTradeProfit) {
-          bestSingleTradeProfit = pnl;
-        }
-      }
-
-      // Group by daily date (YYYY-MM-DD)
-      let dateKey = t.date;
-      if (!dateKey && t.createdAt) {
-        dateKey = new Date(t.createdAt).toISOString().slice(0, 10);
-      }
-      if (!dateKey) dateKey = 'unknown';
-      else dateKey = dateKey.slice(0, 10);
-
-      if (dateKey !== 'unknown') {
-        dailyProfitsMap[dateKey] = (dailyProfitsMap[dateKey] || 0) + pnl;
-        dailyTradesCountMap[dateKey] = (dailyTradesCountMap[dateKey] || 0) + 1;
-      }
-    });
-
-    // 1. Target Profit ($)
-    const currentTargetProfit = totalNetProfitUSD;
-
-    // 2. Maximum Overall Loss ($)
-    // Rule: Minus krte rehna agar profits ho to, and 0 pe ruk jana aur wapis loss ho to badhana
-    // When totalNetProfitUSD is negative, overall loss is |totalNetProfitUSD|.
-    // When totalNetProfitUSD >= 0, overall loss is 0.00.
-    const currentOverallLoss = Math.max(0, -totalNetProfitUSD);
-
-    // 3. Max Daily Loss ($)
-    // Rule: 1 day me jo bhi profits yani 1 day ka +,- krna, aur profits aane pr daily loss kmm krna
-    // For each calendar day, net PnL is sum of all profits (+) and losses (-).
-    // If a day's net is negative, day loss is |dayPnl|. If day is positive, day loss is 0.
+    let currentOverallLoss = 0;
     let worstDailyLossUSD = 0;
     let worstDailyLossDate = null;
-    Object.entries(dailyProfitsMap).forEach(([dateKey, dayPnl]) => {
-      const dayLoss = dayPnl < 0 ? Math.abs(dayPnl) : 0;
-      if (dayLoss > worstDailyLossUSD) {
-        worstDailyLossUSD = dayLoss;
-        worstDailyLossDate = dateKey;
-      }
-    });
+    let todayNetPnL = 0;
+    let todayDailyLossUSD = 0;
+    let uniqueTradingDays = 0;
+    let challengeTradesCount = 0;
 
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const todayNetPnL = dailyProfitsMap[todayStr] ?? 0;
-    const todayDailyLossUSD = todayNetPnL < 0 ? Math.abs(todayNetPnL) : 0;
+    if (isChallengeActive && serverChallengeSummary) {
+      // Authoritative full-history calculation from MongoDB (unaffected by page size or 1,000-trade caps)
+      totalNetProfitUSD = Number(serverChallengeSummary.totalNetProfitUSD || 0);
+      totalGrossProfit = Number(serverChallengeSummary.totalGrossProfit || 0);
+      bestSingleTradeProfit = Number(serverChallengeSummary.bestSingleTradeProfit || 0);
+      currentOverallLoss = Number(serverChallengeSummary.currentOverallLoss || 0);
+      worstDailyLossUSD = Number(serverChallengeSummary.worstDailyLossUSD || 0);
+      worstDailyLossDate = serverChallengeSummary.worstDailyLossDate || null;
+      todayNetPnL = Number(serverChallengeSummary.todayNetPnL || 0);
+      todayDailyLossUSD = todayNetPnL < 0 ? Math.abs(todayNetPnL) : 0;
+      uniqueTradingDays = Number(serverChallengeSummary.uniqueTradingDays || 0);
+      challengeTradesCount = Number(serverChallengeSummary.challengeTradesCount || 0);
+    } else {
+      // Fallback calculation if serverChallengeSummary is unavailable
+      let challengeTrades = [];
+      if (isChallengeActive) {
+        const startTimeMs = challengeStartedAt ? (new Date(challengeStartedAt).getTime() - 2000) : 0;
+        challengeTrades = trades.filter(t => {
+          if (t.isPropTrade === false || !isCompletedTrade(t)) return false;
+          if (!startTimeMs) return true;
+
+          if (t.createdAt) {
+            const cTime = new Date(t.createdAt).getTime();
+            if (!isNaN(cTime)) return cTime >= startTimeMs;
+          }
+
+          if (t.date) {
+            const timeStr = t.time || '00:00';
+            const pDate = new Date(`${t.date}T${timeStr}:00`).getTime();
+            if (!isNaN(pDate)) return pDate >= startTimeMs;
+            const dayStr = t.date.slice(0, 10);
+            const startDayStr = getLocalTodayDateString(new Date(startTimeMs));
+            return dayStr >= startDayStr;
+          }
+
+          return false;
+        });
+      }
+
+      const dailyProfitsMap = {};
+      const dailyTradesCountMap = {};
+      const sortedTrades = [...challengeTrades].sort((a, b) => new Date(a.date || a.createdAt || 0) - new Date(b.date || b.createdAt || 0));
+
+      sortedTrades.forEach(t => {
+        const pnl = getTradeProfitUSD(t);
+        totalNetProfitUSD += pnl;
+
+        if (pnl > 0) {
+          totalGrossProfit += pnl;
+          if (pnl > bestSingleTradeProfit) {
+            bestSingleTradeProfit = pnl;
+          }
+        }
+
+        let dateKey = t.date ? String(t.date).slice(0, 10) : '';
+        if (!dateKey && t.createdAt) {
+          dateKey = getLocalTodayDateString(new Date(t.createdAt));
+        }
+        if (dateKey) {
+          dailyProfitsMap[dateKey] = (dailyProfitsMap[dateKey] || 0) + pnl;
+          dailyTradesCountMap[dateKey] = (dailyTradesCountMap[dateKey] || 0) + 1;
+        }
+      });
+
+      currentOverallLoss = Math.max(0, -totalNetProfitUSD);
+      Object.entries(dailyProfitsMap).forEach(([dateKey, dayPnl]) => {
+        const dayLoss = dayPnl < 0 ? Math.abs(dayPnl) : 0;
+        if (dayLoss > worstDailyLossUSD) {
+          worstDailyLossUSD = dayLoss;
+          worstDailyLossDate = dateKey;
+        }
+      });
+
+      const todayStr = getLocalTodayDateString();
+      todayNetPnL = dailyProfitsMap[todayStr] ?? 0;
+      todayDailyLossUSD = todayNetPnL < 0 ? Math.abs(todayNetPnL) : 0;
+      uniqueTradingDays = isChallengeActive
+        ? Object.keys(dailyTradesCountMap).filter(d => dailyTradesCountMap[d] > 0).length
+        : 0;
+      challengeTradesCount = challengeTrades.length;
+    }
 
     // 4. Consistency (%): (best single trade profit / total gross profit) < % consistency
     const consistencyCurrentPct = totalGrossProfit > 0 ? (bestSingleTradeProfit / totalGrossProfit) * 100 : 0;
-
-    // 5. Minimum Trading Days
-    // Rule: On ho aur trade journal add ho to count krna, jis din add na ho us din no day count
-    // Only unique dates where at least one trade was journaled AFTER challenge started
-    const uniqueTradingDays = isChallengeActive
-      ? Object.keys(dailyTradesCountMap).filter(d => d !== 'unknown' && dailyTradesCountMap[d] > 0).length
-      : 0;
 
     // Challenge Evaluation
     const targetMet = isChallengeActive && totalNetProfitUSD >= profitTarget;
@@ -358,7 +345,7 @@ export const GoalsView = ({ stats, trades = [] }) => {
       totalGrossProfit,
       consistencyCurrentPct,
       uniqueTradingDays,
-      challengeTradesCount: challengeTrades.length,
+      challengeTradesCount,
       targetMet,
       maxLossBreached,
       dailyLossBreached,
@@ -367,12 +354,31 @@ export const GoalsView = ({ stats, trades = [] }) => {
       isPassed,
       isFailed
     };
-  }, [goals, editForm, trades]);
+  }, [goals, editForm, trades, serverChallengeSummary]);
 
-  if (!goals && !editForm) {
+  if (goalsLoading && !goals) {
     return (
       <div className="dashboard-panel poppins-page">
         <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '30px' }}>Loading Prop Firm Challenge Rules...</p>
+      </div>
+    );
+  }
+
+  if (goalsError && !goals) {
+    return (
+      <div className="tj-error-state poppins-page" role="alert">
+        <div className="tj-error-state-icon" aria-hidden="true">
+          <AlertTriangle size={24} />
+        </div>
+        <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '8px', color: 'var(--text-white)' }}>
+          Goals & Challenge Rules Unavailable
+        </h3>
+        <p style={{ color: 'var(--text-secondary)', fontSize: '0.86rem', marginBottom: '16px' }}>
+          {goalsError}
+        </p>
+        <button type="button" className="btn-primary" onClick={loadGoals}>
+          Retry
+        </button>
       </div>
     );
   }

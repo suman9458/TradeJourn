@@ -1,21 +1,39 @@
 /**
- * Client-side Image Optimization Utility for TradeJourn
+ * Client-side Image Optimization & Cloudinary Upload Utility for TradeJourn
  * Scales high-resolution trading charts & screenshots down to optimal storage size
- * while preserving crystal-clear price action and candlestick details.
+ * while enforcing client-side validation and surfacing upload failures clearly.
  */
-import { api } from '../services/api';
+import { api } from '../services/api.js';
+
+export const ALLOWED_IMAGE_TYPES = [
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/svg+xml'
+];
+export const MAX_RAW_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
+
 export const compressImageFile = (file, maxWidth = 1600, maxHeight = 1600, quality = 0.85) => {
   return new Promise((resolve, reject) => {
     if (!file) return resolve('');
     if (!file.type || !file.type.startsWith('image/')) {
-      return reject(new Error('Please select a valid image file (PNG, JPG, WebP, GIF)'));
+      return reject(new Error('Unsupported file format. Please select a PNG, JPG, WebP, or GIF image.'));
+    }
+    if (typeof file.size === 'number' && file.size > MAX_RAW_IMAGE_BYTES) {
+      return reject(new Error('Screenshot file is too large. Please select an image under 10 MB.'));
+    }
+
+    if (typeof FileReader === 'undefined') {
+      return reject(new Error('Image processing is not supported in this environment.'));
     }
 
     // For GIFs or SVGs, read directly as data URL to preserve vector/frames
     if (file.type === 'image/svg+xml' || file.type === 'image/gif') {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result);
-      reader.onerror = (err) => reject(err);
+      reader.onerror = () => reject(new Error('Unable to read the selected screenshot file.'));
       reader.readAsDataURL(file);
       return;
     }
@@ -57,57 +75,73 @@ export const compressImageFile = (file, maxWidth = 1600, maxHeight = 1600, quali
           if (webpData.startsWith('data:image/webp')) {
             return resolve(webpData);
           }
-        } catch (ignored) {}
+        } catch {
+          // Ignore browser WebP encoding absence and fall back to JPEG
+        }
 
-        // Fallback to high quality JPEG
         const jpegData = canvas.toDataURL('image/jpeg', quality);
         resolve(jpegData);
       };
 
-      img.onerror = () => reject(new Error('Unable to process image file.'));
+      img.onerror = () => reject(new Error('Your screenshot could not be processed. Please choose another image.'));
       img.src = e.target.result;
     };
 
-    reader.onerror = (err) => reject(err);
+    reader.onerror = () => reject(new Error('Your screenshot could not be read.'));
     reader.readAsDataURL(file);
   });
 };
 
 /**
  * Compresses an image and uploads it to Cloudinary CDN via the backend.
- * Returns the CDN URL (or data URL fallback if offline / unconfigured).
+ * Throws a user-friendly error when upload fails so callers never silently
+ * embed oversized broken blobs or File objects into trade payloads.
  */
-export const processAndUploadChartImage = async (fileOrUrl) => {
+export const processAndUploadChartImage = async (fileOrUrl, options = {}) => {
   if (!fileOrUrl) return '';
 
-  // If already an HTTP/HTTPS URL (e.g. TradingView link or existing Cloudinary URL), return directly
+  // Pass through existing HTTP/HTTPS image URLs directly
   if (typeof fileOrUrl === 'string' && (fileOrUrl.startsWith('http://') || fileOrUrl.startsWith('https://'))) {
     return fileOrUrl;
   }
 
-  // Optimize and compress locally in browser first
   let dataUrl;
-  try {
-    dataUrl = typeof fileOrUrl === 'string' ? fileOrUrl : await compressImageFile(fileOrUrl);
-  } catch (compressErr) {
-    console.warn('Image compression warning, using raw input:', compressErr);
+  if (typeof fileOrUrl === 'string') {
     dataUrl = fileOrUrl;
+  } else {
+    dataUrl = await compressImageFile(fileOrUrl);
   }
 
-  // Upload to Cloudinary via server API
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
+    throw new Error('Your screenshot could not be uploaded.');
+  }
+
   try {
-    if (api && typeof api.uploadImage === 'function') {
-      const res = await api.uploadImage(dataUrl);
-      if (res && res.success && res.url) {
-        return res.url;
-      }
+    const res = await api.uploadImage(dataUrl);
+    if (res && res.success && res.url) {
+      return res.url;
     }
+    throw new Error('Your screenshot could not be uploaded.');
   } catch (uploadErr) {
-    console.warn('Cloudinary upload notice (fallback to inline data):', uploadErr?.message || uploadErr);
-  }
+    if (
+      options.allowInlineFallback === true &&
+      uploadErr?.code === 'DEMO_READ_ONLY' &&
+      dataUrl.length <= 65000
+    ) {
+      return dataUrl;
+    }
 
-  // Safe fallback to dataUrl
-  return dataUrl;
+    if (uploadErr?.status === 413) {
+      throw new Error('Your screenshot is too large to upload. Please select a smaller image.');
+    }
+    if (uploadErr?.code === 'DEMO_READ_ONLY') {
+      throw new Error('Demo accounts cannot upload permanent screenshots. Please sign in to upload charts.');
+    }
+    if (uploadErr?.code === 'NETWORK_ERROR' || uploadErr?.code === 'REQUEST_TIMEOUT') {
+      throw new Error('Your screenshot could not be uploaded. Please check your connection and try again.');
+    }
+    throw new Error('Your screenshot could not be uploaded.');
+  }
 };
 
 /**
@@ -131,21 +165,34 @@ export const getTradeImages = (trade) => {
 
 /**
  * Batch processes up to the remaining allowed image count (maximum 3 total).
+ * Surfaces clear error when any screenshot upload fails cleanly.
  */
-export const processAndUploadMultipleImages = async (filesOrUrls, currentCount = 0, maxTotal = 3) => {
+export const processAndUploadMultipleImages = async (filesOrUrls, currentCount = 0, maxTotal = 3, options = {}) => {
   if (!filesOrUrls) return [];
   const items = Array.isArray(filesOrUrls) ? filesOrUrls : Array.from(filesOrUrls);
   const remainingSlots = Math.max(0, maxTotal - currentCount);
   const toProcess = items.slice(0, remainingSlots);
 
   const results = [];
+  let firstError = null;
+
   for (const item of toProcess) {
     try {
-      const url = await processAndUploadChartImage(item);
+      const url = await processAndUploadChartImage(item, options);
       if (url) results.push(url);
     } catch (err) {
-      console.warn('Failed to process image item:', err);
+      if (!firstError) firstError = err;
     }
   }
+
+  if (results.length === 0 && firstError) {
+    throw firstError;
+  }
+  if (firstError) {
+    const partialError = new Error(firstError.message || 'Your screenshot could not be uploaded.');
+    partialError.partialResults = results;
+    throw partialError;
+  }
+
   return results;
 };

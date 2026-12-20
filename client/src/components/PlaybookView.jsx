@@ -1,10 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { BookOpen, Plus, Trash2, CheckCircle2, Shield, AlertCircle, Sparkles, CheckSquare } from 'lucide-react';
+import { BookOpen, Plus, Trash2, CheckCircle2, Shield, AlertCircle, Sparkles, CheckSquare, RefreshCw } from 'lucide-react';
 import { api } from '../services/api';
+import { useToast } from '../context/ToastContext';
 
 export const PlaybookView = () => {
+  const { showToast } = useToast();
   const [playbook, setPlaybook] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [savingRule, setSavingRule] = useState(false);
   const [newRule, setNewRule] = useState({ category: 'entryRules', text: '' });
   const [checkedRules, setCheckedRules] = useState({});
 
@@ -15,12 +19,15 @@ export const PlaybookView = () => {
   const loadPlaybook = async () => {
     try {
       setLoading(true);
+      setLoadError('');
       const res = await api.getPlaybook();
-      if (res.success) {
+      if (res.success && res.playbook) {
         setPlaybook(res.playbook);
+      } else {
+        setLoadError('Unable to load playbook rules. Please try again.');
       }
     } catch (err) {
-      console.error('Failed to load playbook:', err);
+      setLoadError(err.message || 'Unable to load playbook rules. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -28,21 +35,34 @@ export const PlaybookView = () => {
 
   const handleAddRule = async (e) => {
     e.preventDefault();
-    if (!newRule.text.trim()) return;
+    if (!newRule.text.trim() || !playbook || savingRule) return;
 
+    const prevPlaybook = playbook;
+    const ruleText = newRule.text.trim();
     const category = newRule.category;
     const currentList = playbook[category] || [];
     const updated = {
       ...playbook,
-      [category]: [...currentList, newRule.text.trim()]
+      [category]: [...currentList, ruleText]
     };
 
-    setPlaybook(updated);
-    setNewRule({ ...newRule, text: '' });
-    await api.updatePlaybook(updated);
+    try {
+      setSavingRule(true);
+      setPlaybook(updated);
+      setNewRule({ ...newRule, text: '' });
+      await api.updatePlaybook(updated);
+    } catch (err) {
+      setPlaybook(prevPlaybook);
+      setNewRule({ category, text: ruleText });
+      showToast(err.message || 'Could not save playbook rule. Please try again.', 'error', { dedupeKey: 'playbook-save-error' });
+    } finally {
+      setSavingRule(false);
+    }
   };
 
   const handleDeleteRule = async (category, index) => {
+    if (!playbook || savingRule) return;
+    const prevPlaybook = playbook;
     const currentList = playbook[category] || [];
     const updatedList = currentList.filter((_, i) => i !== index);
     const updated = {
@@ -50,8 +70,16 @@ export const PlaybookView = () => {
       [category]: updatedList
     };
 
-    setPlaybook(updated);
-    await api.updatePlaybook(updated);
+    try {
+      setSavingRule(true);
+      setPlaybook(updated);
+      await api.updatePlaybook(updated);
+    } catch (err) {
+      setPlaybook(prevPlaybook);
+      showToast(err.message || 'Could not delete playbook rule. Please try again.', 'error', { dedupeKey: 'playbook-delete-error' });
+    } finally {
+      setSavingRule(false);
+    }
   };
 
   const toggleCheck = (category, index) => {
@@ -59,10 +87,30 @@ export const PlaybookView = () => {
     setCheckedRules(prev => ({ ...prev, [key]: !prev[key] }));
   };
 
-  if (loading || !playbook) {
+  if (loading) {
     return (
       <div className="dashboard-panel">
         <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '30px' }}>Loading playbook rules...</p>
+      </div>
+    );
+  }
+
+  if (loadError || !playbook) {
+    return (
+      <div className="tj-error-state" role="alert">
+        <div className="tj-error-state-icon" aria-hidden="true">
+          <AlertCircle size={24} />
+        </div>
+        <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '8px', color: 'var(--text-white)' }}>
+          Playbook Unavailable
+        </h3>
+        <p style={{ color: 'var(--text-secondary)', fontSize: '0.86rem', marginBottom: '16px' }}>
+          {loadError || 'Unable to load playbook rules right now.'}
+        </p>
+        <button type="button" className="btn-primary" onClick={loadPlaybook}>
+          <RefreshCw size={15} style={{ marginRight: '6px' }} />
+          Retry
+        </button>
       </div>
     );
   }

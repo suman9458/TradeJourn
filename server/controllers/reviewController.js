@@ -1,104 +1,241 @@
 const Trade = require('../models/Trade');
+const {
+  normalizeTradeResult,
+  isCompletedResult,
+  getEffectiveProfitUSD,
+  getEffectiveR,
+  getEffectivePips,
+  getReferenceDateWindow
+} = require('../utils/tradeClassification');
 
-const formatR = (value) => {
-  const numeric = Number(value || 0);
-  return `${numeric >= 0 ? '+' : ''}${numeric.toFixed(2)}R`;
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+const getTradeWeekday = (dateVal) => {
+  if (!dateVal) return '';
+  const clean = String(dateVal).trim().slice(0, 10);
+  const parts = clean.split('-').map(Number);
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return '';
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  return Number.isNaN(d.getUTCDay()) ? '' : WEEKDAY_NAMES[d.getUTCDay()];
 };
 
-const getTradeProfitUSD = (t) => {
-  if (!t) return 0;
-  let rawTp = (t.takeProfit !== undefined && t.takeProfit !== null && t.takeProfit !== '')
-    ? t.takeProfit
-    : (t.takeProfitUSD !== undefined && t.takeProfitUSD !== null && t.takeProfitUSD !== '' ? t.takeProfitUSD : null);
+const isEarlyExit = (t) =>
+  Boolean(t && (t.earlyExitFlag === 1 || (t.reasonEarlyExit && t.reasonEarlyExit !== 'None')));
 
-  if (rawTp !== null && rawTp !== undefined && rawTp !== '') {
-    const tp = Number(rawTp);
-    if (!isNaN(tp) && tp !== 0) {
-      if (t.result === 'WIN') return Math.abs(tp);
-      if (t.result === 'LOSS') return tp < 0 ? tp : -tp;
-      if (t.result === 'BE') return 0;
-      return tp;
+const isMistakeFree = (t) => {
+  if (!t || !Array.isArray(t.mistakes) || t.mistakes.length === 0) return true;
+  return t.mistakes.filter((m) => m && m !== 'None').length === 0;
+};
+
+const buildReviewBuckets = (list, getKeyFn) => {
+  const map = {};
+  for (const t of list) {
+    const key = getKeyFn(t);
+    if (!key) continue;
+    if (!map[key]) {
+      map[key] = { name: key, count: 0, profit: 0, rSum: 0, grossProfit: 0, grossLoss: 0, wins: 0, losses: 0, be: 0 };
     }
+    const b = map[key];
+    const profit = getEffectiveProfitUSD(t);
+    const res = normalizeTradeResult(t);
+    b.count += 1;
+    b.profit += profit;
+    b.rSum += getEffectiveR(t);
+    if (profit > 0) b.grossProfit += profit;
+    else if (profit < 0) b.grossLoss += Math.abs(profit);
+
+    if (res === 'WIN') b.wins += 1;
+    else if (res === 'LOSS') b.losses += 1;
+    else if (res === 'BE') b.be += 1;
   }
 
-  const pips = Number(t.pips || 0);
-  if (pips !== 0) {
-    if (t.result === 'LOSS' && pips > 0) return -pips;
-    if (t.result === 'WIN' && pips < 0) return Math.abs(pips);
-    if (t.result === 'BE') return 0;
-    return pips;
-  }
-
-  const rResult = Number(t.rResult !== undefined ? t.rResult : (t.result === 'WIN' ? (t.rr || 1.5) : t.result === 'LOSS' ? -1 : 0));
-  return Math.round(rResult * 100);
+  return Object.values(map).map((b) => ({
+    ...b,
+    winRate: b.count > 0 ? (b.wins / b.count) * 100 : 0,
+    lossRate: b.count > 0 ? (b.losses / b.count) * 100 : 0,
+    avgProfit: b.count > 0 ? b.profit / b.count : 0,
+    avgR: b.count > 0 ? b.rSum / b.count : 0,
+    profitFactor: b.grossLoss > 0 ? b.grossProfit / b.grossLoss : (b.grossProfit > 0 ? 999999 : 0)
+  }));
 };
 
-// @desc    Get Daily, Weekly, and Monthly reviews computed from recorded data
+const computeServerReviewMatrices = (completedList) => {
+  if (!Array.isArray(completedList) || completedList.length === 0) {
+    return null;
+  }
+
+  const sessions = buildReviewBuckets(completedList, (t) => (t.session || 'Unassigned').replace(/\s+session$/i, '').trim() || 'Unassigned');
+  const days = buildReviewBuckets(completedList, (t) => getTradeWeekday(t.date));
+  const setups = buildReviewBuckets(completedList, (t) => (t.setupRating || 'No Setup').trim());
+  const instruments = buildReviewBuckets(completedList, (t) => (t.instrument ? String(t.instrument).trim().toUpperCase() : ''));
+
+  const isDragging = (b) => Boolean(b && b.count > 0 && (b.profit < 0 || (b.losses > b.wins && b.profit <= 0)));
+  const isWinning = (b) => Boolean(b && b.count > 0 && b.profit > 0);
+  const sortWorst = (a, b) => a.profit - b.profit || b.lossRate - a.lossRate || b.count - a.count;
+  const sortBest = (a, b) => b.profit - a.profit || b.winRate - a.winRate || b.avgR - a.avgR || b.count - a.count;
+
+  const badSession = sessions.filter(isDragging).sort(sortWorst)[0] || null;
+  const badDay = days.filter(isDragging).sort(sortWorst)[0] || null;
+  const badSetup = setups.filter(isDragging).sort(sortWorst)[0] || null;
+  const bestSession = sessions.filter(isWinning).sort(sortBest)[0] || null;
+  const bestDay = days.filter(isWinning).sort(sortBest)[0] || null;
+  const bestSetup = setups.filter(isWinning).sort(sortBest)[0] || null;
+  const bestInstrument = instruments.filter(isWinning).sort(sortBest)[0] || null;
+
+  let grossProfit = 0;
+  let grossLoss = 0;
+  let netProfit = 0;
+  let totalR = 0;
+  let winCount = 0;
+  let lossCount = 0;
+  let beCount = 0;
+  let disciplineSum = 0;
+  let mistakeFreeCount = 0;
+  let planHoldCount = 0;
+
+  for (const t of completedList) {
+    const p = getEffectiveProfitUSD(t);
+    const res = normalizeTradeResult(t);
+    netProfit += p;
+    totalR += getEffectiveR(t);
+    if (p > 0) grossProfit += p;
+    else if (p < 0) grossLoss += Math.abs(p);
+
+    if (res === 'WIN') winCount += 1;
+    else if (res === 'LOSS') lossCount += 1;
+    else if (res === 'BE') beCount += 1;
+
+    const dScore = t.disciplineScore !== undefined && t.disciplineScore !== null ? Number(t.disciplineScore) : 100;
+    disciplineSum += Number.isNaN(dScore) ? 100 : dScore;
+    if (isMistakeFree(t)) mistakeFreeCount += 1;
+    if (!isEarlyExit(t)) planHoldCount += 1;
+  }
+
+  const count = completedList.length;
+  const avgWin = winCount > 0 ? grossProfit / winCount : 0;
+  const avgLoss = lossCount > 0 ? grossLoss / lossCount : 0;
+
+  return {
+    hasAudits: true,
+    totalCount: count,
+    avoidance: {
+      hasAnyRisk: Boolean(badSession || badDay || badSetup),
+      hasSessionToAvoid: Boolean(badSession),
+      hasDayToAvoid: Boolean(badDay),
+      hasSetupToAvoid: Boolean(badSetup),
+      allSessionsPositive: !badSession && sessions.some(isWinning),
+      allDaysPositive: !badDay && days.some(isWinning),
+      allSetupsPositive: !badSetup && setups.some(isWinning),
+      session: badSession,
+      day: badDay,
+      setup: badSetup
+    },
+    strengths: {
+      hasBestSession: Boolean(bestSession),
+      hasBestDay: Boolean(bestDay),
+      hasBestSetup: Boolean(bestSetup),
+      hasBestInstrument: Boolean(bestInstrument),
+      session: bestSession,
+      day: bestDay,
+      setup: bestSetup,
+      instrument: bestInstrument,
+      edge: {
+        count,
+        wins: winCount,
+        losses: lossCount,
+        be: beCount,
+        winRate: (winCount / count) * 100,
+        netProfit,
+        grossProfit,
+        grossLoss,
+        expectancyUSD: netProfit / count,
+        avgR: totalR / count,
+        profitFactor: grossLoss > 0 ? grossProfit / grossLoss : (grossProfit > 0 ? 999999 : 0),
+        avgWin,
+        avgLoss,
+        payoffRatio: avgLoss > 0 ? avgWin / avgLoss : (avgWin > 0 ? 999999 : 0)
+      },
+      habits: {
+        avgDiscipline: disciplineSum / count,
+        mistakeFreePct: (mistakeFreeCount / count) * 100,
+        planHoldPct: (planHoldCount / count) * 100
+      }
+    }
+  };
+};
+
+// @desc    Get Daily, Rolling Weekly, Rolling Monthly, and Yearly reviews computed from ALL MongoDB trades
 // @route   GET /api/reviews
 // @access  Private
 const getReviews = async (req, res, next) => {
   try {
     const userId = req.user._id;
-    const trades = await Trade.find({ userId }).sort({ date: -1, time: -1 }).lean();
+    const rawTrades = await Trade.find({ userId })
+      .select('tradeName date time instrument session setupRating result rr rResult pips takeProfit takeProfitUSD emotion reasonEarlyExit earlyExitFlag mistakes disciplineScore')
+      .sort({ date: -1, time: -1, _id: -1 })
+      .lean();
 
-    if (!trades.length) {
+    const completedTrades = rawTrades.filter((t) => isCompletedResult(t));
+
+    if (!completedTrades.length) {
       return res.json({
         success: true,
         reviews: {
           daily: { hasData: false, message: 'No trades recorded yet for review.' },
           weekly: { hasData: false, message: 'No trades recorded yet for review.' },
           monthly: { hasData: false, message: 'No trades recorded yet for review.' },
-          yearly: { hasData: false, message: 'No trades recorded yet for review.' }
+          yearly: { hasData: false, message: 'No trades recorded yet for review.' },
+          matrices: null
         }
       });
     }
 
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const past7Str = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    const past30Str = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    const past365Str = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const { todayStr, rolling7Start, rolling30Start, rolling365Start } = getReferenceDateWindow(req.query.todayDate);
 
-    const dailyTrades = trades.filter(t => t.date === todayStr);
-    const weeklyTrades = trades.filter(t => t.date >= past7Str);
-    const monthlyTrades = trades.filter(t => t.date >= past30Str);
-    const yearlyTrades = trades.filter(t => t.date >= past365Str);
+    const dateOf = (t) => String(t?.date || '').trim().slice(0, 10);
+    const dailyTrades = completedTrades.filter((t) => dateOf(t) === todayStr);
+    const weeklyTrades = completedTrades.filter((t) => dateOf(t) >= rolling7Start && dateOf(t) <= todayStr);
+    const monthlyTrades = completedTrades.filter((t) => dateOf(t) >= rolling30Start && dateOf(t) <= todayStr);
+    const yearlyTrades = completedTrades.filter((t) => dateOf(t) >= rolling365Start && dateOf(t) <= todayStr);
 
     const buildReviewStats = (items) => {
-      if (!items.length) return null;
+      if (!items.length) return { hasData: false, message: 'No trades recorded yet for this review period.' };
       const count = items.length;
-      const wins = items.filter(t => t.result === 'WIN').length;
-      const totalR = items.reduce((sum, t) => sum + (t.rResult || 0), 0);
+      const wins = items.filter((t) => normalizeTradeResult(t) === 'WIN').length;
+      const totalR = items.reduce((sum, t) => sum + getEffectiveR(t), 0);
       const avgR = totalR / count;
       const winRate = (wins / count) * 100;
-      const earlyExits = items.filter(t => t.earlyExitFlag === 1).length;
+      const earlyExits = items.filter(isEarlyExit).length;
       const avgDiscipline = items.reduce((sum, t) => sum + (t.disciplineScore || 0), 0) / count;
-
-      // Dollar profit calculations using actual trade takeProfit/loss
-      const totalProfitUSD = items.reduce((sum, t) => sum + getTradeProfitUSD(t), 0);
+      const totalProfitUSD = items.reduce((sum, t) => sum + getEffectiveProfitUSD(t), 0);
       const avgProfitUSD = count ? totalProfitUSD / count : 0;
 
       const mistakeMap = {};
-      items.flatMap(t => t.mistakes || []).filter(m => m && m !== 'None').forEach(m => {
+      items.flatMap((t) => t.mistakes || []).filter((m) => m && m !== 'None').forEach((m) => {
         mistakeMap[m] = (mistakeMap[m] || 0) + 1;
       });
       const topMistakes = Object.entries(mistakeMap).sort((a, b) => b[1] - a[1]).slice(0, 3);
 
       const emotionMap = {};
-      items.forEach(t => {
+      items.forEach((t) => {
         if (t.emotion) emotionMap[t.emotion] = (emotionMap[t.emotion] || 0) + 1;
       });
       const topEmotion = Object.entries(emotionMap).sort((a, b) => b[1] - a[1])[0];
 
-      // Winning trades for best trade
-      const winningTrades = items.filter(t => t.result === 'WIN' || getTradeProfitUSD(t) > 0);
+      // Strictly only winning trades qualify as bestTrade (BE / LOSS are never chosen)
+      const winningTrades = items.filter((t) => normalizeTradeResult(t) === 'WIN');
       const bestTrade = winningTrades.length > 0
-        ? [...winningTrades].sort((a, b) => getTradeProfitUSD(b) - getTradeProfitUSD(a))[0]
-        : (items.length ? [...items].sort((a, b) => getTradeProfitUSD(b) - getTradeProfitUSD(a))[0] : null);
+        ? [...winningTrades]
+            .map((t) => ({ ...t, pips: getEffectivePips(t), rResult: getEffectiveR(t) }))
+            .sort((a, b) => getEffectiveProfitUSD(b) - getEffectiveProfitUSD(a))[0]
+        : null;
 
-      // Only consider actual losing trades for worst trade
-      const losingTrades = items.filter(t => t.result === 'LOSS' || getTradeProfitUSD(t) < 0 || (t.rResult !== undefined && t.rResult < 0));
+      // Strictly only losing trades qualify as worstTrade
+      const losingTrades = items.filter((t) => normalizeTradeResult(t) === 'LOSS');
       const worstTrade = losingTrades.length > 0
-        ? [...losingTrades].sort((a, b) => getTradeProfitUSD(a) - getTradeProfitUSD(b))[0]
+        ? [...losingTrades]
+            .map((t) => ({ ...t, pips: getEffectivePips(t), rResult: getEffectiveR(t) }))
+            .sort((a, b) => getEffectiveProfitUSD(a) - getEffectiveProfitUSD(b))[0]
         : null;
 
       return {
@@ -123,10 +260,11 @@ const getReviews = async (req, res, next) => {
     res.json({
       success: true,
       reviews: {
-        daily: buildReviewStats(dailyTrades) || { hasData: false, message: 'No trades recorded today.' },
-        weekly: buildReviewStats(weeklyTrades) || { hasData: false, message: 'No trades recorded in the past 7 days.' },
-        monthly: buildReviewStats(monthlyTrades) || { hasData: false, message: 'No trades recorded in the past 30 days.' },
-        yearly: buildReviewStats(yearlyTrades) || { hasData: false, message: 'No trades recorded in the past 365 days.' }
+        daily: buildReviewStats(dailyTrades),
+        weekly: buildReviewStats(weeklyTrades),
+        monthly: buildReviewStats(monthlyTrades),
+        yearly: buildReviewStats(yearlyTrades),
+        matrices: computeServerReviewMatrices(completedTrades)
       }
     });
   } catch (error) {

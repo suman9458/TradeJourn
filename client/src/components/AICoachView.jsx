@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 
 const cleanAiMessage = (text) => {
   if (!text) return '';
@@ -80,6 +81,7 @@ const formatCurrentTime = () => {
 
 export const AICoachView = ({ trades = [] }) => {
   const { user, updateUserSettings } = useAuth();
+  const { showToast } = useToast();
   const isAdmin = user?.role === 'admin';
 
   // Dynamic user-scoped identity without hardcoded personal name fallback
@@ -151,10 +153,9 @@ export const AICoachView = ({ trades = [] }) => {
   const [showMenu, setShowMenu] = useState(false);
   const [showAuditPanel, setShowAuditPanel] = useState(false);
 
-  // Model & Provider settings
+  // Model & Provider settings (write-only key handling: server never exposes raw API keys to browser)
   const [provider, setProvider] = useState(isAdmin ? (user?.settings?.aiProvider || 'gemini') : 'gemini');
-  const [geminiKey, setGeminiKey] = useState(user?.settings?.geminiApiKey || '');
-  const [openAiKey, setOpenAiKey] = useState(user?.settings?.aiApiKey || '');
+  const [geminiKey, setGeminiKey] = useState('');
   const [model, setModel] = useState(
     (!isAdmin || !user?.settings?.aiModel || user?.settings?.aiModel?.startsWith('gpt') || user?.settings?.aiModel.includes('3.8') || user?.settings?.aiModel.includes('2.5'))
       ? 'gemini-2.0-flash'
@@ -278,7 +279,6 @@ export const AICoachView = ({ trades = [] }) => {
         messages: chatHistory.slice(-8),
         image: imagePayload,
         userProvider: activeProvider,
-        userApiKey: isAdmin ? (activeProvider === 'gemini' ? geminiKey : openAiKey) : undefined,
         userModel: activeModel,
         conversationId: conversationId || undefined
       });
@@ -294,15 +294,27 @@ export const AICoachView = ({ trades = [] }) => {
           text: res.answer || 'Analysis complete.',
           model: res.model,
           provider: res.provider,
+          degraded: Boolean(res.degraded),
+          aiNotice: res.aiNotice || null,
           timestamp: formatCurrentTime()
         }
       ]);
+      if (res.degraded && res.aiNotice) {
+        showToast(res.aiNotice, 'warning', { dedupeKey: 'ai-coach-degraded' });
+      }
     } catch (err) {
+      const friendlyMsg = err?.status === 429
+        ? err.message
+        : (err?.code === 'NETWORK_ERROR'
+            ? 'Unable to connect. Please check your internet connection.'
+            : 'AI Coach is temporarily unavailable.');
+      showToast(friendlyMsg, 'error', { dedupeKey: 'ai-coach-error' });
       setChatHistory(prev => [
         ...prev,
         {
           sender: 'ai',
-          text: `Notice: ${err.message}`,
+          text: friendlyMsg,
+          isError: true,
           timestamp: formatCurrentTime()
         }
       ]);
@@ -314,13 +326,20 @@ export const AICoachView = ({ trades = [] }) => {
   const handleImageSelect = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!file.type || !file.type.startsWith('image/')) {
+      showToast('Please select a valid image file (PNG, JPG, WebP, or GIF).', 'error', { dedupeKey: 'ai-image-type' });
+      return;
+    }
     if (file.size > 5 * 1024 * 1024) {
-      alert('Image file size must be under 5MB.');
+      showToast('Image file size must be under 5MB.', 'error', { dedupeKey: 'ai-image-size' });
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       setAttachedImage(reader.result);
+    };
+    reader.onerror = () => {
+      showToast('Your screenshot could not be loaded.', 'error', { dedupeKey: 'ai-image-read' });
     };
     reader.readAsDataURL(file);
   };
@@ -332,14 +351,21 @@ export const AICoachView = ({ trades = [] }) => {
   };
 
   const saveSettings = async () => {
-    await updateUserSettings({
-      aiProvider: provider,
-      geminiApiKey: geminiKey,
-      aiApiKey: openAiKey,
-      aiModel: model
-    });
-    setSaveKeyNotice(true);
-    setTimeout(() => setSaveKeyNotice(false), 2500);
+    try {
+      const nextSettings = {
+        aiProvider: provider,
+        aiModel: model
+      };
+      if (isAdmin && geminiKey.trim()) {
+        nextSettings.geminiApiKey = geminiKey.trim();
+      }
+      await updateUserSettings({ settings: nextSettings });
+      setGeminiKey('');
+      setSaveKeyNotice(true);
+      setTimeout(() => setSaveKeyNotice(false), 2500);
+    } catch (err) {
+      showToast(err.message || 'Could not update AI settings.', 'error', { dedupeKey: 'ai-settings-err' });
+    }
   };
 
   const quickPrompts = [
@@ -545,7 +571,8 @@ export const AICoachView = ({ trades = [] }) => {
                       <span style={{ fontSize: '0.74rem', color: '#f59e0b', fontWeight: '800' }}>👑 ADMIN API KEY</span>
                       <input
                         type="password"
-                        placeholder="Paste Gemini API Key..."
+                        autoComplete="new-password"
+                        placeholder={user?.settings?.hasGeminiApiKey ? `Saved (${user.settings.geminiKeyMask}) — replace key...` : 'Paste Gemini API Key...'}
                         value={geminiKey}
                         onChange={e => setGeminiKey(e.target.value)}
                         style={{

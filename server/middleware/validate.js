@@ -18,8 +18,10 @@ const validateBody = (schema) => (req, res, next) => {
       const formatted = details.map(d => `${d.field ? `${d.field}: ` : ''}${d.message}`).join(', ');
       return res.status(400).json({
         success: false,
+        code: 'VALIDATION_ERROR',
         message: formatted ? `Validation error: ${formatted}` : 'Validation failed on request body',
-        errors: details
+        errors: details,
+        requestId: req.requestId
       });
     }
     next(err);
@@ -43,8 +45,10 @@ const validateQuery = (schema) => (req, res, next) => {
       const formatted = details.map(d => `${d.parameter ? `${d.parameter}: ` : ''}${d.message}`).join(', ');
       return res.status(400).json({
         success: false,
+        code: 'VALIDATION_ERROR',
         message: formatted ? `Validation error: ${formatted}` : 'Validation failed on query parameters',
-        errors: details
+        errors: details,
+        requestId: req.requestId
       });
     }
     next(err);
@@ -55,4 +59,3 @@ module.exports = {
   validateBody,
   validateQuery
 };
-

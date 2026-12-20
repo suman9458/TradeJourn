@@ -16,7 +16,9 @@ const {
 const { protect, preventDemoModification } = require('../middleware/auth');
 const { validateBody } = require('../middleware/validate');
 const {
+  loginConcurrencyGuard,
   loginLimiter,
+  globalLoginLimiter,
   loginTargetLimiter,
   signupLimiter,
   passwordRecoveryLimiter,
@@ -32,11 +34,11 @@ const {
   forgotPasswordPinResetSchema
 } = require('../validators/authValidators');
 
-// Public Auth Routes protected by strict 5 req/min limiters (+ distributed credential-stuffing shield)
+// Public Auth Routes protected by 100-concurrent-user DoS guard, 5 req/min per-IP limiters, 100 req/min global capacity, & target shield
 router.post('/register', signupLimiter, validateBody(registerSchema), registerUser);
-router.post('/login', loginLimiter, loginTargetLimiter, validateBody(loginSchema), loginUser);
-router.post('/demo', loginLimiter, demoLogin);
-router.post('/social', loginLimiter, validateBody(socialSchema), socialLogin);
+router.post('/login', loginConcurrencyGuard, loginLimiter, globalLoginLimiter, loginTargetLimiter, validateBody(loginSchema), loginUser);
+router.post('/demo', loginConcurrencyGuard, loginLimiter, globalLoginLimiter, demoLogin);
+router.post('/social', loginConcurrencyGuard, loginLimiter, globalLoginLimiter, validateBody(socialSchema), socialLogin);
 router.post('/forgot-password/send-otp', sendOtpLimiter, validateBody(forgotPasswordSendSchema), forgotPasswordSendOtp);
 router.post('/forgot-password/verify-otp', passwordRecoveryLimiter, validateBody(forgotPasswordVerifySchema), forgotPasswordVerifyOtp);
 router.post('/forgot-password/reset-password', passwordRecoveryLimiter, validateBody(forgotPasswordResetSchema), forgotPasswordReset);

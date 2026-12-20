@@ -1112,7 +1112,12 @@ async function processAiCoachChat({
 
     throw new Error('Gemini returned an empty candidate text.');
   } catch (err) {
-    console.warn(`Gemini API execution note (${err.message}). Using verified grounded engine.`);
+    const { logEvent } = require('../../utils/logger');
+    logEvent('warn', 'AI_COACH_GEMINI_FALLBACK', {
+      intent: effectiveIntent,
+      status: err?.status,
+      reason: err?.message
+    });
 
     const groundedAnswer = formatGroundedAnswer(effectiveIntent, journalContext, marketContext, intentResult.language);
 
@@ -1127,8 +1132,17 @@ async function processAiCoachChat({
       });
     }
 
+    const hasApiKey = Boolean(apiKey && typeof apiKey === 'string' && apiKey.trim());
+    const aiNotice = image
+      ? 'AI Coach is temporarily unavailable to inspect uploaded chart screenshots. Showing grounded ledger context.'
+      : (hasApiKey
+          ? 'AI Coach is temporarily unavailable. Showing verified grounded analysis.'
+          : undefined);
+
     return {
       success: true,
+      degraded: hasApiKey || Boolean(image),
+      aiNotice,
       answer: groundedAnswer,
       intent: effectiveIntent,
       conversationId: currentConvId,

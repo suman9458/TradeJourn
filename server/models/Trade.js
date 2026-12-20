@@ -1,4 +1,13 @@
 const mongoose = require('mongoose');
+const {
+  isValidCalendarDate,
+  isValidTimeHHmm,
+  normalizeDirection,
+  normalizeTradeResult,
+  getEffectiveR,
+  getEffectivePips,
+  getEffectiveProfitUSD
+} = require('../utils/tradeClassification');
 
 const emotionalRiskSet = new Set([
   'Fear',
@@ -16,46 +25,54 @@ const tradeSchema = new mongoose.Schema(
     userId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
-      required: true,
-      index: true
+      required: true
     },
     tradeName: {
       type: String,
       required: [true, 'Please provide a trade name'],
-      trim: true
+      trim: true,
+      maxlength: 160
     },
     date: {
       type: String,
       required: [true, 'Please provide a trade date (YYYY-MM-DD)'],
-      index: true
+      trim: true,
+      validate: {
+        validator: (val) => isValidCalendarDate(val),
+        message: 'Trade date must be a valid calendar date in YYYY-MM-DD format.'
+      }
     },
     time: {
       type: String,
-      default: '00:00'
+      default: '00:00',
+      trim: true,
+      validate: {
+        validator: (val) => !val || isValidTimeHHmm(val),
+        message: 'Trade time must be a valid 24-hour time in HH:mm format.'
+      }
     },
     instrument: {
       type: String,
       required: true,
       trim: true,
-      default: 'EURUSD',
-      index: true
+      maxlength: 60,
+      default: 'EURUSD'
     },
     levelTraded: {
       type: String,
       trim: true,
+      maxlength: 160,
       default: 'Support'
     },
     session: {
       type: String,
       enum: ['Asian', 'London', 'New York', 'London + New York', 'Other'],
-      default: 'London',
-      index: true
+      default: 'London'
     },
     direction: {
       type: String,
       enum: ['Buy', 'Sell'],
-      default: 'Buy',
-      index: true
+      default: 'Buy'
     },
     bias: {
       type: String,
@@ -64,9 +81,8 @@ const tradeSchema = new mongoose.Schema(
     },
     result: {
       type: String,
-      enum: ['WIN', 'LOSS', 'BE'],
-      default: 'WIN',
-      index: true
+      enum: ['WIN', 'LOSS', 'BE', 'PENDING', 'DRAFT', 'UNKNOWN'],
+      default: 'UNKNOWN'
     },
     rr: {
       type: Number,
@@ -74,7 +90,7 @@ const tradeSchema = new mongoose.Schema(
     },
     rResult: {
       type: Number,
-      default: 1.5
+      default: 0
     },
     pips: {
       type: Number,
@@ -91,8 +107,7 @@ const tradeSchema = new mongoose.Schema(
     setupRating: {
       type: String,
       enum: ['A+', 'A', 'B+', 'B', 'C', 'D', 'No Setup'],
-      default: 'A+',
-      index: true
+      default: 'A+'
     },
     entryType: {
       type: String,
@@ -108,6 +123,7 @@ const tradeSchema = new mongoose.Schema(
     },
     confirmation: {
       type: String,
+      enum: ['Yes', 'No', 'Partial'],
       default: 'Yes'
     },
     emotion: {
@@ -128,11 +144,12 @@ const tradeSchema = new mongoose.Schema(
         'Bored',
         'Other'
       ],
-      default: 'Calm',
-      index: true
+      default: 'Calm'
     },
     reasonEarlyExit: {
       type: String,
+      trim: true,
+      maxlength: 120,
       default: 'None'
     },
     marketCondition: {
@@ -142,8 +159,7 @@ const tradeSchema = new mongoose.Schema(
     },
     isPropTrade: {
       type: Boolean,
-      default: true,
-      index: true
+      default: true
     },
     mistakes: {
       type: [String],
@@ -151,6 +167,7 @@ const tradeSchema = new mongoose.Schema(
     },
     notes: {
       type: String,
+      maxlength: 5000,
       default: ''
     },
     screenshotUrl: {
@@ -175,32 +192,28 @@ const tradeSchema = new mongoose.Schema(
       enum: ['Elite', 'Good', 'Average', 'Needs Improvement'],
       default: 'Elite'
     },
-    winFlag: { type: Number, default: 1 },
+    winFlag: { type: Number, default: 0 },
     lossFlag: { type: Number, default: 0 },
     earlyExitFlag: { type: Number, default: 0 },
     emotionalTradeFlag: { type: Number, default: 0 },
     // MT5 Automated Integration Fields
     mt5PositionId: {
       type: Number,
-      default: null,
-      index: true
+      default: null
     },
     mt5AccountId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'MT5Account',
-      default: null,
-      index: true
+      default: null
     },
     isFromMT5: {
       type: Boolean,
-      default: false,
-      index: true
+      default: false
     },
     journalStatus: {
       type: String,
       enum: ['pending', 'draft', 'completed'],
-      default: 'completed',
-      index: true
+      default: 'completed'
     },
     mt5DataChanged: {
       type: Boolean,
@@ -225,33 +238,74 @@ const tradeSchema = new mongoose.Schema(
     exitPrice: {
       type: Number,
       default: 0
+    },
+    stopLoss: {
+      type: Number,
+      default: 0
+    },
+    clientRequestId: {
+      type: String,
+      trim: true,
+      maxlength: 128
     }
   },
   {
     timestamps: true,
-    strict: false
+    strict: true
   }
 );
 
-// Production Compound Indexes for High-Speed Filtering & Aggregation
-tradeSchema.index({ userId: 1, date: -1 });
-tradeSchema.index({ userId: 1, instrument: 1 });
-tradeSchema.index({ userId: 1, session: 1 });
-tradeSchema.index({ userId: 1, result: 1 });
-tradeSchema.index({ userId: 1, setupRating: 1 });
+// Targeted User-Scoped Compound Indexes (eliminates redundant single-field indexes while accelerating queries & sorts)
+tradeSchema.index({ userId: 1, date: -1, time: -1, _id: -1 });
+tradeSchema.index({ userId: 1, result: 1, date: -1, time: -1 });
+tradeSchema.index({ userId: 1, setupRating: 1, date: -1 });
+tradeSchema.index({ userId: 1, session: 1, date: -1 });
+tradeSchema.index({ userId: 1, instrument: 1, date: -1 });
 tradeSchema.index({ userId: 1, emotion: 1 });
-tradeSchema.index({ userId: 1, createdAt: -1 });
+tradeSchema.index({ userId: 1, isFromMT5: 1, journalStatus: 1 });
+tradeSchema.index({ userId: 1, mt5PositionId: 1, mt5AccountId: 1 });
+tradeSchema.index({ userId: 1, isPropTrade: 1, date: -1 });
+tradeSchema.index(
+  { userId: 1, clientRequestId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { clientRequestId: { $type: 'string' } }
+  }
+);
 
-// Automatically compute discipline score and normalized flags
+// Normalize canonical direction, result, dates/times before Mongoose schema validation runs
+tradeSchema.pre('validate', function (next) {
+  if (this.direction !== undefined && this.direction !== null && this.direction !== '') {
+    const normDir = normalizeDirection(this.direction);
+    if (normDir) this.direction = normDir;
+  }
+
+  if (this.time === undefined || this.time === null || String(this.time).trim() === '') {
+    this.time = '00:00';
+  }
+
+  if (this.result !== undefined && this.result !== null && String(this.result).trim() !== '') {
+    this.result = normalizeTradeResult(this);
+  } else {
+    this.result = this.journalStatus === 'pending'
+      ? 'PENDING'
+      : (this.journalStatus === 'draft' ? 'DRAFT' : 'UNKNOWN');
+  }
+
+  next();
+});
+
+// Automatically compute trusted derived analytics, consistent signs, image sync, and discipline score
 tradeSchema.pre('save', function (next) {
-  const result = this.result || 'BE';
-  const rr = Number(this.rr || 0);
+  const result = normalizeTradeResult(this);
+  this.result = result;
+
   const setupRating = this.setupRating || 'No Setup';
   const emotion = this.emotion || 'Calm';
   const confirmation = this.confirmation || 'No';
   const mistakes = Array.isArray(this.mistakes) ? this.mistakes : [];
 
-  this.rResult = result === 'WIN' ? rr : result === 'LOSS' ? -1 : 0;
+  // Derive signed R, Pips, Flags strictly from canonical result (positive planned RR/pips never override LOSS or BE)
   this.winFlag = result === 'WIN' ? 1 : 0;
   this.lossFlag = result === 'LOSS' ? 1 : 0;
   this.earlyExitFlag = this.reasonEarlyExit && this.reasonEarlyExit !== 'None' ? 1 : 0;
@@ -296,6 +350,31 @@ tradeSchema.pre('save', function (next) {
     this.takeProfitUSD = this.takeProfit;
   } else if (this.takeProfitUSD && (!this.takeProfit || this.takeProfit === 0)) {
     this.takeProfit = this.takeProfitUSD;
+  }
+
+  if (result === 'BE' || result === 'PENDING' || result === 'DRAFT' || result === 'UNKNOWN') {
+    this.rResult = 0;
+    this.pips = 0;
+    this.takeProfit = 0;
+    this.takeProfitUSD = 0;
+  } else {
+    // Recompute rResult from planned rr unless LOSS/WIN already carried valid signed execution value
+    if (result === 'WIN') {
+      const rrNum = Number(this.rr || 0);
+      this.rResult = Number((rrNum >= 0 ? rrNum : Math.abs(rrNum)).toFixed(4));
+    } else if (result === 'LOSS') {
+      this.rResult = -1;
+    }
+
+    if (this.pips !== undefined && this.pips !== null) {
+      this.pips = getEffectivePips(this);
+    }
+
+    const signedProfit = getEffectiveProfitUSD(this);
+    if (this.takeProfit !== 0 || this.takeProfitUSD !== 0) {
+      this.takeProfit = signedProfit;
+      this.takeProfitUSD = signedProfit;
+    }
   }
 
   const setupScore = ['A+', 'A', 'B+', 'B'].includes(setupRating) ? 25 : 0;

@@ -3,86 +3,13 @@
  * shared by Performance Reviews and unit tests.
  */
 
-export const normalizeTradeResult = (trade) => {
-  if (!trade) return 'BE';
-  const raw = String(trade.result || '').trim().toUpperCase();
-  if (raw === 'WIN') return 'WIN';
-  if (raw === 'LOSS') return 'LOSS';
-  if (raw === 'BE' || raw === 'BREAKEVEN') return 'BE';
+import {
+  normalizeTradeResult,
+  getTradeProfitUSD,
+  getTradeR
+} from './tradeClassification.js';
 
-  const tp = Number(trade.takeProfit ?? trade.takeProfitUSD ?? 0);
-  if (!Number.isNaN(tp) && tp > 0) return 'WIN';
-  if (!Number.isNaN(tp) && tp < 0) return 'LOSS';
-  return 'BE';
-};
-
-export const getTradeProfitUSD = (trade) => {
-  if (!trade) return 0;
-  const result = normalizeTradeResult(trade);
-
-  let rawTp =
-    trade.takeProfit !== undefined && trade.takeProfit !== null && trade.takeProfit !== ''
-      ? trade.takeProfit
-      : trade.takeProfitUSD !== undefined && trade.takeProfitUSD !== null && trade.takeProfitUSD !== ''
-        ? trade.takeProfitUSD
-        : null;
-
-  if ((rawTp === null || Number(rawTp) === 0) && typeof localStorage !== 'undefined') {
-    try {
-      const overrides = JSON.parse(localStorage.getItem('tradejourn_tp_overrides') || '{}');
-      if (trade._id && overrides[trade._id] !== undefined) {
-        rawTp = overrides[trade._id];
-      }
-    } catch {
-      // Ignore storage read errors
-    }
-  }
-
-  if (rawTp !== null && rawTp !== undefined && rawTp !== '') {
-    const tp = Number(rawTp);
-    if (!Number.isNaN(tp) && tp !== 0) {
-      if (result === 'WIN') return Math.abs(tp);
-      if (result === 'LOSS') return -Math.abs(tp);
-      if (result === 'BE') return 0;
-      return tp;
-    }
-  }
-
-  const pips = Number(trade.pips || 0);
-  if (!Number.isNaN(pips) && pips !== 0) {
-    if (result === 'LOSS') return -Math.abs(pips);
-    if (result === 'WIN') return Math.abs(pips);
-    if (result === 'BE') return 0;
-    return pips;
-  }
-
-  const rFallback = getTradeR(trade);
-  return Math.round(rFallback * 100);
-};
-
-export const getTradeR = (trade) => {
-  if (!trade) return 0;
-  const result = normalizeTradeResult(trade);
-  if (result === 'BE') return 0;
-
-  if (
-    trade.rResult !== undefined &&
-    trade.rResult !== null &&
-    trade.rResult !== '' &&
-    !Number.isNaN(Number(trade.rResult))
-  ) {
-    const r = Number(trade.rResult);
-    if (result === 'LOSS') return -Math.abs(r);
-    if (result === 'WIN') return Math.abs(r);
-    return r;
-  }
-
-  const rr = Number(trade.rr);
-  const absRR = !Number.isNaN(rr) && rr > 0 ? rr : 1;
-  if (result === 'WIN') return absRR;
-  if (result === 'LOSS') return -1;
-  return 0;
-};
+export { normalizeTradeResult, getTradeProfitUSD, getTradeR };
 
 export const getTradeDisciplineScore = (trade) => {
   if (!trade || trade.disciplineScore === undefined || trade.disciplineScore === null || trade.disciplineScore === '') {
@@ -140,7 +67,7 @@ export const buildBucketStats = (tradesList = [], getKeyFn) => {
 
     if (result === 'WIN') bucket.wins += 1;
     else if (result === 'LOSS') bucket.losses += 1;
-    else bucket.be += 1;
+    else if (result === 'BE') bucket.be += 1;
   }
 
   return Object.values(map).map((b) => ({

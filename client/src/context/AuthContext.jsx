@@ -1,20 +1,47 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
 
 const AuthContext = createContext(null);
+
+const clearSessionClientCaches = () => {
+  localStorage.removeItem('tradejourn_token');
+  localStorage.removeItem('tradejourn_ai_chat_v3');
+  localStorage.removeItem('tradejourn_ai_chat_guest');
+  sessionStorage.removeItem('tradejourn_dismissed_pin_prompt');
+};
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(localStorage.getItem('tradejourn_token'));
   const [loading, setLoading] = useState(true);
+  const [authNotice, setAuthNotice] = useState(null);
 
-  const initAuth = async (retryCount = 0) => {
+  const isLoggingOutRef = useRef(false);
+
+  const handleSessionExpiredState = useCallback((noticeMessage = 'Your session has expired. Please sign in again.') => {
+    if (isLoggingOutRef.current) return;
+    isLoggingOutRef.current = true;
+    clearSessionClientCaches();
+    setToken(null);
+    setUser(null);
+    setAuthNotice(noticeMessage);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.location.href = '/';
+    }
+    setTimeout(() => {
+      isLoggingOutRef.current = false;
+    }, 300);
+  }, []);
+
+  const initAuth = useCallback(async (retryCount = 0) => {
     try {
+      // Only perform intentional explicit demo login when requested cleanly on empty session
       if (typeof window !== 'undefined' && window.location.search.includes('demo=true') && !localStorage.getItem('tradejourn_token')) {
         const demoData = await api.demoLogin();
         localStorage.setItem('tradejourn_token', demoData.token);
         setUser(demoData.user);
         setToken(demoData.token);
+        setAuthNotice(null);
         setLoading(false);
         return;
       }
@@ -23,56 +50,54 @@ export const AuthProvider = ({ children }) => {
       if (existingToken) {
         const data = await api.getMe();
         setUser(data.user);
+        setAuthNotice(null);
       } else {
-        // No token present - show Authentication Gateway
         setUser(null);
         setToken(null);
       }
     } catch (err) {
-      // If server is temporarily booting up, retry once after a short delay before assuming invalid session
-      if ((err.message?.includes('unreachable') || err.message?.includes('failed to fetch')) && retryCount < 2) {
-        console.warn(`Backend connecting... Retrying auth check (attempt ${retryCount + 1})...`);
+      // Temporary outages / DB dropouts / cold-starts must NOT log users out or switch to demo
+      const isTransient = err.status === 500
+        || err.status === 502
+        || err.status === 503
+        || err.status === 504
+        || err.code === 'NETWORK_ERROR'
+        || err.code === 'REQUEST_TIMEOUT';
+
+      if (isTransient && retryCount < 2) {
         setTimeout(() => initAuth(retryCount + 1), 1500);
         return;
       }
 
-      if (err.status === 401 || err.status === 404 || err.message?.includes('token') || err.message?.includes('not found')) {
-        console.warn('Session expired or user account not found:', err.message);
-        localStorage.removeItem('tradejourn_token');
-        setToken(null);
-        setUser(null);
+      if (err.status === 401 || err.code === 'SESSION_EXPIRED' || err.code === 'TOKEN_INVALIDATED') {
+        handleSessionExpiredState('Your session has expired. Please sign in again.');
       } else {
-        console.warn('Temporary connection issue, preserving session token:', err.message);
+        // Temporary backend/DB issue: preserve existing session token and keep current auth state
+        console.warn('Temporary backend issue during session check; preserving session token:', err.code || err.status);
       }
     } finally {
       if (retryCount === 0 || !localStorage.getItem('tradejourn_token')) {
         setLoading(false);
       }
     }
-  };
+  }, [handleSessionExpiredState]);
 
   useEffect(() => {
     initAuth();
 
-    const handleUnauthorized = () => {
-      localStorage.removeItem('tradejourn_token');
-      localStorage.removeItem('tradejourn_ai_chat_v3');
-      localStorage.removeItem('tradejourn_ai_chat_guest');
-      setToken(null);
-      setUser(null);
-      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
-        window.location.href = '/';
-      }
+    const onUnauthorized = () => {
+      handleSessionExpiredState('Your session has expired. Please sign in again.');
     };
 
-    window.addEventListener('auth:unauthorized', handleUnauthorized);
-    return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
-  }, []);
+    window.addEventListener('auth:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('auth:unauthorized', onUnauthorized);
+  }, [initAuth, handleSessionExpiredState]);
 
   const login = async (credentials) => {
     const data = await api.login(credentials);
     localStorage.setItem('tradejourn_token', data.token);
     sessionStorage.removeItem('tradejourn_dismissed_pin_prompt');
+    setAuthNotice(null);
     setToken(data.token);
     setUser(data.user);
     return data;
@@ -81,6 +106,7 @@ export const AuthProvider = ({ children }) => {
   const register = async (userData) => {
     const data = await api.register(userData);
     localStorage.setItem('tradejourn_token', data.token);
+    setAuthNotice(null);
     setToken(data.token);
     setUser(data.user);
     return data;
@@ -91,8 +117,10 @@ export const AuthProvider = ({ children }) => {
     try {
       const data = await api.demoLogin();
       localStorage.setItem('tradejourn_token', data.token);
+      setAuthNotice(null);
       setToken(data.token);
       setUser(data.user);
+      return data;
     } finally {
       setLoading(false);
     }
@@ -103,6 +131,7 @@ export const AuthProvider = ({ children }) => {
     try {
       const data = await api.socialLogin(payload);
       localStorage.setItem('tradejourn_token', data.token);
+      setAuthNotice(null);
       setToken(data.token);
       setUser(data.user);
       return data;
@@ -112,21 +141,25 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = async () => {
+    if (isLoggingOutRef.current) return;
+    isLoggingOutRef.current = true;
     try {
       const isDemo = user?.role === 'demo' || user?.isDemo || user?.email === 'protrader@tradejourn.com';
       // Demo logout is strictly client-side to prevent invalidating sessions for other demo visitors
       if (!isDemo && token) {
         await api.logout().catch(() => {});
       }
-    } catch {}
-    localStorage.removeItem('tradejourn_token');
-    localStorage.removeItem('tradejourn_ai_chat_v3');
-    localStorage.removeItem('tradejourn_ai_chat_guest');
-    sessionStorage.removeItem('tradejourn_dismissed_pin_prompt');
-    setToken(null);
-    setUser(null);
-    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
-      window.location.href = '/';
+    } finally {
+      clearSessionClientCaches();
+      setAuthNotice(null);
+      setToken(null);
+      setUser(null);
+      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+        window.location.href = '/';
+      }
+      setTimeout(() => {
+        isLoggingOutRef.current = false;
+      }, 300);
     }
   };
 
@@ -136,12 +169,16 @@ export const AuthProvider = ({ children }) => {
     return data.user;
   };
 
+  const clearAuthNotice = useCallback(() => setAuthNotice(null), []);
+
   return (
     <AuthContext.Provider
       value={{
         user,
         token,
         loading,
+        authNotice,
+        clearAuthNotice,
         login,
         register,
         demoLogin: switchDemo,

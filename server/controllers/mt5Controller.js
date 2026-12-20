@@ -6,11 +6,30 @@ const MT5Position = require('../models/MT5Position');
 const MT5AuditLog = require('../models/MT5AuditLog');
 const Trade = require('../models/Trade');
 const { processDealsBatch } = require('../services/mt5SyncService');
+const { AppError, errorHandler } = require('../middleware/errorHandler');
 const {
   connectCloudAccount,
   syncCloudAccount,
   getCloudOpenPositions
 } = require('../services/metaApiService');
+
+const forwardMt5Error = (err, req, res, next) => (
+  typeof next === 'function' ? next(err) : errorHandler(err, req, res, () => {})
+);
+
+const assertValidObjectId = (id, label = 'Resource') => {
+  if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+    throw new AppError(`Invalid ${label} ID format.`, 400, 'INVALID_ID');
+  }
+};
+
+const sanitizeMt5Account = (acc) => {
+  if (!acc) return acc;
+  const obj = typeof acc.toObject === 'function' ? acc.toObject() : { ...acc };
+  delete obj.apiKeyHash;
+  delete obj.investorPassword;
+  return obj;
+};
 
 /**
  * In-memory store for currently active open positions snapshot per account
@@ -26,7 +45,7 @@ const activeOpenPositionsCache = new Map();
  * Direct Cloud Web Login (No download, no VPS, no EA needed)
  * POST /api/mt5/cloud/connect
  */
-exports.connectDirectCloudAccount = async (req, res) => {
+exports.connectDirectCloudAccount = async (req, res, next) => {
   try {
     const userId = req.user._id;
     const { serverName, login, password, accountName, tradeMode, initialBalance, currency, leverage } = req.body;
@@ -63,12 +82,11 @@ exports.connectDirectCloudAccount = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      account: result.account,
+      account: sanitizeMt5Account(result.account),
       message: result.message
     });
   } catch (err) {
-    console.error('Error connecting Cloud MT5 account:', err);
-    res.status(500).json({ success: false, message: err.message });
+    return forwardMt5Error(err, req, res, next);
   }
 };
 
@@ -83,7 +101,7 @@ exports.connectDirectCloudAccount = async (req, res) => {
  * Connector Heartbeat (Every 5-10s)
  * POST /api/mt5/telemetry/heartbeat
  */
-exports.receiveHeartbeat = async (req, res) => {
+exports.receiveHeartbeat = async (req, res, next) => {
   try {
     const account = req.mt5Account;
     const { balance, equity, margin, freeMargin, marginLevel, floatingProfit, serverName, login, currency, leverage } = req.body;
@@ -104,8 +122,7 @@ exports.receiveHeartbeat = async (req, res) => {
 
     res.status(200).json({ success: true, status: 'ok', serverTimeUTC: new Date().toISOString() });
   } catch (err) {
-    console.error('Error receiving heartbeat:', err);
-    res.status(500).json({ success: false, message: err.message });
+    return forwardMt5Error(err, req, res, next);
   }
 };
 
@@ -113,7 +130,7 @@ exports.receiveHeartbeat = async (req, res) => {
  * Connector Open Positions Snapshot
  * POST /api/mt5/sync/positions
  */
-exports.receiveOpenPositions = async (req, res) => {
+exports.receiveOpenPositions = async (req, res, next) => {
   try {
     const account = req.mt5Account;
     const { positions } = req.body;
@@ -130,8 +147,7 @@ exports.receiveOpenPositions = async (req, res) => {
       serverTimeUTC: new Date().toISOString()
     });
   } catch (err) {
-    console.error('Error receiving open positions:', err);
-    res.status(500).json({ success: false, message: err.message });
+    return forwardMt5Error(err, req, res, next);
   }
 };
 
@@ -139,7 +155,7 @@ exports.receiveOpenPositions = async (req, res) => {
  * Connector Deals Batch Ingestion
  * POST /api/mt5/sync/deals
  */
-exports.receiveDeals = async (req, res) => {
+exports.receiveDeals = async (req, res, next) => {
   try {
     const account = req.mt5Account;
     const { deals } = req.body;
@@ -170,8 +186,7 @@ exports.receiveDeals = async (req, res) => {
       closedPositionsCount: result.closedPositions.length
     });
   } catch (err) {
-    console.error('Error receiving deals batch:', err);
-    res.status(500).json({ success: false, message: err.message });
+    return forwardMt5Error(err, req, res, next);
   }
 };
 
@@ -179,7 +194,7 @@ exports.receiveDeals = async (req, res) => {
  * Periodic History Reconciliation
  * POST /api/mt5/sync/reconciliation
  */
-exports.reconcileHistory = async (req, res) => {
+exports.reconcileHistory = async (req, res, next) => {
   try {
     const account = req.mt5Account;
     const { dealTickets } = req.body;
@@ -205,8 +220,7 @@ exports.reconcileHistory = async (req, res) => {
       missingTickets
     });
   } catch (err) {
-    console.error('Error during reconciliation:', err);
-    res.status(500).json({ success: false, message: err.message });
+    return forwardMt5Error(err, req, res, next);
   }
 };
 
@@ -218,7 +232,7 @@ exports.reconcileHistory = async (req, res) => {
  * Get all linked MT5 accounts for trader
  * GET /api/mt5/accounts
  */
-exports.getAccounts = async (req, res) => {
+exports.getAccounts = async (req, res, next) => {
   try {
     const userId = req.user._id;
     // Exclude pre-provisioned VPS bridge placeholders until the connector sends its first heartbeat
@@ -264,8 +278,7 @@ exports.getAccounts = async (req, res) => {
 
     res.status(200).json({ success: true, accounts: accountsWithLiveStatus });
   } catch (err) {
-    console.error('Error getting MT5 accounts:', err);
-    res.status(500).json({ success: false, message: err.message });
+    return forwardMt5Error(err, req, res, next);
   }
 };
 
@@ -273,9 +286,10 @@ exports.getAccounts = async (req, res) => {
  * Get open positions snapshot for an account
  * GET /api/mt5/accounts/:id/positions
  */
-exports.getOpenPositions = async (req, res) => {
+exports.getOpenPositions = async (req, res, next) => {
   try {
     const userId = req.user._id;
+    assertValidObjectId(req.params.id, 'MT5 account');
     const account = await MT5Account.findOne({ _id: req.params.id, userId });
     if (!account) {
       return res.status(404).json({ success: false, message: 'Account not found' });
@@ -306,8 +320,7 @@ exports.getOpenPositions = async (req, res) => {
       positions
     });
   } catch (err) {
-    console.error('Error getting open positions:', err);
-    res.status(500).json({ success: false, message: err.message });
+    return forwardMt5Error(err, req, res, next);
   }
 };
 
@@ -315,7 +328,7 @@ exports.getOpenPositions = async (req, res) => {
  * Get pending trade journals (closed positions awaiting user review)
  * GET /api/mt5/pending-journals
  */
-exports.getPendingJournals = async (req, res) => {
+exports.getPendingJournals = async (req, res, next) => {
   try {
     const userId = req.user._id;
 
@@ -331,8 +344,7 @@ exports.getPendingJournals = async (req, res) => {
       trades: pendingTrades
     });
   } catch (err) {
-    console.error('Error getting pending journals:', err);
-    res.status(500).json({ success: false, message: err.message });
+    return forwardMt5Error(err, req, res, next);
   }
 };
 
@@ -340,9 +352,10 @@ exports.getPendingJournals = async (req, res) => {
  * Complete or save draft of an MT5 journal entry
  * POST /api/mt5/positions/:id/journal
  */
-exports.updateJournal = async (req, res) => {
+exports.updateJournal = async (req, res, next) => {
   try {
     const userId = req.user._id;
+    assertValidObjectId(req.params.id, 'trade');
     const trade = await Trade.findOne({ _id: req.params.id, userId });
     if (!trade) {
       return res.status(404).json({ success: false, message: 'Trade record not found' });
@@ -404,8 +417,7 @@ exports.updateJournal = async (req, res) => {
       message: trade.journalStatus === 'completed' ? 'Trade journal completed successfully' : 'Draft saved'
     });
   } catch (err) {
-    console.error('Error updating MT5 journal entry:', err);
-    res.status(500).json({ success: false, message: err.message });
+    return forwardMt5Error(err, req, res, next);
   }
 };
 
@@ -413,10 +425,11 @@ exports.updateJournal = async (req, res) => {
  * Link an imported MT5 position to an existing manual trade record
  * POST /api/mt5/positions/:id/link-trade
  */
-exports.linkManualTrade = async (req, res) => {
+exports.linkManualTrade = async (req, res, next) => {
   try {
     const userId = req.user._id;
     const { manualTradeId } = req.body;
+    assertValidObjectId(req.params.id, 'MT5 trade');
 
     const mt5Trade = await Trade.findOne({ _id: req.params.id, userId, isFromMT5: true });
     if (!mt5Trade) {
@@ -457,8 +470,7 @@ exports.linkManualTrade = async (req, res) => {
       message: 'Successfully linked MT5 position to existing manual trade record.'
     });
   } catch (err) {
-    console.error('Error linking manual trade:', err);
-    res.status(500).json({ success: false, message: err.message });
+    return forwardMt5Error(err, req, res, next);
   }
 };
 
@@ -466,10 +478,11 @@ exports.linkManualTrade = async (req, res) => {
  * Disconnect MT5 account and optionally delete imported data
  * DELETE /api/mt5/accounts/:id
  */
-exports.disconnectAccount = async (req, res) => {
+exports.disconnectAccount = async (req, res, next) => {
   try {
     const userId = req.user._id;
     const { deleteData } = req.query;
+    assertValidObjectId(req.params.id, 'MT5 account');
 
     const account = await MT5Account.findOne({ _id: req.params.id, userId });
     if (!account) {
@@ -504,8 +517,7 @@ exports.disconnectAccount = async (req, res) => {
         : 'Account disconnected and connector credentials revoked.'
     });
   } catch (err) {
-    console.error('Error disconnecting account:', err);
-    res.status(500).json({ success: false, message: err.message });
+    return forwardMt5Error(err, req, res, next);
   }
 };
 
@@ -514,7 +526,7 @@ exports.disconnectAccount = async (req, res) => {
  * GET /api/mt5/connector-config
  * GET /api/mt5/accounts/:id/connector-config
  */
-exports.getConnectorConfig = async (req, res) => {
+exports.getConnectorConfig = async (req, res, next) => {
   try {
     const userId = req.user._id;
     let account = null;
@@ -592,9 +604,11 @@ exports.getConnectorConfig = async (req, res) => {
     const hasCustomLogin = account.login && account.login > 0 && account.login !== 434413217;
     const hasCustomServer = account.serverName && account.serverName !== 'Exness-MT5Trial7' && account.serverName !== 'MT5 Terminal (Local)';
 
+    const safeAccount = sanitizeMt5Account(account);
+
     res.status(200).json({
       success: true,
-      account,
+      account: safeAccount,
       config: {
         backend_url: backendUrl,
         api_key_id: account.apiKeyId,
@@ -610,8 +624,7 @@ exports.getConnectorConfig = async (req, res) => {
       }
     });
   } catch (err) {
-    console.error('Error getting connector config:', err);
-    res.status(500).json({ success: false, message: err.message });
+    return forwardMt5Error(err, req, res, next);
   }
 };
 
@@ -619,10 +632,11 @@ exports.getConnectorConfig = async (req, res) => {
  * Update MT5 account capital / balance / settings
  * PUT /api/mt5/accounts/:id
  */
-exports.updateAccount = async (req, res) => {
+exports.updateAccount = async (req, res, next) => {
   try {
     const userId = req.user._id;
     const { balance, currency, leverage, serverName, accountName, tradeMode } = req.body;
+    assertValidObjectId(req.params.id, 'MT5 account');
 
     const account = await MT5Account.findOne({ _id: req.params.id, userId });
     if (!account) {
@@ -644,12 +658,11 @@ exports.updateAccount = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      account,
+      account: sanitizeMt5Account(account),
       message: 'Account updated successfully'
     });
   } catch (err) {
-    console.error('Error updating account:', err);
-    res.status(500).json({ success: false, message: err.message });
+    return forwardMt5Error(err, req, res, next);
   }
 };
 

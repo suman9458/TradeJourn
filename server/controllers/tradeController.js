@@ -1,4 +1,18 @@
+const mongoose = require('mongoose');
 const Trade = require('../models/Trade');
+const { AppError } = require('../middleware/errorHandler');
+const {
+  normalizeDirection,
+  normalizeTradeResult,
+  getEffectiveR,
+  getEffectivePips,
+  getEffectiveProfitUSD,
+  getReferenceDateWindow
+} = require('../utils/tradeClassification');
+
+const toObjectId = (id) => (
+  mongoose.Types.ObjectId.isValid(id) ? new mongoose.Types.ObjectId(String(id)) : id
+);
 
 const escapeRegex = (string) => {
   if (typeof string !== 'string') return '';
@@ -33,68 +47,86 @@ const getTrades = async (req, res, next) => {
       emotion,
       view,
       startDate,
-      endDate
+      endDate,
+      todayDate
     } = req.query;
 
-    const query = { userId: req.user._id };
+    const ownerId = toObjectId(req.user._id);
+    const andConditions = [];
+    const searchAndConditions = [];
 
     // SEC-10: Search query sanitized against ReDoS attacks
     if (search && search !== 'undefined' && search !== 'null' && search.trim()) {
       const cleanSearch = escapeRegex(search.trim());
-      query.$or = [
-        { tradeName: { $regex: cleanSearch, $options: 'i' } },
-        { instrument: { $regex: cleanSearch, $options: 'i' } },
-        { notes: { $regex: cleanSearch, $options: 'i' } },
-        { levelTraded: { $regex: cleanSearch, $options: 'i' } }
-      ];
+      const searchClause = {
+        $or: [
+          { tradeName: { $regex: cleanSearch, $options: 'i' } },
+          { instrument: { $regex: cleanSearch, $options: 'i' } },
+          { notes: { $regex: cleanSearch, $options: 'i' } },
+          { levelTraded: { $regex: cleanSearch, $options: 'i' } }
+        ]
+      };
+      andConditions.push(searchClause);
+      searchAndConditions.push(searchClause);
     }
 
-    // Filters
+    const query = { userId: ownerId };
+
+    // Explicit Filters
     const isValidParam = (v) => v && v !== 'undefined' && v !== 'null' && v !== 'All' && v.trim() !== '';
 
     if (isValidParam(session)) query.session = session.trim();
     if (isValidParam(setupRating)) query.setupRating = setupRating.trim();
-    if (isValidParam(result)) query.result = result.trim();
+    if (isValidParam(result)) query.result = normalizeTradeResult(result);
     if (isValidParam(instrument)) query.instrument = instrument.trim();
     if (isValidParam(emotion)) query.emotion = emotion.trim();
 
-    // Date range
+    // Explicit Date range
     if (isValidParam(startDate) || isValidParam(endDate)) {
       query.date = {};
       if (isValidParam(startDate)) query.date.$gte = startDate.trim();
       if (isValidParam(endDate)) query.date.$lte = endDate.trim();
     }
 
-    // Pre-defined quick view filters
-    const now = new Date();
+    const { todayStr, calendarWeekStart, calendarMonthStart } = getReferenceDateWindow(todayDate);
+
+    // Quick View Filters (strict canonical results & explicit calendar ranges)
     if (view && view !== 'undefined' && view !== 'null' && view !== 'All Trades') {
       if (view === 'Today') {
-        const todayStr = now.toISOString().slice(0, 10);
         query.date = todayStr;
       } else if (view === 'This Week') {
-        const past7 = new Date();
-        past7.setDate(now.getDate() - 7);
-        query.date = { $gte: past7.toISOString().slice(0, 10) };
+        query.date = { $gte: calendarWeekStart, $lte: todayStr };
       } else if (view === 'This Month') {
-        const past30 = new Date();
-        past30.setDate(now.getDate() - 30);
-        query.date = { $gte: past30.toISOString().slice(0, 10) };
+        query.date = { $gte: calendarMonthStart, $lte: todayStr };
       } else if (view === 'Winning Trades') {
         query.result = 'WIN';
       } else if (view === 'Losing Trades') {
         query.result = 'LOSS';
+      } else if (view === 'Breakeven Trades' || view === 'BE Trades') {
+        query.result = 'BE';
+      } else if (view === 'Pending / Draft') {
+        andConditions.push({
+          $or: [
+            { result: { $in: ['PENDING', 'DRAFT', 'UNKNOWN', '', null] } },
+            { result: { $exists: false } }
+          ]
+        });
       } else if (view === 'A+ Trades') {
         query.setupRating = 'A+';
       } else if (view === 'Early Exits') {
-        query.$or = [
-          { reasonEarlyExit: { $nin: ['None', '', null] } },
-          { mistakes: { $in: ['Early Exit', 'Moved SL', 'Cut Winner Early'] } }
-        ];
+        andConditions.push({
+          $or: [
+            { reasonEarlyExit: { $nin: ['None', '', null] } },
+            { mistakes: { $in: ['Early Exit', 'Moved SL', 'Cut Winner Early'] } }
+          ]
+        });
       } else if (view === 'Emotional Trades') {
-        query.$or = [
-          { emotion: { $in: ['Fear', 'Greed', 'Impatient', 'Revenge', 'FOMO', 'Overconfident', 'Frustrated', 'Anxious', 'Hesitant', 'Bored'] } },
-          { mistakes: { $in: ['FOMO', 'Revenge Trading', 'Emotional Execution', 'Greed'] } }
-        ];
+        andConditions.push({
+          $or: [
+            { emotion: { $in: ['Fear', 'Greed', 'Impatient', 'Revenge', 'FOMO', 'Overconfident', 'Frustrated', 'Anxious', 'Hesitant', 'Bored'] } },
+            { mistakes: { $in: ['FOMO', 'Revenge Trading', 'Emotional Execution', 'Greed'] } }
+          ]
+        });
       } else if (view === 'Mistake Trades') {
         query.mistakes = { $elemMatch: { $nin: ['None', ''] } };
       } else if (view === 'London Session') {
@@ -106,28 +138,103 @@ const getTrades = async (req, res, next) => {
       }
     }
 
-    const sortOptions = {};
-    sortOptions[sortBy] = order === 'asc' ? 1 : -1;
-    if (sortBy !== 'time') {
-      sortOptions.time = -1;
+    if (andConditions.length > 0) {
+      query.$and = andConditions;
     }
 
-    const pageNum = parseInt(page, 10);
-    const limitNum = parseInt(limit, 10);
+    // Deterministic sorting across pagination
+    const sortDir = order === 'asc' ? 1 : -1;
+    const sortOptions = { [sortBy]: sortDir };
+    if (sortBy !== 'date') sortOptions.date = -1;
+    if (sortBy !== 'time') sortOptions.time = -1;
+    sortOptions._id = sortDir;
+
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.max(1, Math.min(10000, parseInt(limit, 10) || 50));
     const skip = (pageNum - 1) * limitNum;
 
-    let [trades, totalCount] = await Promise.all([
+    const facetMatch = { userId: ownerId };
+    if (searchAndConditions.length > 0) {
+      facetMatch.$and = searchAndConditions;
+    }
+
+    const [trades, totalCount, facetRows] = await Promise.all([
       Trade.find(query).sort(sortOptions).skip(skip).limit(limitNum).lean(),
-      Trade.countDocuments(query)
+      Trade.countDocuments(query),
+      Trade.aggregate([
+        { $match: facetMatch },
+        {
+          $facet: {
+            all: [{ $count: 'n' }],
+            today: [{ $match: { date: todayStr } }, { $count: 'n' }],
+            thisWeek: [{ $match: { date: { $gte: calendarWeekStart, $lte: todayStr } } }, { $count: 'n' }],
+            thisMonth: [{ $match: { date: { $gte: calendarMonthStart, $lte: todayStr } } }, { $count: 'n' }],
+            win: [{ $match: { result: 'WIN' } }, { $count: 'n' }],
+            loss: [{ $match: { result: 'LOSS' } }, { $count: 'n' }],
+            be: [{ $match: { result: 'BE' } }, { $count: 'n' }],
+            pending: [{
+              $match: {
+                $or: [
+                  { result: { $in: ['PENDING', 'DRAFT', 'UNKNOWN', '', null] } },
+                  { result: { $exists: false } }
+                ]
+              }
+            }, { $count: 'n' }],
+            aPlus: [{ $match: { setupRating: 'A+' } }, { $count: 'n' }],
+            earlyExits: [{
+              $match: {
+                $or: [
+                  { reasonEarlyExit: { $nin: ['None', '', null] } },
+                  { mistakes: { $in: ['Early Exit', 'Moved SL', 'Cut Winner Early'] } }
+                ]
+              }
+            }, { $count: 'n' }],
+            emotional: [{
+              $match: {
+                $or: [
+                  { emotion: { $in: ['Fear', 'Greed', 'Impatient', 'Revenge', 'FOMO', 'Overconfident', 'Frustrated', 'Anxious', 'Hesitant', 'Bored'] } },
+                  { mistakes: { $in: ['FOMO', 'Revenge Trading', 'Emotional Execution', 'Greed'] } }
+                ]
+              }
+            }, { $count: 'n' }],
+            mistakes: [{ $match: { mistakes: { $elemMatch: { $nin: ['None', ''] } } } }, { $count: 'n' }],
+            london: [{ $match: { session: { $in: ['London', 'London + New York'] } } }, { $count: 'n' }],
+            newYork: [{ $match: { session: { $in: ['New York', 'London + New York'] } } }, { $count: 'n' }],
+            asian: [{ $match: { session: 'Asian' } }, { $count: 'n' }]
+          }
+        }
+      ])
     ]);
 
+    const rawCounts = facetRows?.[0] || {};
+    const getN = (arr) => (Array.isArray(arr) && arr[0]?.n ? arr[0].n : 0);
+
+    const filterCounts = {
+      'All Trades': getN(rawCounts.all),
+      Today: getN(rawCounts.today),
+      'This Week': getN(rawCounts.thisWeek),
+      'This Month': getN(rawCounts.thisMonth),
+      'Winning Trades': getN(rawCounts.win),
+      'Losing Trades': getN(rawCounts.loss),
+      'Breakeven Trades': getN(rawCounts.be),
+      'Pending / Draft': getN(rawCounts.pending),
+      'A+ Trades': getN(rawCounts.aPlus),
+      'Early Exits': getN(rawCounts.earlyExits),
+      'Emotional Trades': getN(rawCounts.emotional),
+      'Mistake Trades': getN(rawCounts.mistakes),
+      'London Session': getN(rawCounts.london),
+      'New York Session': getN(rawCounts.newYork),
+      'Asian Session': getN(rawCounts.asian)
+    };
 
     res.json({
       success: true,
       count: trades.length,
       totalCount,
-      totalPages: Math.ceil(totalCount / limitNum),
+      totalPages: Math.max(1, Math.ceil(totalCount / limitNum)),
       currentPage: pageNum,
+      filterCounts,
+      dateBoundaries: { todayStr, calendarWeekStart, calendarMonthStart },
       trades
     });
   } catch (error) {
@@ -140,10 +247,14 @@ const getTrades = async (req, res, next) => {
 // @access  Private
 const getTradeById = async (req, res, next) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return next(new AppError('Invalid trade ID format.', 400, 'INVALID_ID'));
+    }
+
     const trade = await Trade.findOne({
       _id: req.params.id,
       userId: req.user._id
-    });
+    }).lean();
 
     if (!trade) {
       return res.status(404).json({ success: false, message: 'Trade not found' });
@@ -161,7 +272,26 @@ const getTradeById = async (req, res, next) => {
 // @route   POST /api/trades
 // @access  Private
 const createTrade = async (req, res, next) => {
+  const rawKey = (typeof req.get === 'function' && req.get('Idempotency-Key')) || req.body?.clientRequestId;
+  const clientRequestId = typeof rawKey === 'string' && rawKey.trim()
+    ? rawKey.trim().slice(0, 128)
+    : undefined;
+
   try {
+    if (clientRequestId) {
+      const existingTrade = await Trade.findOne({
+        userId: req.user._id,
+        clientRequestId
+      }).maxTimeMS(5000);
+      if (existingTrade) {
+        return res.status(200).json({
+          success: true,
+          deduplicated: true,
+          trade: existingTrade
+        });
+      }
+    }
+
     const rawTp = req.body.takeProfit !== undefined && req.body.takeProfit !== null && req.body.takeProfit !== ''
       ? Number(req.body.takeProfit)
       : (req.body.takeProfitUSD !== undefined && req.body.takeProfitUSD !== null && req.body.takeProfitUSD !== '' ? Number(req.body.takeProfitUSD) : 0);
@@ -172,6 +302,12 @@ const createTrade = async (req, res, next) => {
       takeProfitUSD: rawTp,
       userId: req.user._id
     };
+
+    if (clientRequestId) {
+      tradeData.clientRequestId = clientRequestId;
+    } else {
+      delete tradeData.clientRequestId;
+    }
 
     if (req.body.images !== undefined) {
       tradeData.images = Array.isArray(req.body.images)
@@ -184,6 +320,23 @@ const createTrade = async (req, res, next) => {
 
     res.status(201).json({ success: true, trade });
   } catch (error) {
+    if (clientRequestId && error?.code === 11000) {
+      try {
+        const existingTrade = await Trade.findOne({
+          userId: req.user._id,
+          clientRequestId
+        }).maxTimeMS(5000);
+        if (existingTrade) {
+          return res.status(200).json({
+            success: true,
+            deduplicated: true,
+            trade: existingTrade
+          });
+        }
+      } catch (lookupError) {
+        return next(lookupError);
+      }
+    }
     next(error);
   }
 };
@@ -193,6 +346,10 @@ const createTrade = async (req, res, next) => {
 // @access  Private
 const updateTrade = async (req, res, next) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return next(new AppError('Invalid trade ID format.', 400, 'INVALID_ID'));
+    }
+
     let trade = await Trade.findOne({
       _id: req.params.id,
       userId: req.user._id
@@ -200,6 +357,18 @@ const updateTrade = async (req, res, next) => {
 
     if (!trade) {
       return res.status(404).json({ success: false, message: 'Trade not found' });
+    }
+
+    if (req.body.direction !== undefined) {
+      const normalizedDir = normalizeDirection(req.body.direction);
+      if (!normalizedDir) {
+        return next(new AppError('Direction must be Buy or Sell.', 422, 'VALIDATION_ERROR'));
+      }
+      req.body.direction = normalizedDir;
+    }
+
+    if (req.body.result !== undefined) {
+      req.body.result = normalizeTradeResult(req.body.result);
     }
 
     if (req.body.takeProfit !== undefined || req.body.takeProfitUSD !== undefined) {
@@ -218,13 +387,13 @@ const updateTrade = async (req, res, next) => {
       req.body.imageUrl = req.body.images[0] || '';
     }
 
-    // SEC-11: Whitelist allowed fields to prevent mass-assignment attacks on userId or internal properties
+    // SEC-11: Whitelist allowed fields cleanly while supporting direction, isPropTrade, and preserving independent bias unless explicitly supplied
     const allowedUpdateFields = [
       'tradeName', 'date', 'time', 'instrument', 'session', 'setupRating',
-      'bias', 'result', 'entryType', 'rr', 'rResult', 'pips', 'takeProfit',
+      'direction', 'bias', 'result', 'entryType', 'rr', 'rResult', 'pips', 'takeProfit',
       'takeProfitUSD', 'confirmation', 'emotion', 'reasonEarlyExit',
-      'marketCondition', 'mistakes', 'disciplineScore', 'tradeGrade',
-      'notes', 'levelTraded', 'entryPrice', 'exitPrice', 'stopLoss',
+      'marketCondition', 'isPropTrade', 'mistakes', 'notes', 'levelTraded',
+      'entryPrice', 'exitPrice', 'stopLoss', 'journalStatus',
       'images', 'screenshotUrl', 'imageUrl'
     ];
 
@@ -247,6 +416,10 @@ const updateTrade = async (req, res, next) => {
 // @access  Private
 const deleteTrade = async (req, res, next) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return next(new AppError('Invalid trade ID format.', 400, 'INVALID_ID'));
+    }
+
     const trade = await Trade.findOneAndDelete({
       _id: req.params.id,
       userId: req.user._id
@@ -279,13 +452,15 @@ const clearAllTrades = async (req, res, next) => {
 // @access  Private
 const exportTradesCSV = async (req, res, next) => {
   try {
-    const trades = await Trade.find({ userId: req.user._id }).sort({ date: -1, time: -1 });
+    const queryObj = Trade.find({ userId: req.user._id }).sort({ date: -1, time: -1, _id: -1 });
+    const trades = typeof queryObj.lean === 'function' ? await queryObj.lean() : await queryObj;
 
     const headers = [
       'Trade Name',
       'Date',
       'Time',
       'Instrument',
+      'Direction',
       'Session',
       'Setup Rating',
       'Bias',
@@ -311,14 +486,15 @@ const exportTradesCSV = async (req, res, next) => {
       sanitizeCsvCell(t.date || ''),
       sanitizeCsvCell(t.time || ''),
       sanitizeCsvCell(t.instrument || ''),
+      sanitizeCsvCell(normalizeDirection(t.direction) || (t.bias === 'Bearish' ? 'Sell' : 'Buy')),
       sanitizeCsvCell(t.session || ''),
       sanitizeCsvCell(t.setupRating || ''),
       sanitizeCsvCell(t.bias || ''),
-      sanitizeCsvCell(t.result || ''),
+      sanitizeCsvCell(normalizeTradeResult(t)),
       t.rr !== undefined && t.rr !== null ? t.rr : 0,
-      t.rResult !== undefined && t.rResult !== null ? t.rResult : 0,
-      t.pips !== undefined && t.pips !== null ? t.pips : 0,
-      t.takeProfit || t.takeProfitUSD || 0,
+      getEffectiveR(t),
+      getEffectivePips(t),
+      getEffectiveProfitUSD(t),
       sanitizeCsvCell(t.entryType || ''),
       sanitizeCsvCell(t.confirmation || ''),
       sanitizeCsvCell(t.emotion || ''),
@@ -336,6 +512,55 @@ const exportTradesCSV = async (req, res, next) => {
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', 'attachment; filename="tradejourn_export.csv"');
     res.status(200).send(csvContent);
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Detect suspected duplicate trades for non-destructive user review
+// @route   GET /api/trades/duplicates
+// @access  Private
+const checkSuspectedDuplicates = async (req, res, next) => {
+  try {
+    const ownerId = toObjectId(req.user._id);
+    const groups = await Trade.aggregate([
+      { $match: { userId: ownerId } },
+      {
+        $group: {
+          _id: {
+            date: '$date',
+            time: '$time',
+            instrument: '$instrument',
+            direction: '$direction',
+            result: '$result',
+            takeProfitUSD: '$takeProfitUSD',
+            tradeName: '$tradeName'
+          },
+          count: { $sum: 1 },
+          ids: { $push: '$_id' },
+          createdAts: { $push: '$createdAt' }
+        }
+      },
+      { $match: { count: { $gt: 1 } } },
+      { $sort: { '_id.date': -1, '_id.time': -1 } },
+      { $limit: 50 }
+    ]);
+
+    res.json({
+      success: true,
+      totalSuspectedGroups: groups.length,
+      duplicateGroups: groups.map((g) => ({
+        date: g._id.date,
+        time: g._id.time,
+        instrument: g._id.instrument,
+        direction: g._id.direction,
+        result: g._id.result,
+        takeProfitUSD: g._id.takeProfitUSD,
+        tradeName: g._id.tradeName,
+        count: g.count,
+        tradeIds: g.ids
+      }))
+    });
   } catch (error) {
     next(error);
   }
@@ -727,5 +952,6 @@ module.exports = {
   clearAllTrades,
   exportTradesCSV,
   seedSampleTrades,
-  seedTradesForUser
+  seedTradesForUser,
+  checkSuspectedDuplicates
 };

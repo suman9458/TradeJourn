@@ -28,14 +28,11 @@ import {
   formatProfitFactor,
   computeReviewMatrices
 } from '../utils/reviewMetrics';
+import { getTradePips, isCompletedTrade } from '../utils/tradeClassification';
 
 const formatPipsStr = (t) => {
   if (!t) return '0 Pips';
-  let pipsVal = Number(t.pips || 0);
-  if (t.result === 'LOSS' && pipsVal > 0) pipsVal = -pipsVal;
-  else if (t.result === 'WIN' && pipsVal < 0) pipsVal = Math.abs(pipsVal);
-  else if (t.result === 'BE') pipsVal = 0;
-
+  const pipsVal = getTradePips(t);
   const sign = pipsVal > 0 ? '+' : pipsVal < 0 ? '-' : '';
   return `${sign}${Math.abs(pipsVal).toFixed(1)} Pips`;
 };
@@ -80,11 +77,15 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
     return trades;
   }, [trades, subTab]);
 
-  // Compute all-time avoidance leaks and proven winning strengths strictly from audited trades
-  const matrices = useMemo(() => computeReviewMatrices(trades), [trades]);
+  // Compute all-time avoidance leaks and proven winning strengths strictly from full-history server matrices (with local fallback)
+  const matrices = useMemo(
+    () => (reviews?.matrices ? reviews.matrices : computeReviewMatrices(trades)),
+    [reviews, trades]
+  );
 
   const fallbackReviewData = useMemo(() => {
-    if (!activePeriodTrades || !activePeriodTrades.length) {
+    const completedTrades = (activePeriodTrades || []).filter(isCompletedTrade);
+    if (!completedTrades.length) {
       return {
         hasData: false,
         tradeCount: 0,
@@ -93,25 +94,30 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
         avgProfitUSD: 0,
         avgDiscipline: 0,
         earlyExits: 0,
-        earlyExitPct: 0
+        earlyExitPct: 0,
+        bestTrade: null,
+        worstTrade: null,
+        hasLosses: false
       };
     }
-    const count = activePeriodTrades.length;
-    const wins = activePeriodTrades.filter(t => normalizeTradeResult(t) === 'WIN').length;
-    const totalR = activePeriodTrades.reduce((sum, t) => sum + getTradeR(t), 0);
+    const count = completedTrades.length;
+    const wins = completedTrades.filter(t => normalizeTradeResult(t) === 'WIN').length;
+    const totalR = completedTrades.reduce((sum, t) => sum + getTradeR(t), 0);
     const avgR = totalR / count;
     const winRate = (wins / count) * 100;
-    const earlyExits = activePeriodTrades.filter(isEarlyExitTrade).length;
-    const avgDiscipline = activePeriodTrades.reduce((sum, t) => sum + getTradeDisciplineScore(t), 0) / count;
-    const totalProfitUSD = activePeriodTrades.reduce((sum, t) => sum + getTradeProfitUSD(t), 0);
+    const earlyExits = completedTrades.filter(isEarlyExitTrade).length;
+    const avgDiscipline = completedTrades.reduce((sum, t) => sum + getTradeDisciplineScore(t), 0) / count;
+    const totalProfitUSD = completedTrades.reduce((sum, t) => sum + getTradeProfitUSD(t), 0);
     const avgProfitUSD = count ? totalProfitUSD / count : 0;
 
-    const winningTrades = activePeriodTrades.filter(t => normalizeTradeResult(t) === 'WIN' || getTradeProfitUSD(t) > 0);
+    // Only explicit WIN trades qualify for Best Trade highlight (never BE or LOSS)
+    const winningTrades = completedTrades.filter(t => normalizeTradeResult(t) === 'WIN');
     const bestTrade = winningTrades.length > 0
       ? [...winningTrades].sort((a, b) => getTradeProfitUSD(b) - getTradeProfitUSD(a))[0]
-      : (activePeriodTrades.length ? [...activePeriodTrades].sort((a, b) => getTradeProfitUSD(b) - getTradeProfitUSD(a))[0] : null);
+      : null;
 
-    const losingTrades = activePeriodTrades.filter(t => normalizeTradeResult(t) === 'LOSS' || getTradeProfitUSD(t) < 0 || (t.rResult !== undefined && t.rResult < 0));
+    // Only explicit LOSS trades qualify for Worst Trade highlight
+    const losingTrades = completedTrades.filter(t => normalizeTradeResult(t) === 'LOSS');
     const worstTrade = losingTrades.length > 0
       ? [...losingTrades].sort((a, b) => getTradeProfitUSD(a) - getTradeProfitUSD(b))[0]
       : null;
@@ -134,9 +140,10 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
   }, [activePeriodTrades]);
 
   const rawReviewData = reviews?.[subTab];
-  const reviewData = (Array.isArray(trades) && trades.length > 0)
-    ? fallbackReviewData
-    : ((rawReviewData && rawReviewData.hasData) ? rawReviewData : fallbackReviewData);
+  // Prefer full-history server review data whenever loaded; fall back to local trades prop only when server reviews are absent
+  const reviewData = (reviews && rawReviewData)
+    ? rawReviewData
+    : fallbackReviewData;
 
   const totalProfitUSD = reviewData?.totalProfitUSD !== undefined
     ? reviewData.totalProfitUSD
@@ -149,19 +156,11 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
     : (reviewData?.tradeCount ? totalProfitUSD / reviewData.tradeCount : 0);
 
   const hasLosingTrade = Boolean(
-    reviewData?.worstTrade && (
-      reviewData.worstTrade.result === 'LOSS' ||
-      getTradeProfitUSD(reviewData.worstTrade) < 0 ||
-      (reviewData.worstTrade.rResult !== undefined && reviewData.worstTrade.rResult < 0)
-    )
+    reviewData?.worstTrade && normalizeTradeResult(reviewData.worstTrade) === 'LOSS'
   );
 
   const hasWinningTrade = Boolean(
-    reviewData?.bestTrade && (
-      reviewData.bestTrade.result === 'WIN' ||
-      getTradeProfitUSD(reviewData.bestTrade) > 0 ||
-      (reviewData.bestTrade.rResult !== undefined && reviewData.bestTrade.rResult > 0)
-    )
+    reviewData?.bestTrade && normalizeTradeResult(reviewData.bestTrade) === 'WIN'
   );
 
   const { avoidance, strengths } = matrices;

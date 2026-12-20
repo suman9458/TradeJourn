@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Home, RefreshCw } from 'lucide-react';
 
 export class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -12,68 +12,92 @@ export class ErrorBoundary extends React.Component {
   }
 
   componentDidCatch(error, errorInfo) {
-    console.error('ErrorBoundary caught an error:', error, errorInfo);
+    if (process.env.NODE_ENV !== 'production') {
+      console.error('ErrorBoundary caught a component error:', error, errorInfo);
+    } else {
+      console.error('ErrorBoundary caught a component error:', error?.name || 'RenderError');
+    }
   }
 
-  handleReset = () => {
+  handleRetry = () => {
     this.setState({ hasError: false, error: null });
-    if (this.props.onReset) {
+    if (typeof this.props.onReset === 'function') {
       this.props.onReset();
-    } else {
+    }
+  };
+
+  handleReload = () => {
+    if (typeof window !== 'undefined') {
       window.location.reload();
     }
   };
 
   render() {
     if (this.state.hasError) {
+      const containerStyle = this.props.fullScreen
+        ? {
+            minHeight: '100vh',
+            display: 'grid',
+            placeItems: 'center',
+            padding: '24px',
+            background: 'var(--bg-core)',
+            color: 'var(--text-primary)'
+          }
+        : {
+            margin: '28px auto',
+            maxWidth: '640px',
+            textAlign: 'center'
+          };
+
       return (
-        <div
-          className="dashboard-panel"
-          style={{
-            margin: '30px auto',
-            maxWidth: '680px',
-            textAlign: 'center',
-            padding: '40px 24px',
-            border: '1px solid rgba(255, 51, 102, 0.3)',
-            background: 'rgba(255, 51, 102, 0.04)',
-            borderRadius: '16px'
-          }}
-        >
-          <div
-            style={{
-              width: '56px',
-              height: '56px',
-              borderRadius: '50%',
-              background: 'rgba(255, 51, 102, 0.15)',
-              display: 'grid',
-              placeItems: 'center',
-              margin: '0 auto 16px'
-            }}
-          >
-            <AlertTriangle size={28} color="var(--loss, #ff3366)" />
+        <div style={containerStyle}>
+          <div className="tj-error-state" role="alert">
+            <div className="tj-error-state-icon" aria-hidden="true">
+              <AlertTriangle size={26} />
+            </div>
+            <h3 style={{ fontSize: '1.2rem', fontWeight: 800, marginBottom: '8px', color: 'var(--text-white)' }}>
+              {this.props.title || 'Something went wrong'}
+            </h3>
+            <p
+              style={{
+                color: 'var(--text-secondary)',
+                fontSize: '0.88rem',
+                maxWidth: '460px',
+                margin: '0 auto 20px',
+                lineHeight: 1.55
+              }}
+            >
+              {this.props.fallbackMessage || 'We hit a temporary display problem in this section. Your saved data is safe.'}
+            </p>
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={this.handleRetry}
+                className="btn-primary"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  padding: '10px 18px',
+                  borderRadius: '8px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <RefreshCw size={15} />
+                <span>Try Again</span>
+              </button>
+              <button
+                type="button"
+                onClick={this.handleReload}
+                className="tj-data-banner-retry"
+                style={{ padding: '10px 16px', fontSize: '0.84rem' }}
+              >
+                <Home size={15} />
+                <span>Reload Page</span>
+              </button>
+            </div>
           </div>
-          <h3 style={{ fontSize: '1.25rem', fontWeight: '800', marginBottom: '8px', color: '#fff' }}>
-            {this.props.title || 'View Render Notice'}
-          </h3>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', maxWidth: '460px', margin: '0 auto 20px', lineHeight: 1.5 }}>
-            {this.state.error?.message || 'A temporary display issue occurred while processing dynamic trade data.'}
-          </p>
-          <button
-            onClick={this.handleReset}
-            className="btn-primary"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '10px 20px',
-              borderRadius: '8px',
-              fontWeight: '700',
-              cursor: 'pointer'
-            }}
-          >
-            <RefreshCw size={16} />
-            <span>Reload & Refresh View</span>
-          </button>
         </div>
       );
     }

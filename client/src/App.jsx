@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { CurrencyProvider } from './context/CurrencyContext';
+import { ToastProvider, useToast } from './context/ToastContext';
 import { Sidebar } from './components/Sidebar';
 import { Navbar } from './components/Navbar';
 import { TopTradingHero } from './components/TopTradingHero';
@@ -27,6 +29,7 @@ import { FloatingFeedbackWidget } from './components/FloatingFeedbackWidget';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { api } from './services/api';
 import { exportTradeHistoryPDF } from './utils/exportPDF';
+import { getLocalTodayDateString } from './utils/tradeClassification';
 
 const VALID_TABS = ['overview', 'charts', 'analytics', 'ai-coach', 'reviews', 'goals', 'database', 'mt5', 'feedback-responses', 'user-details'];
 
@@ -68,14 +71,19 @@ const DashboardContent = () => {
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
   // Data state
+  const { showToast, isOnline } = useToast();
   const [stats, setStats] = useState(null);
   const [breakdowns, setBreakdowns] = useState(null);
   const [earlyExits, setEarlyExits] = useState(null);
   const [equityCurve, setEquityCurve] = useState([]);
   const [reviews, setReviews] = useState(null);
   const [recentTrades, setRecentTrades] = useState([]);
-  const [allTrades, setAllTrades] = useState([]);
+  const [dashboardLoading, setDashboardLoading] = useState(false);
+  const [dashboardError, setDashboardError] = useState(null);
+  const [dashboardWarning, setDashboardWarning] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const fetchSeqRef = useRef(0);
+  const prevUserScopeRef = useRef(null);
 
   // Global Theme State: dark | light
   const [theme, setTheme] = useState(() => {
@@ -129,34 +137,112 @@ const DashboardContent = () => {
     setTheme(prev => prev === 'dark' ? 'light' : 'dark');
   };
 
-  const fetchDashboardData = async () => {
+  const clearCachedDashboardData = useCallback(() => {
+    setStats(null);
+    setBreakdowns(null);
+    setEarlyExits(null);
+    setEquityCurve([]);
+    setReviews(null);
+    setRecentTrades([]);
+    setDashboardError(null);
+    setDashboardWarning(null);
+  }, []);
+
+  // Ensure cached data never leaks across logouts or user account switches
+  useEffect(() => {
+    const currentScope = token ? (user?._id || user?.id || 'authenticated') : null;
+    if (!currentScope) {
+      prevUserScopeRef.current = null;
+      clearCachedDashboardData();
+      return;
+    }
+    if (prevUserScopeRef.current && prevUserScopeRef.current !== currentScope) {
+      clearCachedDashboardData();
+    }
+    prevUserScopeRef.current = currentScope;
+  }, [token, user?._id, user?.id, clearCachedDashboardData]);
+
+  const fetchDashboardData = useCallback(async () => {
     if (!token) return;
+    const seq = ++fetchSeqRef.current;
+    setDashboardLoading(true);
+    const todayDate = getLocalTodayDateString();
+
     try {
-      const [kpiRes, breakdownRes, earlyRes, curveRes, reviewRes, recentRes, allRes] = await Promise.all([
-        api.getKPIs().catch(() => null),
-        api.getBreakdowns().catch(() => null),
-        api.getEarlyExits().catch(() => null),
-        api.getEquityCurve().catch(() => null),
-        api.getReviews().catch(() => null),
-        api.getTrades({ limit: 8, sortBy: 'date', order: 'desc' }).catch(() => null),
-        api.getTrades({ limit: 1000, sortBy: 'date', order: 'desc' }).catch(() => null)
+      const results = await Promise.allSettled([
+        api.getKPIs(),
+        api.getBreakdowns({ todayDate }),
+        api.getEarlyExits(),
+        api.getEquityCurve(),
+        api.getReviews({ todayDate }),
+        api.getTrades({ limit: 8, sortBy: 'date', order: 'desc', todayDate })
       ]);
 
-      if (kpiRes?.success) setStats(kpiRes.stats);
-      if (breakdownRes?.success) setBreakdowns(breakdownRes.data);
-      if (earlyRes?.success) setEarlyExits(earlyRes.data);
-      if (curveRes?.success) setEquityCurve(curveRes.curve);
-      if (reviewRes?.success) setReviews(reviewRes.reviews);
-      if (recentRes?.success) setRecentTrades(recentRes.trades);
-      if (allRes?.success && Array.isArray(allRes.trades) && allRes.trades.length > 0) {
-        setAllTrades(allRes.trades);
-      } else if (recentRes?.success && Array.isArray(recentRes.trades) && recentRes.trades.length > 0) {
-        setAllTrades(recentRes.trades);
+      // Ignore superseded responses or post-logout state
+      if (seq !== fetchSeqRef.current || !localStorage.getItem('tradejourn_token')) return;
+
+      const [kpiRes, breakdownRes, earlyRes, curveRes, reviewRes, recentRes] = results;
+      let successCount = 0;
+
+      if (kpiRes.status === 'fulfilled' && kpiRes.value?.success) {
+        setStats(kpiRes.value.stats);
+        successCount += 1;
       }
-    } catch (err) {
-      console.error('Error fetching dashboard metrics:', err);
+      if (breakdownRes.status === 'fulfilled' && breakdownRes.value?.success) {
+        setBreakdowns(breakdownRes.value.data);
+        successCount += 1;
+      }
+      if (earlyRes.status === 'fulfilled' && earlyRes.value?.success) {
+        setEarlyExits(earlyRes.value.data);
+        successCount += 1;
+      }
+      if (curveRes.status === 'fulfilled' && curveRes.value?.success) {
+        setEquityCurve(Array.isArray(curveRes.value.curve) ? curveRes.value.curve : []);
+        successCount += 1;
+      }
+      if (reviewRes.status === 'fulfilled' && reviewRes.value?.success) {
+        setReviews(reviewRes.value.reviews);
+        successCount += 1;
+      }
+      if (recentRes.status === 'fulfilled' && recentRes.value?.success) {
+        setRecentTrades(Array.isArray(recentRes.value.trades) ? recentRes.value.trades : []);
+        successCount += 1;
+      }
+
+      if (successCount === results.length) {
+        setDashboardError(null);
+        setDashboardWarning(null);
+      } else if (successCount === 0) {
+        const firstErr = results.find((r) => r.status === 'rejected')?.reason;
+        const friendlyMsg = firstErr?.code === 'NETWORK_ERROR'
+          ? 'Unable to connect. Please check your internet connection.'
+          : 'Unable to load dashboard data. Please try again.';
+
+        if (!stats) {
+          setDashboardError(friendlyMsg);
+          setDashboardWarning(null);
+        } else {
+          setDashboardWarning('Unable to refresh dashboard data. Showing last loaded metrics.');
+          setDashboardError(null);
+        }
+
+        if (isOnline && firstErr?.status !== 401 && !firstErr?.isAborted) {
+          showToast({
+            type: 'error',
+            message: friendlyMsg,
+            dedupeKey: 'dashboard-refresh-failed'
+          });
+        }
+      } else {
+        setDashboardError(null);
+        setDashboardWarning('Some dashboard panels could not be refreshed right now. Showing last loaded data.');
+      }
+    } finally {
+      if (seq === fetchSeqRef.current) {
+        setDashboardLoading(false);
+      }
     }
-  };
+  }, [token, isOnline, showToast, stats]);
 
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
@@ -221,6 +307,17 @@ const DashboardContent = () => {
     fetchDashboardData();
   }, [token, refreshKey]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onReconnect = () => {
+      if (localStorage.getItem('tradejourn_token')) {
+        setRefreshKey((k) => k + 1);
+      }
+    };
+    window.addEventListener('network:reconnected', onReconnect);
+    return () => window.removeEventListener('network:reconnected', onReconnect);
+  }, []);
+
   const handleRefresh = () => {
     setRefreshKey(k => k + 1);
   };
@@ -233,7 +330,6 @@ const DashboardContent = () => {
       await api.clearAllTrades();
 
       // Immediately reset client-side dataset state to 0
-      setAllTrades([]);
       setRecentTrades([]);
       setEquityCurve([]);
       setStats({
@@ -274,9 +370,9 @@ const DashboardContent = () => {
       // Sync across dashboard
       setRefreshKey(k => k + 1);
       setIsResetModalOpen(false);
+      showToast('Trading ledger reset successfully.', 'success', { dedupeKey: 'dataset-reset-ok' });
     } catch (err) {
-      console.error('Failed to reset dataset:', err);
-      alert('Failed to reset dataset: ' + (err.message || 'Unknown error'));
+      showToast(err.message || 'Failed to reset dataset. Please try again.', 'error', { dedupeKey: 'dataset-reset-err' });
     } finally {
       setIsResetting(false);
     }
@@ -285,16 +381,11 @@ const DashboardContent = () => {
   const handleExecuteExportPDF = async (options) => {
     try {
       setIsGeneratingPDF(true);
-      let tradesToExport = Array.isArray(allTrades) && allTrades.length > 0 ? allTrades : [];
-      if (tradesToExport.length === 0) {
-        try {
-          const res = await api.getTrades({ limit: 5000, sortBy: 'date', order: 'desc' });
-          if (res?.success && Array.isArray(res.trades) && res.trades.length > 0) {
-            tradesToExport = res.trades;
-          }
-        } catch (e) {
-          console.warn('API getTrades failed for PDF export:', e);
-        }
+      let tradesToExport = [];
+      try {
+        tradesToExport = await api.getAllTradesForExport({ sortBy: 'date', order: 'desc' });
+      } catch (e) {
+        console.warn('API paginated export failed:', e);
       }
       if (tradesToExport.length === 0 && Array.isArray(recentTrades) && recentTrades.length > 0) {
         tradesToExport = recentTrades;
@@ -307,8 +398,9 @@ const DashboardContent = () => {
         options
       });
       setIsExportPDFOpen(false);
+      showToast('PDF trade history exported.', 'success', { dedupeKey: 'pdf-export-ok' });
     } catch (err) {
-      alert('PDF export error: ' + err.message);
+      showToast(err.message || 'Could not generate PDF export. Please try again.', 'error', { dedupeKey: 'pdf-export-err' });
     } finally {
       setIsGeneratingPDF(false);
     }
@@ -356,11 +448,32 @@ const DashboardContent = () => {
           onToggleTheme={toggleTheme}
         />
 
-        <ErrorBoundary key={activeTab}>
+        {(dashboardError || dashboardWarning) && (
+          <div
+            className={`tj-data-banner ${dashboardError ? 'tj-data-banner-error' : ''}`}
+            role={dashboardError ? 'alert' : 'status'}
+          >
+            <div className="tj-data-banner-left">
+              <AlertTriangle size={17} style={{ flexShrink: 0 }} />
+              <span>{dashboardError || dashboardWarning}</span>
+            </div>
+            <button
+              type="button"
+              className="tj-data-banner-retry"
+              onClick={fetchDashboardData}
+              disabled={dashboardLoading}
+            >
+              <RefreshCw size={14} className={dashboardLoading ? 'spin' : ''} />
+              <span>{dashboardLoading ? 'Retrying...' : 'Retry'}</span>
+            </button>
+          </div>
+        )}
+
+        <ErrorBoundary key={activeTab} onReset={handleRefresh}>
           {activeTab === 'overview' && (
             <ModernPipsDashboard
               stats={stats}
-              trades={allTrades}
+              trades={recentTrades}
               recentTrades={recentTrades}
               breakdowns={breakdowns}
               curve={equityCurve}
@@ -375,26 +488,26 @@ const DashboardContent = () => {
           )}
 
           {activeTab === 'analytics' && (
-            <AnalyticsView breakdowns={breakdowns} trades={allTrades} />
+            <AnalyticsView breakdowns={breakdowns} trades={recentTrades} />
           )}
 
           {activeTab === 'ai-coach' && (
-            <AICoachView trades={allTrades} />
+            <AICoachView trades={recentTrades} />
           )}
 
           {activeTab === 'reviews' && (
-            <ReviewsView reviews={reviews} trades={allTrades} />
+            <ReviewsView reviews={reviews} trades={recentTrades} />
           )}
 
 
           {activeTab === 'goals' && (
-            <GoalsView stats={stats} trades={allTrades} />
+            <GoalsView stats={stats} trades={recentTrades} />
           )}
 
           {activeTab === 'database' && (
             <div className="poppins-page">
               <TradesTableView
-                initialTrades={allTrades}
+                initialTrades={recentTrades}
                 onTradeDeleted={handleRefresh}
                 onTradeUpdated={handleRefresh}
                 title="Database Views & Complete Trade Ledger"
@@ -403,7 +516,7 @@ const DashboardContent = () => {
           )}
 
           {activeTab === 'mt5' && (
-            <MT5IntegrationView trades={allTrades} stats={stats} />
+            <MT5IntegrationView trades={recentTrades} stats={stats} />
           )}
 
           {activeTab === 'feedback-responses' && (
@@ -455,7 +568,7 @@ const DashboardContent = () => {
         onClose={() => setIsExportPDFOpen(false)}
         onExport={handleExecuteExportPDF}
         loading={isGeneratingPDF}
-        totalTradesCount={allTrades.length}
+        totalTradesCount={stats?.totalTrades ?? recentTrades.length}
       />
     </div>
   );
@@ -463,10 +576,12 @@ const DashboardContent = () => {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <CurrencyProvider>
-        <DashboardContent />
-      </CurrencyProvider>
-    </AuthProvider>
+    <ToastProvider>
+      <AuthProvider>
+        <CurrencyProvider>
+          <DashboardContent />
+        </CurrencyProvider>
+      </AuthProvider>
+    </ToastProvider>
   );
 }

@@ -4,6 +4,7 @@ const Goal = require('../models/Goal');
 const Playbook = require('../models/Playbook');
 const Feedback = require('../models/Feedback');
 const MT5Account = require('../models/MT5Account');
+const { sanitizeUserSettings } = require('../utils/logger');
 
 // @desc    Get all users with live profile metadata, telemetry, and trade aggregates (Admin only)
 // @route   GET /api/admin/users
@@ -85,7 +86,7 @@ const getAllUsers = async (req, res, next) => {
         feedbackCount: feedbackMap.get(uIdStr) || 0,
         mt5Connected: (mt5Map.get(uIdStr) || 0) > 0,
         mt5AccountsCount: mt5Map.get(uIdStr) || 0,
-        settings: u.settings || {},
+        settings: sanitizeUserSettings(u.settings),
         createdAt: u.createdAt,
         updatedAt: u.updatedAt
       };
@@ -230,7 +231,7 @@ const getUserDeepDetails = async (req, res, next) => {
         dob: user.dob || '',
         avatar: user.avatar || '',
         hasSecurityPin: Boolean(user.hasSecurityPin || user.securityPin),
-        settings: user.settings || {},
+        settings: sanitizeUserSettings(user.settings),
         createdAt: user.createdAt,
         updatedAt: user.updatedAt
       },

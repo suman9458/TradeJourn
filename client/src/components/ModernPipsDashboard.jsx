@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
+import { useToast } from '../context/ToastContext';
 import dashImg from '../assets/dash.png';
 import dashDarkImg from '../assets/dash-dark.png';
 import dashLightSvg from '../assets/dash.svg';
@@ -8,6 +9,17 @@ import dashDarkSvg from '../assets/dash-dark.svg';
 import { TradesTableView } from './TradesTableView';
 import { api } from '../services/api';
 import { compressImageFile, processAndUploadChartImage, getTradeImages, processAndUploadMultipleImages } from '../utils/imageHelper';
+import {
+  normalizeTradeResult,
+  isWinningTrade,
+  isLosingTrade,
+  isBreakEvenTrade,
+  getTradeProfitUSD,
+  getTradeDisplaySide,
+  getTradePips,
+  getTradeR,
+  getLocalTodayDateString
+} from '../utils/tradeClassification';
 import {
   BarChart2,
   TrendingUp,
@@ -62,56 +74,7 @@ export const formatProfitShort = (num, symbol = '$') => {
   return `${sign}${symbol}${formatted}`;
 };
 
-export const getTradeTakeProfitUSD = (t) => {
-  if (!t) return 0;
-
-  // 1. Direct field on trade object
-  let rawTp = (t.takeProfit !== undefined && t.takeProfit !== null && t.takeProfit !== '')
-    ? t.takeProfit
-    : (t.takeProfitUSD !== undefined && t.takeProfitUSD !== null && t.takeProfitUSD !== '' ? t.takeProfitUSD : null);
-
-  // 2. Check client-side overrides if backend dropped field or returned 0
-  if (rawTp === null || Number(rawTp) === 0) {
-    try {
-      const overrides = JSON.parse(localStorage.getItem('tradejourn_tp_overrides') || '{}');
-      if (t._id && overrides[t._id] !== undefined) {
-        rawTp = overrides[t._id];
-      } else if (t.tradeName && t.date) {
-        const sig = `${t.tradeName}_${t.date}_${t.time || '00:00'}`;
-        if (overrides[sig] !== undefined) {
-          rawTp = overrides[sig];
-        }
-      } else if (t.date) {
-        const dateKey = `${t.date}_${t.time || '00:00'}`;
-        if (overrides[dateKey] !== undefined) {
-          rawTp = overrides[dateKey];
-        }
-      }
-    } catch (e) {}
-  }
-
-  if (rawTp !== null && rawTp !== undefined && rawTp !== '') {
-    const tp = Number(rawTp);
-    if (!isNaN(tp) && tp !== 0) {
-      if (t.result === 'WIN') return Math.abs(tp);
-      if (t.result === 'LOSS') return tp < 0 ? tp : -tp;
-      if (t.result === 'BE') return 0;
-      return tp;
-    }
-  }
-
-  // Fallback for existing trades where takeProfit was not populated
-  const pips = Number(t.pips || 0);
-  if (pips !== 0) {
-    if (t.result === 'LOSS' && pips > 0) return -pips;
-    if (t.result === 'WIN' && pips < 0) return Math.abs(pips);
-    if (t.result === 'BE') return 0;
-    return pips;
-  }
-
-  const rResult = Number(t.rResult !== undefined ? t.rResult : (t.result === 'WIN' ? (t.rr || 1.5) : t.result === 'LOSS' ? -1 : 0));
-  return Math.round(rResult * 100);
-};
+export const getTradeTakeProfitUSD = getTradeProfitUSD;
 
 export const ModernPipsDashboard = ({
   stats,
@@ -125,6 +88,7 @@ export const ModernPipsDashboard = ({
 }) => {
   const { user } = useAuth();
   const { currency, symbol, convert, format, formatCompact } = useCurrency();
+  const { showToast } = useToast();
   const displayName = user?.name || user?.userId || 'Trader';
   const [isFullScreenOpen, setIsFullScreenOpen] = useState(false);
   const [hoveredWinSlice, setHoveredWinSlice] = useState(null); // 'win' | 'loss' | 'be'
@@ -153,19 +117,26 @@ export const ModernPipsDashboard = ({
     return [];
   }, [trades, recentTrades]);
 
-  // Extract all available years from user trades (defaults to current year)
+  // Extract all available years from server breakdowns (100% history) or trades fallback
   const availableYears = useMemo(() => {
-    const years = new Set(
-      allTrades
-        .map(t => (t.date ? String(t.date).slice(0, 4) : ''))
-        .filter(y => y && /^\d{4}$/.test(y))
-    );
-    const currentYear = String(new Date().getFullYear());
-    years.add(currentYear);
+    const currentYear = getLocalTodayDateString().slice(0, 4);
+    const years = new Set([currentYear]);
+    if (Array.isArray(breakdowns?.availableYears) && breakdowns.availableYears.length > 0) {
+      breakdowns.availableYears.forEach(y => {
+        if (y && /^\d{4}$/.test(String(y))) years.add(String(y));
+      });
+    } else {
+      allTrades.forEach(t => {
+        const y = t.date ? String(t.date).slice(0, 4) : '';
+        if (y && /^\d{4}$/.test(y)) years.add(y);
+      });
+    }
     return Array.from(years).sort().reverse();
-  }, [allTrades]);
+  }, [breakdowns, allTrades]);
 
-  const [selectedYear, setSelectedYear] = useState(() => availableYears[0] || '2026');
+  const [selectedYear, setSelectedYear] = useState(() => availableYears[0] || getLocalTodayDateString().slice(0, 4));
+  const [yearBreakdowns, setYearBreakdowns] = useState(null);
+  const [calendarApiDays, setCalendarApiDays] = useState(null);
   const [dashboardLightboxImage, setDashboardLightboxImage] = useState(null);
   const [activeDashboardChartTrade, setActiveDashboardChartTrade] = useState(null);
   const [activeDashboardChartImageIndex, setActiveDashboardChartImageIndex] = useState(0);
@@ -245,7 +216,7 @@ export const ModernPipsDashboard = ({
       setActiveDashboardChartImageIndex(updatedImages.length - 1);
       onTradeUpdated && onTradeUpdated();
     } catch (err) {
-      alert('Failed to save chart image: ' + err.message);
+      showToast(err.message || 'Your screenshot could not be uploaded.', 'error', { dedupeKey: 'dash-chart-save-err' });
     } finally {
       setUploadingDashboardChart(false);
       if (dashboardChartFileInputRef.current) dashboardChartFileInputRef.current.value = '';
@@ -275,7 +246,7 @@ export const ModernPipsDashboard = ({
       }
       onTradeUpdated && onTradeUpdated();
     } catch (err) {
-      alert('Failed to remove chart: ' + err.message);
+      showToast(err.message || 'Could not remove chart image.', 'error', { dedupeKey: 'dash-chart-rm-err' });
     } finally {
       setUploadingDashboardChart(false);
     }
@@ -286,23 +257,16 @@ export const ModernPipsDashboard = ({
     return `${MONTH_NAMES[now.getMonth()]} ${now.getFullYear()}`;
   });
 
-  // Extract all available months (all 12 calendar months for active years + user trade months)
+  // Extract all available months (all 12 calendar months for active years)
   const availableMonths = useMemo(() => {
     const monthsSet = new Set();
-    const now = new Date();
-    const curYear = String(now.getFullYear());
+    const curYear = getLocalTodayDateString().slice(0, 4);
     const years = new Set(availableYears && availableYears.length > 0 ? availableYears : [curYear]);
 
     if (selectedMonth) {
       const parts = selectedMonth.split(' ');
       if (parts[1]) years.add(parts[1]);
     }
-
-    allTrades.forEach(t => {
-      if (t.date && /^\d{4}/.test(t.date)) {
-        years.add(t.date.slice(0, 4));
-      }
-    });
 
     Array.from(years).sort().reverse().forEach(yr => {
       MONTH_NAMES.forEach(m => {
@@ -311,7 +275,48 @@ export const ModernPipsDashboard = ({
     });
 
     return Array.from(monthsSet);
-  }, [availableYears, allTrades, selectedMonth]);
+  }, [availableYears, selectedMonth]);
+
+  // Fetch historical year daily breakdown only when switching away from default current year
+  useEffect(() => {
+    const currentYear = getLocalTodayDateString().slice(0, 4);
+    if (!breakdowns || !selectedYear || selectedYear === currentYear) {
+      setYearBreakdowns(null);
+      return;
+    }
+    const controller = new AbortController();
+    api.getBreakdowns({ year: selectedYear, todayDate: getLocalTodayDateString() }, { signal: controller.signal })
+      .then((res) => {
+        if (res?.success && res.data) setYearBreakdowns(res.data);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [selectedYear, breakdowns]);
+
+  const effectiveBreakdowns = (selectedYear !== getLocalTodayDateString().slice(0, 4) && yearBreakdowns)
+    ? yearBreakdowns
+    : breakdowns;
+
+  // Fetch full-history monthly calendar aggregation whenever active calendar month or trade total changes
+  useEffect(() => {
+    if (!stats && !breakdowns) {
+      setCalendarApiDays(null);
+      return;
+    }
+    const [mName, yStr] = String(selectedMonth || '').split(' ');
+    const mIdx = MONTH_NAMES.indexOf(mName);
+    const yNum = parseInt(yStr, 10) || new Date().getFullYear();
+    const safeM = mIdx >= 0 ? mIdx + 1 : new Date().getMonth() + 1;
+    const monthParam = `${yNum}-${String(safeM).padStart(2, '0')}`;
+
+    const controller = new AbortController();
+    api.getCalendarStats({ month: monthParam }, { signal: controller.signal })
+      .then((res) => {
+        if (res?.success && res.days) setCalendarApiDays(res.days);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [selectedMonth, stats?.totalTrades, stats?.totalProfit, breakdowns]);
 
   const handlePrevMonth = () => {
     const [mName, yStr] = selectedMonth.split(' ');
@@ -346,11 +351,11 @@ export const ModernPipsDashboard = ({
   const [hoveredPerfItem, setHoveredPerfItem] = useState(null);
   const [hoveredAsset, setHoveredAsset] = useState(null);
 
-  // Core metrics calculated dynamically from user trades & API stats
+  // Core metrics calculated dynamically from server stats (full history) or trades fallback
   const totalTradesCount = stats?.totalTrades !== undefined ? stats.totalTrades : allTrades.length;
-  const winningTrades = useMemo(() => allTrades.filter(t => t.result === 'WIN'), [allTrades]);
-  const losingTrades = useMemo(() => allTrades.filter(t => t.result === 'LOSS'), [allTrades]);
-  const beTrades = useMemo(() => allTrades.filter(t => t.result === 'BE'), [allTrades]);
+  const winningTrades = useMemo(() => allTrades.filter(isWinningTrade), [allTrades]);
+  const losingTrades = useMemo(() => allTrades.filter(isLosingTrade), [allTrades]);
+  const beTrades = useMemo(() => allTrades.filter(isBreakEvenTrade), [allTrades]);
 
   const winCount = stats?.winningTrades !== undefined ? stats.winningTrades : winningTrades.length;
   const lossCount = stats?.losingTrades !== undefined ? stats.losingTrades : losingTrades.length;
@@ -362,7 +367,7 @@ export const ModernPipsDashboard = ({
 
   const totalPipsVal = stats?.totalPips !== undefined
     ? Math.round(stats.totalPips)
-    : allTrades.reduce((sum, t) => sum + (Number(t.pips) || 0), 0);
+    : allTrades.reduce((sum, t) => sum + getTradePips(t), 0);
 
   // Dynamic Risk:Reward Ratio (Avg RR for user)
   const riskRewardRatio = useMemo(() => {
@@ -402,8 +407,95 @@ export const ModernPipsDashboard = ({
     return Math.round(allTrades.reduce((sum, t) => sum + getTradeTakeProfitUSD(t), 0));
   }, [stats, allTrades]);
 
-  // Dynamic Month-over-Month Comparisons
+  // Dynamic Month-over-Month Comparisons (prefer full-history server momTrends/monthly when available)
   const trends = useMemo(() => {
+    if (breakdowns?.momTrends) {
+      let {
+        curCount,
+        lastCount,
+        curWins,
+        lastWins,
+        curPips,
+        lastPips,
+        curProfit,
+        lastProfit
+      } = breakdowns.momTrends;
+
+      if (curCount === 0 && Array.isArray(breakdowns.monthly) && breakdowns.monthly.length > 0) {
+        const sortedDesc = [...breakdowns.monthly].sort((a, b) => String(b._id).localeCompare(String(a._id)));
+        const m0 = sortedDesc[0];
+        const m1 = sortedDesc[1];
+        if (m0) {
+          curCount = m0.count || 0;
+          curWins = m0.wins || 0;
+          curPips = m0.totalPips || 0;
+          curProfit = m0.totalProfitUSD || 0;
+        }
+        if (m1) {
+          lastCount = m1.count || 0;
+          lastWins = m1.wins || 0;
+          lastPips = m1.totalPips || 0;
+          lastProfit = m1.totalProfitUSD || 0;
+        }
+      }
+
+      let tradesTrend = '+0.0%';
+      let tradesTrendUp = true;
+      if (lastCount > 0) {
+        const pct = ((curCount - lastCount) / lastCount) * 100;
+        tradesTrend = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
+        tradesTrendUp = pct >= 0;
+      } else if (curCount > 0) {
+        tradesTrend = `+${curCount} new`;
+        tradesTrendUp = true;
+      } else {
+        tradesTrend = '0.0%';
+      }
+
+      const curWR = curCount > 0 ? (curWins / curCount) * 100 : 0;
+      const lastWR = lastCount > 0 ? (lastWins / lastCount) * 100 : 0;
+      const wrDiff = curWR - lastWR;
+      const wrTrend = lastCount > 0
+        ? `${wrDiff >= 0 ? '+' : ''}${wrDiff.toFixed(1)}%`
+        : `${curWR.toFixed(1)}%`;
+      const wrTrendUp = wrDiff >= 0;
+
+      let pipsTrend = '+0.0%';
+      let pipsTrendUp = true;
+      if (lastPips !== 0) {
+        const pDiff = ((curPips - lastPips) / Math.abs(lastPips)) * 100;
+        pipsTrend = `${pDiff >= 0 ? '+' : ''}${pDiff.toFixed(1)}%`;
+        pipsTrendUp = pDiff >= 0;
+      } else if (curPips !== 0) {
+        pipsTrend = `${curPips >= 0 ? '+' : ''}${Math.round(curPips)} pips`;
+        pipsTrendUp = curPips >= 0;
+      }
+
+      let profitTrend = '+0.0%';
+      let profitTrendUp = true;
+      if (lastProfit !== 0) {
+        const prDiff = ((curProfit - lastProfit) / Math.abs(lastProfit)) * 100;
+        profitTrend = `${prDiff >= 0 ? '+' : ''}${prDiff.toFixed(1)}%`;
+        profitTrendUp = prDiff >= 0;
+      } else if (curProfit !== 0) {
+        profitTrend = `${curProfit >= 0 ? '+' : ''}${format(Math.abs(curProfit), { decimals: 0 })}`;
+        profitTrendUp = curProfit >= 0;
+      }
+
+      return {
+        tradesTrend,
+        tradesTrendUp,
+        wrTrend,
+        wrTrendUp,
+        profitTrend,
+        profitTrendUp,
+        pipsTrend,
+        pipsTrendUp,
+        rrTrend: '+0.0%',
+        rrTrendUp: true
+      };
+    }
+
     const now = new Date();
     const curYear = now.getFullYear();
     const curMonth = now.getMonth() + 1;
@@ -442,8 +534,8 @@ export const ModernPipsDashboard = ({
       tradesTrend = '0.0%';
     }
 
-    const curWins = curTrades.filter(t => t.result === 'WIN').length;
-    const prevWins = prevTrades.filter(t => t.result === 'WIN').length;
+    const curWins = curTrades.filter(isWinningTrade).length;
+    const prevWins = prevTrades.filter(isWinningTrade).length;
     const curWR = curTrades.length > 0 ? (curWins / curTrades.length) * 100 : 0;
     const prevWR = prevTrades.length > 0 ? (prevWins / prevTrades.length) * 100 : 0;
     const wrDiff = curWR - prevWR;
@@ -452,8 +544,8 @@ export const ModernPipsDashboard = ({
       : `${curWR.toFixed(1)}%`;
     const wrTrendUp = wrDiff >= 0;
 
-    const curPips = curTrades.reduce((s, t) => s + (Number(t.pips) || 0), 0);
-    const prevPips = prevTrades.reduce((s, t) => s + (Number(t.pips) || 0), 0);
+    const curPips = curTrades.reduce((s, t) => s + getTradePips(t), 0);
+    const prevPips = prevTrades.reduce((s, t) => s + getTradePips(t), 0);
     let pipsTrend = '+0.0%';
     let pipsTrendUp = true;
     if (prevPips !== 0) {
@@ -491,7 +583,7 @@ export const ModernPipsDashboard = ({
           return sum + val;
         }, 0) / valid.length;
       }
-      const wins = tradesList.filter(t => t.result === 'WIN');
+      const wins = tradesList.filter(isWinningTrade);
       if (wins.length > 0) {
         return wins.reduce((sum, t) => sum + (Number(t.rr) || Number(t.rResult) || 1.5), 0) / wins.length;
       }
@@ -527,12 +619,14 @@ export const ModernPipsDashboard = ({
       rrTrend,
       rrTrendUp
     };
-  }, [allTrades]);
+  }, [breakdowns, allTrades, format]);
 
-  // Helper for ISO week calculations
+  // Helper for ISO week calculations (parsed strictly in local calendar coordinates)
   const getISOWeekDetails = (dateStr) => {
     try {
-      const d = new Date(dateStr);
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dateStr || ''));
+      if (!m) return null;
+      const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
       if (isNaN(d.getTime())) return null;
       d.setDate(d.getDate() + 3 - (d.getDay() + 6) % 7);
       const week1 = new Date(d.getFullYear(), 0, 4);
@@ -543,8 +637,50 @@ export const ModernPipsDashboard = ({
     }
   };
 
-  // 1A. DYNAMIC DAILY PERFORMANCE (Audited per trading day)
+  // 1A. DYNAMIC DAILY PERFORMANCE (Audited per trading day from full-history server aggregations)
   const dailyPipsData = useMemo(() => {
+    if (Array.isArray(effectiveBreakdowns?.daily)) {
+      const yearDays = effectiveBreakdowns.daily
+        .filter(item => item._id && item._id.startsWith(selectedYear))
+        .sort((a, b) => a._id.localeCompare(b._id));
+      if (yearDays.length > 0) {
+        const displayDates = yearDays.length > 14 ? yearDays.slice(-14) : yearDays;
+        return displayDates.map(item => {
+          const dStr = item._id;
+          const parts = dStr.split('-');
+          const monthNum = parseInt(parts[1], 10) - 1;
+          const monthName = MONTH_NAMES[monthNum] || parts[1];
+          const dayNum = parseInt(parts[2], 10);
+          return {
+            id: dStr,
+            label: `${dayNum}`,
+            fullTitle: `${dayNum} ${monthName} ${parts[0]}`,
+            date: dStr,
+            pips: Math.round(item.pips || 0),
+            profitUSD: Math.round(item.profitUSD || 0),
+            profitText: formatCompact(item.profitUSD || 0),
+            rTotal: Number((item.rTotal || 0).toFixed(1)),
+            tradesCount: item.count || 0,
+            wins: item.wins || 0,
+            losses: item.losses || 0
+          };
+        });
+      }
+      const daysOfWeek = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      return daysOfWeek.map((d, i) => ({
+        id: `day-${i}`,
+        label: d,
+        fullTitle: `${d} (No Trades)`,
+        pips: 0,
+        profitUSD: 0,
+        profitText: null,
+        rTotal: 0,
+        tradesCount: 0,
+        wins: 0,
+        losses: 0
+      }));
+    }
+
     const yearTrades = allTrades.filter(t => t.date && t.date.startsWith(selectedYear));
     const dayMap = {};
 
@@ -561,12 +697,12 @@ export const ModernPipsDashboard = ({
           losses: 0
         };
       }
-      dayMap[d].pips += Number(t.pips || 0);
-      dayMap[d].rTotal += Number(t.rResult || 0);
+      dayMap[d].pips += getTradePips(t);
+      dayMap[d].rTotal += getTradeR(t);
       dayMap[d].profitUSD += getTradeTakeProfitUSD(t);
       dayMap[d].tradesCount += 1;
-      if (t.result === 'WIN') dayMap[d].wins += 1;
-      if (t.result === 'LOSS') dayMap[d].losses += 1;
+      if (isWinningTrade(t)) dayMap[d].wins += 1;
+      if (isLosingTrade(t)) dayMap[d].losses += 1;
     });
 
     const dates = Object.keys(dayMap).sort();
@@ -608,38 +744,67 @@ export const ModernPipsDashboard = ({
       wins: 0,
       losses: 0
     }));
-  }, [allTrades, selectedYear]);
+  }, [effectiveBreakdowns, allTrades, selectedYear, formatCompact]);
 
-  // 1B. DYNAMIC WEEKLY PERFORMANCE (Audited per calendar week)
+  // 1B. DYNAMIC WEEKLY PERFORMANCE (Audited per calendar week from full-history daily buckets)
   const weeklyPipsData = useMemo(() => {
-    const yearTrades = allTrades.filter(t => t.date && t.date.startsWith(selectedYear));
     const weekMap = {};
-
-    yearTrades.forEach(t => {
-      const wk = getISOWeekDetails(t.date);
-      if (!wk) return;
-      const key = `W${String(wk.week).padStart(2, '0')}`;
-      if (!weekMap[key]) {
-        weekMap[key] = {
-          key,
-          weekNum: wk.week,
-          pips: 0,
-          rTotal: 0,
-          profitUSD: 0,
-          tradesCount: 0,
-          wins: 0,
-          losses: 0,
-          dates: []
-        };
-      }
-      weekMap[key].pips += Number(t.pips || 0);
-      weekMap[key].rTotal += Number(t.rResult || 0);
-      weekMap[key].profitUSD += getTradeTakeProfitUSD(t);
-      weekMap[key].tradesCount += 1;
-      if (t.result === 'WIN') weekMap[key].wins += 1;
-      if (t.result === 'LOSS') weekMap[key].losses += 1;
-      weekMap[key].dates.push(t.date);
-    });
+    if (Array.isArray(effectiveBreakdowns?.daily)) {
+      effectiveBreakdowns.daily
+        .filter(item => item._id && item._id.startsWith(selectedYear))
+        .forEach(item => {
+          const wk = getISOWeekDetails(item._id);
+          if (!wk) return;
+          const key = `W${String(wk.week).padStart(2, '0')}`;
+          if (!weekMap[key]) {
+            weekMap[key] = {
+              key,
+              weekNum: wk.week,
+              pips: 0,
+              rTotal: 0,
+              profitUSD: 0,
+              tradesCount: 0,
+              wins: 0,
+              losses: 0,
+              dates: []
+            };
+          }
+          weekMap[key].pips += Number(item.pips || 0);
+          weekMap[key].rTotal += Number(item.rTotal || 0);
+          weekMap[key].profitUSD += Number(item.profitUSD || 0);
+          weekMap[key].tradesCount += Number(item.count || 0);
+          weekMap[key].wins += Number(item.wins || 0);
+          weekMap[key].losses += Number(item.losses || 0);
+          weekMap[key].dates.push(item._id);
+        });
+    } else {
+      const yearTrades = allTrades.filter(t => t.date && t.date.startsWith(selectedYear));
+      yearTrades.forEach(t => {
+        const wk = getISOWeekDetails(t.date);
+        if (!wk) return;
+        const key = `W${String(wk.week).padStart(2, '0')}`;
+        if (!weekMap[key]) {
+          weekMap[key] = {
+            key,
+            weekNum: wk.week,
+            pips: 0,
+            rTotal: 0,
+            profitUSD: 0,
+            tradesCount: 0,
+            wins: 0,
+            losses: 0,
+            dates: []
+          };
+        }
+        weekMap[key].pips += getTradePips(t);
+        weekMap[key].rTotal += getTradeR(t);
+        weekMap[key].profitUSD += getTradeTakeProfitUSD(t);
+        weekMap[key].tradesCount += 1;
+        if (isWinningTrade(t)) weekMap[key].wins += 1;
+        if (isLosingTrade(t)) weekMap[key].losses += 1;
+        weekMap[key].dates.push(t.date);
+      });
+    }
 
     const weekKeys = Object.keys(weekMap).sort((a, b) => weekMap[a].weekNum - weekMap[b].weekNum);
 
@@ -676,19 +841,45 @@ export const ModernPipsDashboard = ({
       { id: 'W4', label: '4', fullTitle: 'Week 4', pips: 0, profitUSD: 0, profitText: null, rTotal: 0, tradesCount: 0, wins: 0, losses: 0 },
       { id: 'W5', label: '5', fullTitle: 'Week 5', pips: 0, profitUSD: 0, profitText: null, rTotal: 0, tradesCount: 0, wins: 0, losses: 0 }
     ];
-  }, [allTrades, selectedYear]);
+  }, [effectiveBreakdowns, allTrades, selectedYear, formatCompact]);
 
   // 1C. DYNAMIC MONTHLY PERFORMANCE (Jan - Dec for selectedYear)
   const monthlyPipsData = useMemo(() => {
+    const serverMonthly = Array.isArray(breakdowns?.monthly) ? breakdowns.monthly : null;
     return MONTH_NAMES.map((monthName, idx) => {
       const mStr = String(idx + 1).padStart(2, '0');
       const prefix = `${selectedYear}-${mStr}`;
+
+      if (serverMonthly) {
+        const mItem = serverMonthly.find(m => m._id === prefix);
+        const count = mItem?.count || 0;
+        const pips = Number(mItem?.totalPips || 0);
+        const profitUSD = Number(mItem?.totalProfitUSD || 0);
+        const rTotal = Number(mItem?.totalR || 0);
+        const wins = mItem?.wins || 0;
+        const losses = mItem?.losses || 0;
+        return {
+          id: monthName,
+          label: monthName,
+          fullTitle: `${monthName} ${selectedYear}`,
+          month: monthName,
+          monthNum: idx + 1,
+          pips: Math.round(pips),
+          profitUSD: Math.round(profitUSD),
+          profitText: count > 0 ? formatCompact(profitUSD) : null,
+          rTotal: Number(rTotal.toFixed(1)),
+          tradesCount: count,
+          wins,
+          losses
+        };
+      }
+
       const monthTrades = allTrades.filter(t => t.date && t.date.startsWith(prefix));
-      const pips = monthTrades.reduce((sum, t) => sum + (Number(t.pips) || 0), 0);
+      const pips = monthTrades.reduce((sum, t) => sum + getTradePips(t), 0);
       const profitUSD = monthTrades.reduce((sum, t) => sum + getTradeTakeProfitUSD(t), 0);
-      const rTotal = monthTrades.reduce((sum, t) => sum + (Number(t.rResult) || 0), 0);
-      const wins = monthTrades.filter(t => t.result === 'WIN').length;
-      const losses = monthTrades.filter(t => t.result === 'LOSS').length;
+      const rTotal = monthTrades.reduce((sum, t) => sum + getTradeR(t), 0);
+      const wins = monthTrades.filter(isWinningTrade).length;
+      const losses = monthTrades.filter(isLosingTrade).length;
 
       return {
         id: monthName,
@@ -705,18 +896,40 @@ export const ModernPipsDashboard = ({
         losses
       };
     });
-  }, [allTrades, selectedYear]);
+  }, [breakdowns, allTrades, selectedYear, formatCompact]);
 
   // 1D. DYNAMIC YEARLY PERFORMANCE (Audited across all available years)
   const yearlyPipsData = useMemo(() => {
     const sortedYears = [...availableYears].sort();
+    const serverYearly = Array.isArray(breakdowns?.yearly) ? breakdowns.yearly : null;
     return sortedYears.map(y => {
+      if (serverYearly) {
+        const yItem = serverYearly.find(item => item._id === y);
+        const count = yItem?.count || 0;
+        const pips = Number(yItem?.totalPips || 0);
+        const profitUSD = Number(yItem?.totalProfitUSD || 0);
+        const rTotal = Number(yItem?.totalR || 0);
+        return {
+          id: y,
+          label: y,
+          fullTitle: `Year ${y}`,
+          year: y,
+          pips: Math.round(pips),
+          profitUSD: Math.round(profitUSD),
+          profitText: count > 0 ? formatCompact(profitUSD) : null,
+          rTotal: Number(rTotal.toFixed(1)),
+          tradesCount: count,
+          wins: yItem?.wins || 0,
+          losses: yItem?.losses || 0
+        };
+      }
+
       const yearTrades = allTrades.filter(t => t.date && t.date.startsWith(y));
-      const pips = yearTrades.reduce((sum, t) => sum + (Number(t.pips) || 0), 0);
+      const pips = yearTrades.reduce((sum, t) => sum + getTradePips(t), 0);
       const profitUSD = yearTrades.reduce((sum, t) => sum + getTradeTakeProfitUSD(t), 0);
-      const rTotal = yearTrades.reduce((sum, t) => sum + (Number(t.rResult) || 0), 0);
-      const wins = yearTrades.filter(t => t.result === 'WIN').length;
-      const losses = yearTrades.filter(t => t.result === 'LOSS').length;
+      const rTotal = yearTrades.reduce((sum, t) => sum + getTradeR(t), 0);
+      const wins = yearTrades.filter(isWinningTrade).length;
+      const losses = yearTrades.filter(isLosingTrade).length;
 
       return {
         id: y,
@@ -732,7 +945,7 @@ export const ModernPipsDashboard = ({
         losses
       };
     });
-  }, [allTrades, availableYears]);
+  }, [breakdowns, allTrades, availableYears, formatCompact]);
 
   // Active dataset based on selected performance period
   const activePerformanceData = useMemo(() => {
@@ -770,8 +983,42 @@ export const ModernPipsDashboard = ({
 
   const monthlyScaleMax = activeScaleMax;
 
-  // 2. DYNAMIC TRADES BY ASSET (Donut)
+  // 2. DYNAMIC TRADES BY ASSET (Donut - full-history server breakdowns when present)
   const assetData = useMemo(() => {
+    const palette = ['#f59e0b', '#00a8ff', '#8c52ff', '#00f59b', '#ff7b00', '#ec4899', '#14b8a6', '#94a3b8'];
+
+    if (Array.isArray(breakdowns?.instruments)) {
+      const sorted = [...breakdowns.instruments]
+        .filter(item => item?.instrument && item.count > 0)
+        .sort((a, b) => b.count - a.count);
+      const total = sorted.reduce((sum, item) => sum + item.count, 0);
+      if (total === 0) {
+        return [{ name: 'No Data', pct: 100, color: '#64748b', count: 0 }];
+      }
+      if (sorted.length <= 5) {
+        return sorted.map((item, i) => ({
+          name: item.instrument,
+          count: item.count,
+          pct: Number(((item.count / total) * 100).toFixed(1)),
+          color: palette[i % palette.length]
+        }));
+      }
+      const top4 = sorted.slice(0, 4).map((item, i) => ({
+        name: item.instrument,
+        count: item.count,
+        pct: Number(((item.count / total) * 100).toFixed(1)),
+        color: palette[i]
+      }));
+      const otherCount = sorted.slice(4).reduce((sum, item) => sum + item.count, 0);
+      top4.push({
+        name: 'Others',
+        count: otherCount,
+        pct: Number(((otherCount / total) * 100).toFixed(1)),
+        color: '#94a3b8'
+      });
+      return top4;
+    }
+
     if (allTrades.length === 0) {
       return [{ name: 'No Data', pct: 100, color: '#64748b', count: 0 }];
     }
@@ -783,7 +1030,6 @@ export const ModernPipsDashboard = ({
     });
 
     const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-    const palette = ['#f59e0b', '#00a8ff', '#8c52ff', '#00f59b', '#ff7b00', '#ec4899', '#14b8a6', '#94a3b8'];
 
     if (sorted.length <= 5) {
       return sorted.map(([name, count], i) => ({
@@ -794,7 +1040,6 @@ export const ModernPipsDashboard = ({
       }));
     }
 
-    // Top 4 + Others
     const top4 = sorted.slice(0, 4).map(([name, count], i) => ({
       name,
       count,
@@ -811,10 +1056,28 @@ export const ModernPipsDashboard = ({
     });
 
     return top4;
-  }, [allTrades]);
+  }, [breakdowns, allTrades]);
 
-  // 4. DYNAMIC TRADE DIRECTION (Donut: Buy vs Sell)
+  // 4. DYNAMIC TRADE DIRECTION (Donut: Buy vs Sell across 100% history)
   const directionData = useMemo(() => {
+    if (Array.isArray(breakdowns?.directions)) {
+      const buyRow = breakdowns.directions.find(d => d.direction === 'Buy');
+      const sellRow = breakdowns.directions.find(d => d.direction === 'Sell');
+      const buyCount = Number(buyRow?.count || 0);
+      const sellCount = Number(sellRow?.count || 0);
+      const total = buyCount + sellCount;
+      if (total === 0) {
+        return [
+          { name: 'Buy', pct: 50, color: '#00f59b', count: 0 },
+          { name: 'Sell', pct: 50, color: '#ff3366', count: 0 }
+        ];
+      }
+      return [
+        { name: 'Buy', pct: Number(((buyCount / total) * 100).toFixed(1)), color: '#00f59b', count: buyCount },
+        { name: 'Sell', pct: Number(((sellCount / total) * 100).toFixed(1)), color: '#ff3366', count: sellCount }
+      ];
+    }
+
     if (allTrades.length === 0) {
       return [
         { name: 'Buy', pct: 50, color: '#00f59b', count: 0 },
@@ -826,30 +1089,8 @@ export const ModernPipsDashboard = ({
     let sellCount = 0;
 
     allTrades.forEach(t => {
-      // 1. Explicit trade direction if set
-      const dir = String(t.direction || t.side || '').toLowerCase();
-      if (dir === 'buy' || dir === 'long') {
-        buyCount++;
-        return;
-      }
-      if (dir === 'sell' || dir === 'short') {
-        sellCount++;
-        return;
-      }
-
-      // 2. Fallback to bias / entryType / name
-      const bias = String(t.bias || '').toLowerCase();
-      const entryType = String(t.entryType || '').toLowerCase();
-      const name = String(t.tradeName || '').toLowerCase();
-
-      if (bias === 'bullish' || bias === 'buy' || entryType.includes('buy') || name.includes('buy') || name.includes('long')) {
-        buyCount++;
-      } else if (bias === 'bearish' || bias === 'sell' || entryType.includes('sell') || name.includes('sell') || name.includes('short')) {
-        sellCount++;
-      } else {
-        // Default to Buy if neutral or unspecified
-        buyCount++;
-      }
+      if (getTradeDisplaySide(t) === 'Sell') sellCount++;
+      else buyCount++;
     });
 
     const buyPct = Number(((buyCount / allTrades.length) * 100).toFixed(1));
@@ -859,18 +1100,39 @@ export const ModernPipsDashboard = ({
       { name: 'Buy', pct: buyPct, color: '#00f59b', count: buyCount },
       { name: 'Sell', pct: sellPct, color: '#ff3366', count: sellCount }
     ];
-  }, [allTrades]);
+  }, [breakdowns, allTrades]);
 
 
-  // 6. DYNAMIC RISK PER TRADE (Horizontal Bars by R:R distribution)
+  // 6. DYNAMIC RISK PER TRADE (Horizontal Bars by R:R distribution across 100% history)
   const riskData = useMemo(() => {
+    const bucketDefs = [
+      { label: '< 1.0 R', color: '#ff7b00' },
+      { label: '1.0 - 1.5 R', color: '#00a8ff' },
+      { label: '1.5 - 2.5 R', color: '#00f59b' },
+      { label: '> 2.5 R', color: '#8c52ff' }
+    ];
+
+    if (Array.isArray(breakdowns?.riskBuckets)) {
+      const countMap = {};
+      breakdowns.riskBuckets.forEach(b => {
+        if (b?._id) countMap[b._id] = Number(b.count || 0);
+      });
+      const total = Object.values(countMap).reduce((sum, c) => sum + c, 0);
+      if (total === 0) {
+        return bucketDefs.map(def => ({ ...def, pct: 0, count: 0 }));
+      }
+      return bucketDefs.map(def => {
+        const count = countMap[def.label] || 0;
+        return {
+          ...def,
+          pct: Number(((count / total) * 100).toFixed(1)),
+          count
+        };
+      });
+    }
+
     if (allTrades.length === 0) {
-      return [
-        { label: '< 1.0 R', pct: 0, color: '#ff7b00', count: 0 },
-        { label: '1.0 - 1.5 R', pct: 0, color: '#00a8ff', count: 0 },
-        { label: '1.5 - 2.5 R', pct: 0, color: '#00f59b', count: 0 },
-        { label: '> 2.5 R', pct: 0, color: '#8c52ff', count: 0 }
-      ];
+      return bucketDefs.map(def => ({ ...def, pct: 0, count: 0 }));
     }
 
     let under1 = 0;
@@ -893,17 +1155,18 @@ export const ModernPipsDashboard = ({
       { label: '1.5 - 2.5 R', pct: Number(((r15to25 / total) * 100).toFixed(1)), color: '#00f59b', count: r15to25 },
       { label: '> 2.5 R', pct: Number(((over25 / total) * 100).toFixed(1)), color: '#8c52ff', count: over25 }
     ];
-  }, [allTrades]);
+  }, [breakdowns, allTrades]);
 
-  // 7. DYNAMIC RECENT TRADES (Sorted descending)
+  // 7. DYNAMIC RECENT TRADES (Sorted descending, canonical side & outcome)
   const recentTradesList = useMemo(() => {
     const list = recentTrades && recentTrades.length > 0 ? recentTrades : allTrades.slice(0, 6);
     return list.map(t => {
-      const isWin = t.result === 'WIN';
-      const isLoss = t.result === 'LOSS';
-      const bias = String(t.bias || '').toLowerCase();
-      const type = bias === 'bearish' || bias === 'sell' ? 'Sell' : 'Buy';
-      const pipsVal = Number(t.pips || 0);
+      const normRes = normalizeTradeResult(t);
+      const isWin = normRes === 'WIN';
+      const isLoss = normRes === 'LOSS';
+      const type = getTradeDisplaySide(t);
+      const pipsVal = getTradePips(t);
+      const rVal = getTradeR(t);
 
       const pnlVal = getTradeTakeProfitUSD(t);
       const pnlUSD = format(pnlVal, { showSign: true, decimals: 2 });
@@ -914,9 +1177,9 @@ export const ModernPipsDashboard = ({
         asset: t.instrument || 'EURUSD',
         type,
         entry: t.levelTraded || 'Market',
-        exit: t.result || 'BE',
+        exit: normRes,
         pips: `${pipsVal >= 0 ? '+' : ''}${pipsVal.toFixed(1)} Pips`,
-        pnl: `${t.rResult >= 0 ? '+' : ''}${(t.rResult || 0).toFixed(1)}R`,
+        pnl: `${rVal >= 0 ? '+' : ''}${rVal.toFixed(1)}R`,
         pnlUSD,
         pnlVal,
         rr: t.rr ? `${t.rr.toFixed(1)}` : '1.5',
@@ -924,9 +1187,9 @@ export const ModernPipsDashboard = ({
         isLoss
       };
     });
-  }, [recentTrades, allTrades]);
+  }, [recentTrades, allTrades, format]);
 
-  // 8. DYNAMIC DAILY CALENDAR DAYS FOR SELECTED MONTH (Mathematically aligned with real-world calendar)
+  // 8. DYNAMIC DAILY CALENDAR DAYS FOR SELECTED MONTH (Full-history server aggregation + local fallback)
   const calendarDays = useMemo(() => {
     const [monthName, yearStr] = selectedMonth.split(' ');
     const mIdx = MONTH_NAMES.indexOf(monthName);
@@ -936,78 +1199,82 @@ export const ModernPipsDashboard = ({
 
     const mPrefix = `${yearNum}-${String(safeMonthIdx + 1).padStart(2, '0')}`;
 
-    // Day of week of the 1st of this month (0 = Sun, 1 = Mon, ..., 6 = Sat)
-    // Week permanently starts on Monday: Mon = 0 pad, Tue = 1 pad, ..., Sun = 6 pad
     const firstDayDate = new Date(yearNum, safeMonthIdx, 1);
     const firstDayJs = firstDayDate.getDay();
     const leadingPadCount = (firstDayJs + 6) % 7;
 
-    // Previous month info to render trailing dates
     const prevMonthDaysCount = new Date(yearNum, safeMonthIdx, 0).getDate();
     const prevMonthNum = safeMonthIdx === 0 ? 12 : safeMonthIdx;
     const prevYearNum = safeMonthIdx === 0 ? yearNum - 1 : yearNum;
     const prevPrefix = `${prevYearNum}-${String(prevMonthNum).padStart(2, '0')}`;
 
+    const resolveDayCellMetrics = (dateKey) => {
+      if (calendarApiDays) {
+        const entry = calendarApiDays[dateKey];
+        if (!entry || entry.tradesCount === 0) {
+          return { status: 'none', pips: 0, dayProfit: 0, profitText: null, tradesCount: 0 };
+        }
+        const dayProfit = Number(entry.profitUSD || 0);
+        const pips = Number(entry.pips || 0);
+        let status = 'be';
+        if (dayProfit > 0 || (dayProfit === 0 && pips > 0)) status = 'win';
+        else if (dayProfit < 0 || (dayProfit === 0 && pips < 0)) status = 'loss';
+        return {
+          status,
+          pips,
+          dayProfit,
+          profitText: formatCompact(dayProfit),
+          tradesCount: entry.tradesCount
+        };
+      }
+
+      const dayTrades = allTrades.filter(t => t.date === dateKey && isCompletedTrade(t));
+      if (dayTrades.length === 0) {
+        return { status: 'none', pips: 0, dayProfit: 0, profitText: null, tradesCount: 0 };
+      }
+      const pips = dayTrades.reduce((sum, t) => sum + getTradePips(t), 0);
+      const dayProfit = dayTrades.reduce((sum, t) => sum + getTradeTakeProfitUSD(t), 0);
+      let status = 'be';
+      if (dayProfit > 0 || (dayProfit === 0 && pips > 0)) status = 'win';
+      else if (dayProfit < 0 || (dayProfit === 0 && pips < 0)) status = 'loss';
+      return {
+        status,
+        pips,
+        dayProfit,
+        profitText: formatCompact(dayProfit),
+        tradesCount: dayTrades.length
+      };
+    };
+
     const days = [];
 
-    // 1. Add leading padding cells from previous month
+    // 1. Leading padding cells from previous month
     for (let p = leadingPadCount - 1; p >= 0; p--) {
       const prevDayNum = prevMonthDaysCount - p;
       const prevDayStr = String(prevDayNum).padStart(2, '0');
       const prevDateKey = `${prevPrefix}-${prevDayStr}`;
-      const dayTrades = allTrades.filter(t => t.date === prevDateKey);
-
-      let status = 'none';
-      let pips = 0;
-      let dayProfit = 0;
-      let profitText = null;
-
-      if (dayTrades.length > 0) {
-        pips = dayTrades.reduce((sum, t) => sum + (Number(t.pips) || 0), 0);
-        dayProfit = dayTrades.reduce((sum, t) => sum + getTradeTakeProfitUSD(t), 0);
-        if (dayProfit > 0 || (dayProfit === 0 && pips > 0)) status = 'win';
-        else if (dayProfit < 0 || (dayProfit === 0 && pips < 0)) status = 'loss';
-        else status = 'be';
-        profitText = formatCompact(dayProfit);
-      }
+      const metrics = resolveDayCellMetrics(prevDateKey);
 
       days.push({
         id: `prev-${prevDateKey}`,
         day: prevDayNum,
         isOtherMonth: true,
         dateKey: prevDateKey,
-        status: status === 'none' ? 'none other-month' : `${status} other-month`,
-        pips: `${pips >= 0 ? '+' : ''}${Math.round(pips)}`,
-        profitUSD: dayProfit,
-        profitText,
-        tradesCount: dayTrades.length
+        status: metrics.status === 'none' ? 'none other-month' : `${metrics.status} other-month`,
+        pips: `${metrics.pips >= 0 ? '+' : ''}${Math.round(metrics.pips)}`,
+        profitUSD: metrics.dayProfit,
+        profitText: metrics.profitText,
+        tradesCount: metrics.tradesCount
       });
     }
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = getLocalTodayDateString();
 
-    // 2. Add actual days of current month
+    // 2. Actual days of current month
     for (let day = 1; day <= daysInMonth; day++) {
       const dayStr = String(day).padStart(2, '0');
       const dateKey = `${mPrefix}-${dayStr}`;
-      const dayTrades = allTrades.filter(t => t.date === dateKey);
-
-      let status = 'none';
-      let pips = 0;
-      let dayProfit = 0;
-      let profitText = null;
-
-      if (dayTrades.length > 0) {
-        pips = dayTrades.reduce((sum, t) => sum + (Number(t.pips) || 0), 0);
-        dayProfit = dayTrades.reduce((sum, t) => sum + getTradeTakeProfitUSD(t), 0);
-
-        if (dayProfit > 0 || (dayProfit === 0 && pips > 0)) status = 'win';
-        else if (dayProfit < 0 || (dayProfit === 0 && pips < 0)) status = 'loss';
-        else status = 'be';
-
-        profitText = formatCompact(dayProfit);
-      }
-
+      const metrics = resolveDayCellMetrics(dateKey);
       const isToday = dateKey === todayStr;
 
       days.push({
@@ -1016,15 +1283,15 @@ export const ModernPipsDashboard = ({
         isOtherMonth: false,
         isToday,
         dateKey,
-        status: isToday ? `${status} is-today` : status,
-        pips: `${pips >= 0 ? '+' : ''}${Math.round(pips)}`,
-        profitUSD: dayProfit,
-        profitText,
-        tradesCount: dayTrades.length
+        status: isToday ? `${metrics.status} is-today` : metrics.status,
+        pips: `${metrics.pips >= 0 ? '+' : ''}${Math.round(metrics.pips)}`,
+        profitUSD: metrics.dayProfit,
+        profitText: metrics.profitText,
+        tradesCount: metrics.tradesCount
       });
     }
 
-    // 3. Complete the grid to full 7-day rows (35 or 42 cells)
+    // 3. Complete grid to full 7-day rows (35 or 42 cells)
     const totalCurrentCells = days.length;
     const remainingInRow = (7 - (totalCurrentCells % 7)) % 7;
     const targetTotal = (totalCurrentCells + remainingInRow <= 35) ? 35 : (totalCurrentCells + remainingInRow <= 42 ? 42 : totalCurrentCells + remainingInRow);
@@ -1037,42 +1304,52 @@ export const ModernPipsDashboard = ({
     for (let nextDay = 1; nextDay <= trailingCount; nextDay++) {
       const nextDayStr = String(nextDay).padStart(2, '0');
       const nextDateKey = `${nextPrefix}-${nextDayStr}`;
-      const dayTrades = allTrades.filter(t => t.date === nextDateKey);
-
-      let status = 'none';
-      let pips = 0;
-      let dayProfit = 0;
-      let profitText = null;
-
-      if (dayTrades.length > 0) {
-        pips = dayTrades.reduce((sum, t) => sum + (Number(t.pips) || 0), 0);
-        dayProfit = dayTrades.reduce((sum, t) => sum + getTradeTakeProfitUSD(t), 0);
-        if (dayProfit > 0 || (dayProfit === 0 && pips > 0)) status = 'win';
-        else if (dayProfit < 0 || (dayProfit === 0 && pips < 0)) status = 'loss';
-        else status = 'be';
-        profitText = formatCompact(dayProfit);
-      }
+      const metrics = resolveDayCellMetrics(nextDateKey);
 
       days.push({
         id: `next-${nextDateKey}`,
         day: nextDay,
         isOtherMonth: true,
         dateKey: nextDateKey,
-        status: status === 'none' ? 'none other-month' : `${status} other-month`,
-        pips: `${pips >= 0 ? '+' : ''}${Math.round(pips)}`,
-        profitUSD: dayProfit,
-        profitText,
-        tradesCount: dayTrades.length
+        status: metrics.status === 'none' ? 'none other-month' : `${metrics.status} other-month`,
+        pips: `${metrics.pips >= 0 ? '+' : ''}${Math.round(metrics.pips)}`,
+        profitUSD: metrics.dayProfit,
+        profitText: metrics.profitText,
+        tradesCount: metrics.tradesCount
       });
     }
 
     return days;
-  }, [allTrades, selectedMonth]);
+  }, [calendarApiDays, allTrades, selectedMonth, formatCompact]);
 
-  // 9. DYNAMIC KEY METRICS (Avg Win, Avg Loss, Largest Win, Largest Loss in P&L $ and Pips)
+  // 9. DYNAMIC KEY METRICS (Avg Win, Avg Loss, Largest Win, Largest Loss in P&L $ and Pips across all history)
   const keyMetrics = useMemo(() => {
-    const winPips = winningTrades.map(t => Number(t.pips || 0));
-    const lossPips = losingTrades.map(t => Number(t.pips || 0));
+    const fmtCurrVal = (num) => {
+      return format(num, { showSign: true, decimals: currency === 'JPY' ? 0 : 2 });
+    };
+
+    if (stats && stats.totalTrades !== undefined) {
+      const wCount = Number(stats.winningTrades || 0);
+      const lCount = Number(stats.losingTrades || 0);
+      const avgWinPipsVal = (wCount > 0 ? Number(stats.pipsGain || 0) / wCount : 0).toFixed(1);
+      const avgLossPipsVal = (lCount > 0 ? -(Number(stats.loosePips || 0) / lCount) : 0).toFixed(1);
+      const largestWinPipsVal = Number(stats.largestWinPips || 0).toFixed(1);
+      const largestLossPipsVal = Number(stats.largestLossPips || 0).toFixed(1);
+
+      return {
+        avgWin: `+${avgWinPipsVal} Pips`,
+        avgWinUSD: fmtCurrVal(Number(stats.avgWinUSD || 0)),
+        avgLoss: `${avgLossPipsVal} Pips`,
+        avgLossUSD: fmtCurrVal(Number(stats.avgLossUSD || 0)),
+        largestWin: `+${largestWinPipsVal} Pips`,
+        largestWinUSD: fmtCurrVal(Number(stats.bestTradeUSD || 0)),
+        largestLoss: `${largestLossPipsVal} Pips`,
+        largestLossUSD: fmtCurrVal(Number(stats.worstTradeUSD || 0))
+      };
+    }
+
+    const winPips = winningTrades.map(t => Math.abs(getTradePips(t)));
+    const lossPips = losingTrades.map(t => -Math.abs(getTradePips(t)));
 
     const winProfits = winningTrades.map(t => getTradeTakeProfitUSD(t));
     const lossProfits = losingTrades.map(t => getTradeTakeProfitUSD(t));
@@ -1088,7 +1365,6 @@ export const ModernPipsDashboard = ({
     const largestWinPips = winPips.length > 0 ? Math.max(...winPips).toFixed(1) : '0.0';
     const largestLossPips = lossPips.length > 0 ? Math.min(...lossPips).toFixed(1) : '0.0';
 
-    // USD P&L Calculations
     const avgWinUSDVal = winProfits.length > 0
       ? (winProfits.reduce((s, p) => s + p, 0) / winProfits.length)
       : 0;
@@ -1100,10 +1376,6 @@ export const ModernPipsDashboard = ({
     const largestWinUSDVal = winProfits.length > 0 ? Math.max(...winProfits) : 0;
     const largestLossUSDVal = lossProfits.length > 0 ? Math.min(...lossProfits) : 0;
 
-    const fmtCurrVal = (num) => {
-      return format(num, { showSign: true, decimals: currency === 'JPY' ? 0 : 2 });
-    };
-
     return {
       avgWin: `+${avgWinPips} Pips`,
       avgWinUSD: fmtCurrVal(avgWinUSDVal),
@@ -1114,7 +1386,7 @@ export const ModernPipsDashboard = ({
       largestLoss: `${largestLossPips} Pips`,
       largestLossUSD: fmtCurrVal(largestLossUSDVal)
     };
-  }, [winningTrades, losingTrades, format, currency]);
+  }, [stats, winningTrades, losingTrades, format, currency]);
 
   // Donut SVG generator helper
   const createDonutArcs = (items, total, radius = 52, strokeWidth = 18) => {

@@ -1,10 +1,11 @@
 const crypto = require('crypto');
 const MT5Account = require('../models/MT5Account');
+const { errorHandler } = require('./errorHandler');
 
 // Replay attack prevention: in-memory cache with 60s TTL
 const nonceCache = new Map();
 
-setInterval(() => {
+const nonceCleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [nonce, expiresAt] of nonceCache.entries()) {
     if (now > expiresAt) {
@@ -12,6 +13,7 @@ setInterval(() => {
     }
   }
 }, 30000);
+if (nonceCleanupTimer.unref) nonceCleanupTimer.unref();
 
 /**
  * Validates outbound HMAC-SHA256 signature from Python MT5 Connector
@@ -66,7 +68,9 @@ const verifyMT5Hmac = async (req, res, next) => {
 
   try {
     // 4. Retrieve Account & Secret Hash
-    const account = await MT5Account.findOne({ apiKeyId, isActive: true }).select('+apiKeyHash');
+    const account = await MT5Account.findOne({ apiKeyId, isActive: true })
+      .select('+apiKeyHash')
+      .maxTimeMS(5000);
 
     if (!account || !account.apiKeyHash) {
       return res.status(401).json({
@@ -116,11 +120,10 @@ const verifyMT5Hmac = async (req, res, next) => {
     req.user = { _id: account.userId };
     next();
   } catch (err) {
-    console.error('HMAC verification error:', err);
-    return res.status(500).json({
-      success: false,
-      message: 'Internal error during connector signature verification'
-    });
+    if (typeof next === 'function') {
+      return next(err);
+    }
+    return errorHandler(err, req, res, () => {});
   }
 };
 

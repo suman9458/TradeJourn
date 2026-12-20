@@ -37,7 +37,7 @@ import authHeroImg2 from '../assets/auth-trading-hero-2.jpg';
 import authHeroImg3 from '../assets/auth-trading-hero-3.jpg';
 
 export const AuthPage = ({ onDemoAccess, theme: propTheme, onToggleTheme: propToggleTheme }) => {
-  const { login, register, demoLogin } = useAuth();
+  const { login, register, demoLogin, authNotice, clearAuthNotice } = useAuth();
 
   const [localTheme, setLocalTheme] = useState(() => {
     return propTheme || localStorage.getItem('tradejourn_theme') || 'dark';
@@ -560,14 +560,14 @@ export const AuthPage = ({ onDemoAccess, theme: propTheme, onToggleTheme: propTo
               <button
                 type="button"
                 className={`mode-toggle-btn ${mode === 'register' ? 'active' : ''}`}
-                onClick={() => { setMode('register'); setError(''); }}
+                onClick={() => { setMode('register'); setError(''); clearAuthNotice?.(); }}
               >
                 Sign Up
               </button>
               <button
                 type="button"
                 className={`mode-toggle-btn ${mode === 'login' ? 'active' : ''}`}
-                onClick={() => { setMode('login'); setError(''); }}
+                onClick={() => { setMode('login'); setError(''); clearAuthNotice?.(); }}
               >
                 Log In
               </button>
@@ -597,10 +597,10 @@ export const AuthPage = ({ onDemoAccess, theme: propTheme, onToggleTheme: propTo
           </div>
 
           {/* Error Banner */}
-          {error && (
+          {(error || authNotice) && (
             <div className="auth-alert-error" role="alert">
               <AlertTriangle size={16} />
-              <span>{error}</span>
+              <span>{error || authNotice}</span>
             </div>
           )}
 

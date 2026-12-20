@@ -1,4 +1,6 @@
 const crypto = require('crypto');
+const { AppError } = require('../middleware/errorHandler');
+const { logEvent } = require('../utils/logger');
 
 // Mask destination for privacy (e.g. su***@tradejourn.com or +1***1234)
 const maskDestination = (dest) => {
@@ -43,21 +45,27 @@ const sendOtp = async ({ destination, otp, userName = 'Trader', preferredChannel
   const smtpPass = process.env.SMTP_PASS;
   const hasSmtp = Boolean(smtpHost && smtpUser && smtpPass);
 
+  let deliveryError = null;
+
   // Live Twilio SMS Delivery
   if (channel === 'sms' && hasTwilio) {
     try {
       const twilio = require('twilio');
-      const client = twilio(twilioSid, twilioAuth);
+      const client = twilio(twilioSid, twilioAuth, { timeout: 8000 });
       await client.messages.create({
         body: `TradeJourn security code: ${otp}. Valid for 10 minutes. Do not share this code with anyone.`,
         from: twilioPhone,
         to: destination
       });
-      console.log(`[OTP] Sent SMS via Twilio to ${maskDestination(destination)}`);
+      logEvent('info', 'OTP_SMS_SENT', { maskedDestination: maskDestination(destination) });
       return { delivered: true, channel: 'sms', maskedDestination: maskDestination(destination) };
     } catch (err) {
-      console.error('[OTP] Twilio SMS sending failed:', err.message);
-      // Fall through to dev fallback
+      deliveryError = err;
+      logEvent('error', 'OTP_SMS_FAILED', {
+        maskedDestination: maskDestination(destination),
+        error: err
+      });
+      // Fall through to dev fallback when not in production
     }
   }
 
@@ -69,6 +77,9 @@ const sendOtp = async ({ destination, otp, userName = 'Trader', preferredChannel
         host: smtpHost,
         port: Number(process.env.SMTP_PORT) || 587,
         secure: process.env.SMTP_SECURE === 'true',
+        connectionTimeout: 8000,
+        greetingTimeout: 8000,
+        socketTimeout: 10000,
         auth: {
           user: smtpUser,
           pass: smtpPass
@@ -102,12 +113,30 @@ const sendOtp = async ({ destination, otp, userName = 'Trader', preferredChannel
       };
 
       await transporter.sendMail(mailOptions);
-      console.log(`[OTP] Sent Email via SMTP to ${maskDestination(destination)}`);
+      logEvent('info', 'OTP_EMAIL_SENT', { maskedDestination: maskDestination(destination) });
       return { delivered: true, channel: 'email', maskedDestination: maskDestination(destination) };
     } catch (err) {
-      console.error('[OTP] SMTP Email sending failed:', err.message);
-      // Fall through to dev fallback
+      deliveryError = err;
+      logEvent('error', 'OTP_EMAIL_FAILED', {
+        maskedDestination: maskDestination(destination),
+        error: err
+      });
+      // Fall through to dev fallback when not in production
     }
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    logEvent('error', 'OTP_DELIVERY_UNAVAILABLE_PROD', {
+      channel,
+      maskedDestination: maskDestination(destination),
+      configured: channel === 'sms' ? hasTwilio : hasSmtp,
+      error: deliveryError
+    });
+    throw new AppError(
+      'Verification code delivery is temporarily unavailable. Please try again shortly.',
+      503,
+      'OTP_SERVICE_UNAVAILABLE'
+    );
   }
 
   // SEC-09: Never print unmasked OTP codes in production logs

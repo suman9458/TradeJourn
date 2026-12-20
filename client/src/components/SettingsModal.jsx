@@ -53,8 +53,8 @@ export const SettingsModal = ({ isOpen, onClose }) => {
       setRiskPerTrade(user.settings?.riskPerTrade ?? 1);
       setDefaultInstrument(user.settings?.defaultInstrument || 'EURUSD');
       setAiProvider(user.settings?.aiProvider || 'gemini');
-      setGeminiApiKey(user.settings?.geminiApiKey || '');
-      setAiApiKey(user.settings?.aiApiKey || '');
+      setGeminiApiKey('');
+      setAiApiKey('');
       setAiModel(user.settings?.aiModel || 'gemini-3.8-flash');
       setErrorMsg('');
       setPhotoSuccess(false);
@@ -173,8 +173,12 @@ export const SettingsModal = ({ isOpen, onClose }) => {
 
       if (isAdmin) {
         updatedSettings.aiProvider = aiProvider;
-        updatedSettings.geminiApiKey = geminiApiKey;
-        updatedSettings.aiApiKey = aiApiKey;
+        if (geminiApiKey.trim()) {
+          updatedSettings.geminiApiKey = geminiApiKey.trim();
+        }
+        if (aiApiKey.trim()) {
+          updatedSettings.aiApiKey = aiApiKey.trim();
+        }
       }
 
       const updatePayload = {
@@ -198,6 +202,8 @@ export const SettingsModal = ({ isOpen, onClose }) => {
       }
 
       const updatedUser = await updateUserSettings(updatePayload);
+      setGeminiApiKey('');
+      setAiApiKey('');
       setSecurityPin(updatedUser?.hasSecurityPin || user?.hasSecurityPin ? '••••' : '');
       if (updatedUser?.hasSecurityPin || updatePayload.securityPin) {
         const userKey = user?._id || user?.id || user?.userId || 'current_user';
@@ -652,10 +658,22 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                   </div>
 
                   <label>
-                    <span>{aiProvider === 'gemini' ? 'Google Gemini API Key (Global Admin Key)' : 'OpenAI API Key (Global Admin Key)'}</span>
+                    <span>
+                      {aiProvider === 'gemini' ? 'Google Gemini API Key (Global Admin Key)' : 'OpenAI API Key (Global Admin Key)'}
+                      {((aiProvider === 'gemini' && user?.settings?.hasGeminiApiKey) || (aiProvider === 'openai' && user?.settings?.hasAiApiKey)) && (
+                        <span style={{ marginLeft: '8px', color: 'var(--profit)', fontWeight: 700, fontSize: '0.74rem' }}>
+                          Saved ({aiProvider === 'gemini' ? user.settings.geminiKeyMask : user.settings.aiKeyMask})
+                        </span>
+                      )}
+                    </span>
                     <input
                       type="password"
-                      placeholder={aiProvider === 'gemini' ? 'AIzaSy... (Paste free Gemini key)' : 'sk-proj-...'}
+                      autoComplete="new-password"
+                      placeholder={
+                        aiProvider === 'gemini'
+                          ? (user?.settings?.hasGeminiApiKey ? 'Configured on server — enter a new key to replace' : 'AIzaSy... (Paste free Gemini key)')
+                          : (user?.settings?.hasAiApiKey ? 'Configured on server — enter a new key to replace' : 'sk-proj-...')
+                      }
                       value={aiProvider === 'gemini' ? geminiApiKey : aiApiKey}
                       onChange={e => aiProvider === 'gemini' ? setGeminiApiKey(e.target.value) : setAiApiKey(e.target.value)}
                     />

@@ -1,14 +1,166 @@
 const mongoose = require('mongoose');
 const Trade = require('../models/Trade');
+const {
+  normalizeDirection,
+  normalizeTradeResult,
+  isCompletedResult,
+  getEffectiveR,
+  getEffectivePips,
+  getEffectiveProfitUSD,
+  getReferenceDateWindow
+} = require('../utils/tradeClassification');
 
-// Helper to compute consecutive streaks
+const toObjectId = (id) => (
+  mongoose.Types.ObjectId.isValid(id) ? new mongoose.Types.ObjectId(String(id)) : id
+);
+
+/**
+ * Shared MongoDB aggregation pipeline stages computing canonical result,
+ * signed USD profit, signed pips, R-multiple, and direction inside MongoDB
+ * so large ledgers (10k–100k+ trades) aggregate cleanly without transferring full docs.
+ */
+const buildNormalizedMatchAndProjectStages = (ownerId) => [
+  { $match: { userId: ownerId } },
+  {
+    $addFields: {
+      normResult: {
+        $let: {
+          vars: { r: { $toUpper: { $trim: { input: { $ifNull: ['$result', ''] } } } } },
+          in: {
+            $switch: {
+              branches: [
+                { case: { $in: ['$$r', ['WIN', 'W', 'PROFIT']] }, then: 'WIN' },
+                { case: { $in: ['$$r', ['LOSS', 'L']] }, then: 'LOSS' },
+                { case: { $in: ['$$r', ['BE', 'BREAKEVEN', 'BREAK-EVEN', 'BREAK EVEN']] }, then: 'BE' },
+                { case: { $eq: ['$$r', 'PENDING'] }, then: 'PENDING' },
+                { case: { $eq: ['$$r', 'DRAFT'] }, then: 'DRAFT' }
+              ],
+              default: 'UNKNOWN'
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    $addFields: {
+      effPips: {
+        $let: {
+          vars: { rawPips: { $ifNull: ['$pips', 0] } },
+          in: {
+            $switch: {
+              branches: [
+                { case: { $eq: ['$normResult', 'WIN'] }, then: { $abs: '$$rawPips' } },
+                { case: { $eq: ['$normResult', 'LOSS'] }, then: { $multiply: [-1, { $abs: '$$rawPips' }] } }
+              ],
+              default: 0
+            }
+          }
+        }
+      },
+      effR: {
+        $switch: {
+          branches: [
+            {
+              case: { $eq: ['$normResult', 'WIN'] },
+              then: {
+                $cond: [
+                  { $gt: [{ $ifNull: ['$rResult', 0] }, 0] },
+                  { $abs: '$rResult' },
+                  { $abs: { $ifNull: ['$rr', 0] } }
+                ]
+              }
+            },
+            {
+              case: { $eq: ['$normResult', 'LOSS'] },
+              then: {
+                $cond: [
+                  { $ne: [{ $ifNull: ['$rResult', 0] }, 0] },
+                  { $multiply: [-1, { $abs: '$rResult' }] },
+                  -1
+                ]
+              }
+            }
+          ],
+          default: 0
+        }
+      },
+      effDir: {
+        $let: {
+          vars: { d: { $toLower: { $trim: { input: { $ifNull: ['$direction', ''] } } } } },
+          in: {
+            $cond: [
+              { $in: ['$$d', ['sell', 'short']] },
+              'Sell',
+              {
+                $cond: [
+                  { $in: ['$$d', ['buy', 'long']] },
+                  'Buy',
+                  { $cond: [{ $eq: ['$bias', 'Bearish'] }, 'Sell', 'Buy'] }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    $addFields: {
+      effProfitUSD: {
+        $let: {
+          vars: {
+            rawTp: {
+              $cond: [
+                { $ne: [{ $ifNull: ['$takeProfit', 0] }, 0] },
+                '$takeProfit',
+                { $ifNull: ['$takeProfitUSD', 0] }
+              ]
+            }
+          },
+          in: {
+            $cond: [
+              { $not: [{ $in: ['$normResult', ['WIN', 'LOSS']] }] },
+              0,
+              {
+                $let: {
+                  vars: {
+                    mag: {
+                      $cond: [
+                        { $ne: ['$$rawTp', 0] },
+                        { $abs: '$$rawTp' },
+                        {
+                          $cond: [
+                            { $ne: ['$effPips', 0] },
+                            { $abs: '$effPips' },
+                            { $abs: { $multiply: ['$effR', 100] } }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  in: { $cond: [{ $eq: ['$normResult', 'WIN'] }, '$$mag', { $multiply: [-1, '$$mag'] }] }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+];
+
+// Helper to compute consecutive streaks across completed trades
 const computeStreaks = (trades) => {
   if (!trades.length) {
     return { currentWinStreak: 0, currentLossStreak: 0, maxWinStreak: 0, maxLossStreak: 0 };
   }
 
-  // Sort chronological
-  const sorted = [...trades].sort((a, b) => new Date(`${a.date}T${a.time || '00:00'}`) - new Date(`${b.date}T${b.time || '00:00'}`));
+  const sorted = [...trades].sort((a, b) => {
+    const cmpDate = String(a.date || '').localeCompare(String(b.date || ''));
+    if (cmpDate !== 0) return cmpDate;
+    return String(a.time || '00:00').localeCompare(String(b.time || '00:00'));
+  });
 
   let maxWin = 0;
   let maxLoss = 0;
@@ -16,36 +168,31 @@ const computeStreaks = (trades) => {
   let currentLoss = 0;
 
   for (const t of sorted) {
-    if (t.result === 'WIN') {
+    const res = normalizeTradeResult(t);
+    if (res === 'WIN') {
       currentWin += 1;
       currentLoss = 0;
       if (currentWin > maxWin) maxWin = currentWin;
-    } else if (t.result === 'LOSS') {
+    } else if (res === 'LOSS') {
       currentLoss += 1;
       currentWin = 0;
       if (currentLoss > maxLoss) maxLoss = currentLoss;
     } else {
+      // BE resets active winning/losing streak cleanly without counting as win or loss
       currentWin = 0;
       currentLoss = 0;
     }
   }
 
-  // Streaks at the very end
   let lastWinStreak = 0;
   let lastLossStreak = 0;
   for (let i = sorted.length - 1; i >= 0; i--) {
-    if (sorted[i].result === 'WIN') {
-      lastWinStreak++;
-    } else {
-      break;
-    }
+    if (normalizeTradeResult(sorted[i]) === 'WIN') lastWinStreak++;
+    else break;
   }
   for (let i = sorted.length - 1; i >= 0; i--) {
-    if (sorted[i].result === 'LOSS') {
-      lastLossStreak++;
-    } else {
-      break;
-    }
+    if (normalizeTradeResult(sorted[i]) === 'LOSS') lastLossStreak++;
+    else break;
   }
 
   return {
@@ -56,33 +203,46 @@ const computeStreaks = (trades) => {
   };
 };
 
-// @desc    Get comprehensive KPI statistics & dashboard summary
+// @desc    Get comprehensive KPI statistics & dashboard summary across ALL user trades
 // @route   GET /api/analytics/kpis
 // @access  Private
 const getKPIs = async (req, res, next) => {
   try {
     const userId = req.user._id;
 
-    // Fetch all user trades with only required projection fields for performance
-    const trades = await Trade.find({ userId })
-      .select('date time result rr rResult pips takeProfit takeProfitUSD setupRating session emotion reasonEarlyExit earlyExitFlag emotionalTradeFlag disciplineScore direction bias')
+    const allDocs = await Trade.find({ userId })
+      .select('date time result rr rResult pips takeProfit takeProfitUSD setupRating session emotion confirmation reasonEarlyExit earlyExitFlag emotionalTradeFlag disciplineScore direction bias')
       .lean();
 
-    const totalTrades = trades.length;
+    const completedTrades = allDocs.filter((t) => isCompletedResult(t));
+    const pendingOrUnknownTrades = allDocs.length - completedTrades.length;
+    const totalTrades = completedTrades.length;
+
     if (totalTrades === 0) {
       return res.json({
         success: true,
         stats: {
           totalTrades: 0,
+          pendingOrUnknownTrades,
           winningTrades: 0,
           losingTrades: 0,
           breakEvenTrades: 0,
           winRate: 0,
+          winRateExcludingBE: 0,
           lossRate: 0,
           totalR: 0,
           avgR: 0,
+          avgRR: 0,
+          totalProfit: 0,
+          avgProfit: 0,
           avgWin: 0,
           avgLoss: 0,
+          avgWinUSD: 0,
+          avgLossUSD: 0,
+          bestTradeUSD: 0,
+          worstTradeUSD: 0,
+          largestWinPips: 0,
+          largestLossPips: 0,
           profitFactor: 0,
           totalPips: 0,
           pipsGain: 0,
@@ -98,110 +258,114 @@ const getKPIs = async (req, res, next) => {
           earlyExitCount: 0,
           emotionalTradeCount: 0,
           disciplineScoreAverage: 0,
+          noSetupCount: 0,
+          confirmedCount: 0,
+          lowEmotionCount: 0,
+          emotionCounts: {},
           bestSetup: 'None',
           bestSession: 'None'
         }
       });
     }
 
-    const winningTrades = trades.filter(t => t.result === 'WIN');
-    const losingTrades = trades.filter(t => t.result === 'LOSS');
-    const breakEvenTrades = trades.filter(t => t.result === 'BE');
+    const winningTrades = completedTrades.filter((t) => normalizeTradeResult(t) === 'WIN');
+    const losingTrades = completedTrades.filter((t) => normalizeTradeResult(t) === 'LOSS');
+    const breakEvenTrades = completedTrades.filter((t) => normalizeTradeResult(t) === 'BE');
 
-    const totalR = trades.reduce((sum, t) => sum + (t.rResult || 0), 0);
+    const totalR = completedTrades.reduce((sum, t) => sum + getEffectiveR(t), 0);
     const avgR = totalR / totalTrades;
-    const totalPipsGain = winningTrades.reduce((sum, t) => sum + Math.abs(t.pips || 0), 0);
-    const totalLoosePips = losingTrades.reduce((sum, t) => sum + Math.abs(t.pips || 0), 0);
+
+    const rrTrades = completedTrades.filter((t) => {
+      const val = Number(t.rr !== undefined && t.rr !== null ? t.rr : getEffectiveR(t));
+      return !Number.isNaN(val) && val > 0;
+    });
+    const avgRR = rrTrades.length
+      ? rrTrades.reduce((sum, t) => sum + Number(t.rr !== undefined && t.rr !== null ? t.rr : getEffectiveR(t)), 0) / rrTrades.length
+      : 0;
+
+    // BE contributes 0 pips and does not inflate gains or losses
+    const totalPipsGain = winningTrades.reduce((sum, t) => sum + Math.abs(getEffectivePips(t)), 0);
+    const totalLoosePips = losingTrades.reduce((sum, t) => sum + Math.abs(getEffectivePips(t)), 0);
     const totalPips = totalPipsGain - totalLoosePips;
     const avgPips = totalTrades ? totalPips / totalTrades : 0;
 
-    const totalWinR = winningTrades.reduce((sum, t) => sum + (t.rResult || 0), 0);
-    const totalLossR = Math.abs(losingTrades.reduce((sum, t) => sum + (t.rResult || 0), 0));
+    // Profit Factor excludes BE (sum of winning R / sum of |losing R|)
+    const totalWinR = winningTrades.reduce((sum, t) => sum + getEffectiveR(t), 0);
+    const totalLossR = Math.abs(losingTrades.reduce((sum, t) => sum + getEffectiveR(t), 0));
 
     const avgWin = winningTrades.length ? totalWinR / winningTrades.length : 0;
     const avgLoss = losingTrades.length ? -totalLossR / losingTrades.length : 0;
     const profitFactor = totalLossR > 0 ? totalWinR / totalLossR : totalWinR > 0 ? 99.99 : 0;
 
-    const bestTrade = Math.max(...trades.map(t => t.rResult || 0));
-    const worstTrade = Math.min(...trades.map(t => t.rResult || 0));
+    const effectiveRs = completedTrades.map((t) => getEffectiveR(t));
+    const bestTrade = effectiveRs.length ? Math.max(...effectiveRs) : 0;
+    const worstTrade = effectiveRs.length ? Math.min(...effectiveRs) : 0;
 
-    const streaks = computeStreaks(trades);
+    const streaks = computeStreaks(completedTrades);
 
-    const aPlusTrades = trades.filter(t => t.setupRating === 'A+');
-    const aPlusWins = aPlusTrades.filter(t => t.result === 'WIN').length;
+    const aPlusTrades = completedTrades.filter((t) => t.setupRating === 'A+');
+    const aPlusWins = aPlusTrades.filter((t) => normalizeTradeResult(t) === 'WIN').length;
     const aPlusWinRate = aPlusTrades.length ? (aPlusWins / aPlusTrades.length) * 100 : 0;
 
-    const earlyExitCount = trades.filter(t => t.earlyExitFlag === 1).length;
-    const emotionalTradeCount = trades.filter(t => t.emotionalTradeFlag === 1).length;
-    const disciplineScoreAverage = trades.reduce((sum, t) => sum + (t.disciplineScore || 0), 0) / totalTrades;
+    const earlyExitCount = completedTrades.filter((t) => t.earlyExitFlag === 1).length;
+    const emotionalTradeCount = completedTrades.filter((t) => t.emotionalTradeFlag === 1).length;
+    const disciplineScoreAverage = completedTrades.reduce((sum, t) => sum + (t.disciplineScore || 0), 0) / totalTrades;
+    const noSetupCount = completedTrades.filter((t) => t.setupRating === 'No Setup').length;
+    const confirmedCount = completedTrades.filter((t) => t.confirmation === 'Yes').length;
+    const lowEmotionCount = completedTrades.filter((t) => t.emotionalTradeFlag === 0).length;
 
-    // Helper to extract dollar profit for each trade
-    const getTradeTakeProfitUSD = (t) => {
-      let rawTp = (t.takeProfit !== undefined && t.takeProfit !== null && t.takeProfit !== '')
-        ? Number(t.takeProfit)
-        : (t.takeProfitUSD !== undefined && t.takeProfitUSD !== null && t.takeProfitUSD !== '' ? Number(t.takeProfitUSD) : null);
-
-      if (rawTp !== null && !isNaN(rawTp) && rawTp !== 0) {
-        if (t.result === 'WIN') return Math.abs(rawTp);
-        if (t.result === 'LOSS') return rawTp < 0 ? rawTp : -rawTp;
-        if (t.result === 'BE') return 0;
-        return rawTp;
+    const emotionCounts = {};
+    for (const t of completedTrades) {
+      if (t.emotion) {
+        emotionCounts[t.emotion] = (emotionCounts[t.emotion] || 0) + 1;
       }
+    }
 
-      const pips = Number(t.pips || 0);
-      if (pips !== 0) {
-        if (t.result === 'LOSS' && pips > 0) return -pips;
-        if (t.result === 'WIN' && pips < 0) return Math.abs(pips);
-        if (t.result === 'BE') return 0;
-        return pips;
-      }
-
-      return (t.rResult || 0) * 100;
-    };
-
-    const totalProfit = trades.reduce((sum, t) => sum + getTradeTakeProfitUSD(t), 0);
+    const totalProfit = completedTrades.reduce((sum, t) => sum + getEffectiveProfitUSD(t), 0);
     const avgProfit = totalTrades ? totalProfit / totalTrades : 0;
-    const winProfitUSD = winningTrades.reduce((sum, t) => sum + getTradeTakeProfitUSD(t), 0);
-    const lossProfitUSD = losingTrades.reduce((sum, t) => sum + Math.abs(getTradeTakeProfitUSD(t)), 0);
+    const winProfitUSD = winningTrades.reduce((sum, t) => sum + getEffectiveProfitUSD(t), 0);
+    const lossProfitUSD = losingTrades.reduce((sum, t) => sum + Math.abs(getEffectiveProfitUSD(t)), 0);
     const avgWinUSD = winningTrades.length ? winProfitUSD / winningTrades.length : 0;
     const avgLossUSD = losingTrades.length ? -(lossProfitUSD / losingTrades.length) : 0;
-    const bestTradeUSD = winningTrades.length ? Math.max(...winningTrades.map(t => getTradeTakeProfitUSD(t))) : (trades.length ? Math.max(...trades.map(t => getTradeTakeProfitUSD(t))) : 0);
-    const worstTradeUSD = losingTrades.length ? Math.min(...losingTrades.map(t => getTradeTakeProfitUSD(t))) : 0;
+    const bestTradeUSD = winningTrades.length ? Math.max(...winningTrades.map((t) => getEffectiveProfitUSD(t))) : 0;
+    const worstTradeUSD = losingTrades.length ? Math.min(...losingTrades.map((t) => getEffectiveProfitUSD(t))) : 0;
+    const largestWinPips = winningTrades.length ? Math.max(...winningTrades.map((t) => Math.abs(getEffectivePips(t)))) : 0;
+    const largestLossPips = losingTrades.length ? Math.min(...losingTrades.map((t) => -Math.abs(getEffectivePips(t)))) : 0;
 
-    // Best setup and best session by total dollar Profit
     const setupProfitMap = {};
-    for (const t of trades) {
-      const pnl = getTradeTakeProfitUSD(t);
-      setupProfitMap[t.setupRating] = (setupProfitMap[t.setupRating] || 0) + pnl;
+    const sessionProfitMap = {};
+    for (const t of completedTrades) {
+      const pnl = getEffectiveProfitUSD(t);
+      if (t.setupRating) setupProfitMap[t.setupRating] = (setupProfitMap[t.setupRating] || 0) + pnl;
+      if (t.session) sessionProfitMap[t.session] = (sessionProfitMap[t.session] || 0) + pnl;
     }
     const bestSetupEntry = Object.entries(setupProfitMap).sort((a, b) => b[1] - a[1])[0];
-
-    const sessionProfitMap = {};
-    for (const t of trades) {
-      const pnl = getTradeTakeProfitUSD(t);
-      sessionProfitMap[t.session] = (sessionProfitMap[t.session] || 0) + pnl;
-    }
     const bestSessionEntry = Object.entries(sessionProfitMap).sort((a, b) => b[1] - a[1])[0];
 
     const formatPnlDisplay = (entry) => {
       if (!entry) return 'None';
-      const name = entry[0];
-      const pnl = entry[1];
+      const [name, pnl] = entry;
       const formatted = Math.abs(pnl).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
       return `${name} (${pnl >= 0 ? '+' : '-'}$${formatted})`;
     };
+
+    const decisiveCount = winningTrades.length + losingTrades.length;
 
     res.json({
       success: true,
       stats: {
         totalTrades,
+        pendingOrUnknownTrades,
         winningTrades: winningTrades.length,
         losingTrades: losingTrades.length,
         breakEvenTrades: breakEvenTrades.length,
+        // Standard Win Rate includes BE in completed denominator; winRateExcludingBE reports W/(W+L)
         winRate: (winningTrades.length / totalTrades) * 100,
+        winRateExcludingBE: decisiveCount > 0 ? (winningTrades.length / decisiveCount) * 100 : 0,
         lossRate: (losingTrades.length / totalTrades) * 100,
         totalR,
         avgR,
+        avgRR,
         totalProfit,
         avgProfit,
         avgWin,
@@ -210,6 +374,8 @@ const getKPIs = async (req, res, next) => {
         avgLossUSD,
         bestTradeUSD,
         worstTradeUSD,
+        largestWinPips,
+        largestLossPips,
         profitFactor,
         totalPips,
         pipsGain: totalPipsGain,
@@ -222,6 +388,10 @@ const getKPIs = async (req, res, next) => {
         earlyExitCount,
         emotionalTradeCount,
         disciplineScoreAverage,
+        noSetupCount,
+        confirmedCount,
+        lowEmotionCount,
+        emotionCounts,
         bestSetup: formatPnlDisplay(bestSetupEntry),
         bestSession: formatPnlDisplay(bestSessionEntry)
       }
@@ -231,190 +401,429 @@ const getKPIs = async (req, res, next) => {
   }
 };
 
-// @desc    Get breakdown analytics (Setup, Session, Bias, Emotion, Mistake)
+// @desc    Get full breakdown analytics (Setup, Session, Weekday, Bias, Emotion, Mistake, Instrument, Direction, Risk, Periods)
 // @route   GET /api/analytics/breakdowns
 // @access  Private
 const getBreakdowns = async (req, res, next) => {
   try {
-    const userId = req.user._id;
+    const ownerId = toObjectId(req.user._id);
+    const baseStages = buildNormalizedMatchAndProjectStages(ownerId);
+    const completedOnlyStage = { $match: { normResult: { $in: ['WIN', 'LOSS', 'BE'] } } };
 
-    // Aggregate Setups
-    const setups = await Trade.aggregate([
-      { $match: { userId } },
+    const refWindow = getReferenceDateWindow(req.query.todayDate);
+    const activeYear = /^\d{4}$/.test(req.query.year || '') ? req.query.year : refWindow.todayStr.slice(0, 4);
+
+    const [facetResult] = await Trade.aggregate([
+      ...baseStages,
+      completedOnlyStage,
       {
-        $group: {
-          _id: '$setupRating',
-          count: { $sum: 1 },
-          wins: { $sum: { $cond: [{ $eq: ['$result', 'WIN'] }, 1, 0] } },
-          totalR: { $sum: '$rResult' },
-          totalPips: { $sum: '$pips' }
+        $facet: {
+          setups: [
+            {
+              $group: {
+                _id: '$setupRating',
+                count: { $sum: 1 },
+                wins: { $sum: { $cond: [{ $eq: ['$normResult', 'WIN'] }, 1, 0] } },
+                totalR: { $sum: '$effR' },
+                totalPips: { $sum: '$effPips' },
+                totalProfit: { $sum: '$effProfitUSD' }
+              }
+            },
+            {
+              $project: {
+                setup: { $ifNull: ['$_id', 'Unassigned'] },
+                count: 1,
+                winRate: { $multiply: [{ $divide: ['$wins', '$count'] }, 100] },
+                avgR: { $divide: ['$totalR', '$count'] },
+                totalR: 1,
+                avgPips: { $divide: ['$totalPips', '$count'] },
+                avgProfit: { $divide: ['$totalProfit', '$count'] },
+                totalProfit: 1
+              }
+            },
+            { $sort: { winRate: -1, totalProfit: -1, count: -1 } }
+          ],
+          sessions: [
+            {
+              $group: {
+                _id: '$session',
+                count: { $sum: 1 },
+                wins: { $sum: { $cond: [{ $eq: ['$normResult', 'WIN'] }, 1, 0] } },
+                totalR: { $sum: '$effR' },
+                totalPips: { $sum: '$effPips' },
+                totalProfit: { $sum: '$effProfitUSD' }
+              }
+            },
+            {
+              $project: {
+                session: { $ifNull: ['$_id', 'Other'] },
+                count: 1,
+                winRate: { $multiply: [{ $divide: ['$wins', '$count'] }, 100] },
+                totalR: 1,
+                avgR: { $divide: ['$totalR', '$count'] },
+                avgPips: { $divide: ['$totalPips', '$count'] },
+                avgProfit: { $divide: ['$totalProfit', '$count'] },
+                totalProfit: 1
+              }
+            },
+            { $sort: { winRate: -1, totalProfit: -1, count: -1 } }
+          ],
+          biases: [
+            {
+              $group: {
+                _id: '$bias',
+                count: { $sum: 1 },
+                wins: { $sum: { $cond: [{ $eq: ['$normResult', 'WIN'] }, 1, 0] } },
+                totalR: { $sum: '$effR' },
+                totalPips: { $sum: '$effPips' },
+                totalProfit: { $sum: '$effProfitUSD' }
+              }
+            },
+            {
+              $project: {
+                bias: { $ifNull: ['$_id', 'Bullish'] },
+                count: 1,
+                winRate: { $multiply: [{ $divide: ['$wins', '$count'] }, 100] },
+                totalR: 1,
+                avgProfit: { $divide: ['$totalProfit', '$count'] },
+                totalProfit: 1
+              }
+            },
+            { $sort: { winRate: -1, totalProfit: -1, count: -1 } }
+          ],
+          emotions: [
+            {
+              $group: {
+                _id: '$emotion',
+                count: { $sum: 1 },
+                wins: { $sum: { $cond: [{ $eq: ['$normResult', 'WIN'] }, 1, 0] } },
+                totalR: { $sum: '$effR' },
+                totalProfit: { $sum: '$effProfitUSD' }
+              }
+            },
+            {
+              $project: {
+                emotion: { $ifNull: ['$_id', 'Calm'] },
+                count: 1,
+                winRate: { $multiply: [{ $divide: ['$wins', '$count'] }, 100] },
+                avgR: { $divide: ['$totalR', '$count'] },
+                totalR: 1,
+                avgProfit: { $divide: ['$totalProfit', '$count'] },
+                totalProfit: 1
+              }
+            },
+            { $sort: { winRate: -1, totalProfit: -1, count: -1 } }
+          ],
+          mistakes: [
+            { $unwind: '$mistakes' },
+            { $match: { mistakes: { $nin: ['None', '', null] } } },
+            {
+              $group: {
+                _id: '$mistakes',
+                count: { $sum: 1 },
+                wins: { $sum: { $cond: [{ $eq: ['$normResult', 'WIN'] }, 1, 0] } },
+                totalR: { $sum: '$effR' },
+                totalProfit: { $sum: '$effProfitUSD' }
+              }
+            },
+            {
+              $project: {
+                mistake: '$_id',
+                count: 1,
+                winRate: { $multiply: [{ $divide: ['$wins', '$count'] }, 100] },
+                totalR: 1,
+                avgR: { $divide: ['$totalR', '$count'] },
+                totalProfit: 1,
+                avgProfit: { $divide: ['$totalProfit', '$count'] }
+              }
+            },
+            { $sort: { totalProfit: 1, count: -1 } }
+          ],
+          instruments: [
+            {
+              $group: {
+                _id: '$instrument',
+                count: { $sum: 1 },
+                wins: { $sum: { $cond: [{ $eq: ['$normResult', 'WIN'] }, 1, 0] } },
+                totalPips: { $sum: '$effPips' },
+                totalR: { $sum: '$effR' },
+                totalProfit: { $sum: '$effProfitUSD' }
+              }
+            },
+            {
+              $project: {
+                instrument: '$_id',
+                count: 1,
+                winRate: { $multiply: [{ $divide: ['$wins', '$count'] }, 100] },
+                totalPips: 1,
+                totalR: 1,
+                totalProfit: 1
+              }
+            },
+            { $sort: { count: -1, totalProfit: -1 } }
+          ],
+          directions: [
+            {
+              $group: {
+                _id: '$effDir',
+                count: { $sum: 1 },
+                wins: { $sum: { $cond: [{ $eq: ['$normResult', 'WIN'] }, 1, 0] } },
+                losses: { $sum: { $cond: [{ $eq: ['$normResult', 'LOSS'] }, 1, 0] } },
+                totalProfit: { $sum: '$effProfitUSD' },
+                totalR: { $sum: '$effR' }
+              }
+            },
+            { $project: { direction: '$_id', count: 1, wins: 1, losses: 1, totalProfit: 1, totalR: 1 } }
+          ],
+          riskBuckets: [
+            {
+              $project: {
+                rrVal: { $cond: [{ $ne: [{ $ifNull: ['$rr', 0] }, 0] }, '$rr', { $abs: '$effR' }] }
+              }
+            },
+            {
+              $group: {
+                _id: {
+                  $switch: {
+                    branches: [
+                      { case: { $lt: ['$rrVal', 1.0] }, then: '< 1.0 R' },
+                      { case: { $lte: ['$rrVal', 1.5] }, then: '1.0 - 1.5 R' },
+                      { case: { $lte: ['$rrVal', 2.5] }, then: '1.5 - 2.5 R' }
+                    ],
+                    default: '> 2.5 R'
+                  }
+                },
+                count: { $sum: 1 }
+              }
+            }
+          ],
+          monthly: [
+            {
+              $project: {
+                yearMonth: { $substr: [{ $ifNull: ['$date', ''] }, 0, 7] },
+                effPips: 1,
+                effR: 1,
+                effProfitUSD: 1,
+                normResult: 1
+              }
+            },
+            { $match: { yearMonth: { $regex: /^\d{4}-\d{2}$/ } } },
+            {
+              $group: {
+                _id: '$yearMonth',
+                count: { $sum: 1 },
+                wins: { $sum: { $cond: [{ $eq: ['$normResult', 'WIN'] }, 1, 0] } },
+                losses: { $sum: { $cond: [{ $eq: ['$normResult', 'LOSS'] }, 1, 0] } },
+                totalPips: { $sum: '$effPips' },
+                totalR: { $sum: '$effR' },
+                totalProfitUSD: { $sum: '$effProfitUSD' }
+              }
+            },
+            { $sort: { _id: 1 } }
+          ],
+          dailyInYear: [
+            { $match: { date: { $regex: `^${activeYear}-\\d{2}-\\d{2}$` } } },
+            {
+              $group: {
+                _id: '$date',
+                count: { $sum: 1 },
+                wins: { $sum: { $cond: [{ $eq: ['$normResult', 'WIN'] }, 1, 0] } },
+                losses: { $sum: { $cond: [{ $eq: ['$normResult', 'LOSS'] }, 1, 0] } },
+                pips: { $sum: '$effPips' },
+                rTotal: { $sum: '$effR' },
+                profitUSD: { $sum: '$effProfitUSD' }
+              }
+            },
+            { $sort: { _id: 1 } }
+          ],
+          yearly: [
+            {
+              $project: {
+                yr: { $substr: [{ $ifNull: ['$date', ''] }, 0, 4] },
+                effPips: 1,
+                effR: 1,
+                effProfitUSD: 1,
+                normResult: 1
+              }
+            },
+            { $match: { yr: { $regex: /^\d{4}$/ } } },
+            {
+              $group: {
+                _id: '$yr',
+                count: { $sum: 1 },
+                wins: { $sum: { $cond: [{ $eq: ['$normResult', 'WIN'] }, 1, 0] } },
+                losses: { $sum: { $cond: [{ $eq: ['$normResult', 'LOSS'] }, 1, 0] } },
+                totalPips: { $sum: '$effPips' },
+                totalR: { $sum: '$effR' },
+                totalProfitUSD: { $sum: '$effProfitUSD' }
+              }
+            },
+            { $sort: { _id: 1 } }
+          ],
+          weekdays: [
+            { $match: { date: { $regex: /^\d{4}-\d{2}-\d{2}/ } } },
+            {
+              $project: {
+                dow: {
+                  $dayOfWeek: {
+                    $dateFromString: {
+                      dateString: { $substr: ['$date', 0, 10] },
+                      format: '%Y-%m-%d',
+                      onError: null,
+                      onNull: null
+                    }
+                  }
+                },
+                effPips: 1,
+                effR: 1,
+                effProfitUSD: 1,
+                normResult: 1
+              }
+            },
+            { $match: { dow: { $ne: null } } },
+            {
+              $group: {
+                _id: '$dow',
+                count: { $sum: 1 },
+                wins: { $sum: { $cond: [{ $eq: ['$normResult', 'WIN'] }, 1, 0] } },
+                losses: { $sum: { $cond: [{ $eq: ['$normResult', 'LOSS'] }, 1, 0] } },
+                be: { $sum: { $cond: [{ $eq: ['$normResult', 'BE'] }, 1, 0] } },
+                totalPips: { $sum: '$effPips' },
+                totalR: { $sum: '$effR' },
+                totalProfit: { $sum: '$effProfitUSD' }
+              }
+            }
+          ]
         }
-      },
-      {
-        $project: {
-          setup: '$_id',
-          count: 1,
-          winRate: { $multiply: [{ $divide: ['$wins', '$count'] }, 100] },
-          avgR: { $divide: ['$totalR', '$count'] },
-          totalR: 1,
-          avgPips: { $divide: ['$totalPips', '$count'] }
-        }
-      },
-      { $sort: { winRate: -1, totalR: -1, count: -1 } }
+      }
     ]);
 
-    // Aggregate Sessions
-    const sessions = await Trade.aggregate([
-      { $match: { userId } },
-      {
-        $group: {
-          _id: '$session',
-          count: { $sum: 1 },
-          wins: { $sum: { $cond: [{ $eq: ['$result', 'WIN'] }, 1, 0] } },
-          totalR: { $sum: '$rResult' }
-        }
-      },
-      {
-        $project: {
-          session: '$_id',
-          count: 1,
-          winRate: { $multiply: [{ $divide: ['$wins', '$count'] }, 100] },
-          totalR: 1,
-          avgR: { $divide: ['$totalR', '$count'] }
-        }
-      },
-      { $sort: { winRate: -1, totalR: -1, count: -1 } }
-    ]);
+    const raw = facetResult || {};
+    const dayMapByDow = {
+      1: 'Sunday',
+      2: 'Monday',
+      3: 'Tuesday',
+      4: 'Wednesday',
+      5: 'Thursday',
+      6: 'Friday',
+      7: 'Saturday'
+    };
 
-    // Aggregate Biases
-    const biases = await Trade.aggregate([
-      { $match: { userId } },
-      {
-        $group: {
-          _id: '$bias',
-          count: { $sum: 1 },
-          wins: { $sum: { $cond: [{ $eq: ['$result', 'WIN'] }, 1, 0] } },
-          totalR: { $sum: '$rResult' }
-        }
-      },
-      {
-        $project: {
-          bias: '$_id',
-          count: 1,
-          winRate: { $multiply: [{ $divide: ['$wins', '$count'] }, 100] },
-          totalR: 1
-        }
-      },
-      { $sort: { winRate: -1, totalR: -1, count: -1 } }
-    ]);
+    const weekdays = (raw.weekdays || []).map((w) => ({
+      weekday: dayMapByDow[w._id] || 'Unknown',
+      count: w.count,
+      wins: w.wins,
+      losses: w.losses,
+      be: w.be,
+      winRate: w.count > 0 ? (w.wins / w.count) * 100 : 0,
+      avgPips: w.count > 0 ? Math.round(w.totalPips / w.count) : 0,
+      totalPips: Math.round(w.totalPips),
+      avgProfit: w.count > 0 ? Math.round(w.totalProfit / w.count) : 0,
+      totalProfit: Math.round(w.totalProfit)
+    }));
 
-    // Aggregate Emotions
-    const emotions = await Trade.aggregate([
-      { $match: { userId } },
-      {
-        $group: {
-          _id: '$emotion',
-          count: { $sum: 1 },
-          wins: { $sum: { $cond: [{ $eq: ['$result', 'WIN'] }, 1, 0] } },
-          totalR: { $sum: '$rResult' }
-        }
-      },
-      {
-        $project: {
-          emotion: '$_id',
-          count: 1,
-          winRate: { $multiply: [{ $divide: ['$wins', '$count'] }, 100] },
-          avgR: { $divide: ['$totalR', '$count'] },
-          totalR: 1
-        }
-      },
-      { $sort: { winRate: -1, totalR: -1, count: -1 } }
-    ]);
+    const curMonthKey = refWindow.todayStr.slice(0, 7);
+    const [cy, cm] = curMonthKey.split('-').map(Number);
+    const prevMDate = new Date(Date.UTC(cy, cm - 2, 1));
+    const lastMonthKey = `${prevMDate.getUTCFullYear()}-${String(prevMDate.getUTCMonth() + 1).padStart(2, '0')}`;
 
-    // Aggregate Mistakes
-    const mistakes = await Trade.aggregate([
-      { $match: { userId } },
-      { $unwind: '$mistakes' },
-      { $match: { mistakes: { $nin: ['None', '', null] } } },
-      {
-        $group: {
-          _id: '$mistakes',
-          count: { $sum: 1 },
-          wins: { $sum: { $cond: [{ $eq: ['$result', 'WIN'] }, 1, 0] } },
-          totalR: { $sum: '$rResult' }
-        }
-      },
-      {
-        $project: {
-          mistake: '$_id',
-          count: 1,
-          winRate: { $multiply: [{ $divide: ['$wins', '$count'] }, 100] },
-          totalR: 1,
-          avgR: { $divide: ['$totalR', '$count'] }
-        }
-      },
-      { $sort: { totalR: 1, count: -1 } }
-    ]);
-
-    // Aggregate Instruments / Assets
-    const instruments = await Trade.aggregate([
-      { $match: { userId } },
-      {
-        $group: {
-          _id: '$instrument',
-          count: { $sum: 1 },
-          wins: { $sum: { $cond: [{ $eq: ['$result', 'WIN'] }, 1, 0] } },
-          totalPips: { $sum: '$pips' },
-          totalR: { $sum: '$rResult' }
-        }
-      },
-      {
-        $project: {
-          instrument: '$_id',
-          count: 1,
-          winRate: { $multiply: [{ $divide: ['$wins', '$count'] }, 100] },
-          totalPips: 1,
-          totalR: 1
-        }
-      },
-      { $sort: { winRate: -1, totalR: -1, count: -1 } }
-    ]);
-
-    // Aggregate Monthly Performance
-    const monthly = await Trade.aggregate([
-      { $match: { userId } },
-      {
-        $project: {
-          yearMonth: { $substr: ['$date', 0, 7] },
-          pips: 1,
-          rResult: 1,
-          result: 1
-        }
-      },
-      {
-        $group: {
-          _id: '$yearMonth',
-          count: { $sum: 1 },
-          wins: { $sum: { $cond: [{ $eq: ['$result', 'WIN'] }, 1, 0] } },
-          losses: { $sum: { $cond: [{ $eq: ['$result', 'LOSS'] }, 1, 0] } },
-          totalPips: { $sum: '$pips' },
-          totalR: { $sum: '$rResult' }
-        }
-      },
-      { $sort: { _id: 1 } }
-    ]);
+    const monthlyArr = raw.monthly || [];
+    const curMonthBucket = monthlyArr.find((m) => m._id === curMonthKey) || { totalProfitUSD: 0, totalPips: 0, count: 0, wins: 0 };
+    const lastMonthBucket = monthlyArr.find((m) => m._id === lastMonthKey) || { totalProfitUSD: 0, totalPips: 0, count: 0, wins: 0 };
 
     res.json({
       success: true,
       data: {
-        setups,
-        sessions,
-        biases,
-        emotions,
-        mistakes,
-        instruments,
-        monthly
+        setups: raw.setups || [],
+        sessions: raw.sessions || [],
+        biases: raw.biases || [],
+        emotions: raw.emotions || [],
+        mistakes: raw.mistakes || [],
+        instruments: raw.instruments || [],
+        directions: raw.directions || [],
+        riskBuckets: raw.riskBuckets || [],
+        monthly: monthlyArr,
+        daily: raw.dailyInYear || [],
+        yearly: raw.yearly || [],
+        weekdays,
+        availableYears: (raw.yearly || []).map((y) => y._id),
+        momTrends: {
+          currentMonthKey: curMonthKey,
+          lastMonthKey,
+          curProfit: Math.round(curMonthBucket.totalProfitUSD || 0),
+          lastProfit: Math.round(lastMonthBucket.totalProfitUSD || 0),
+          curPips: Math.round(curMonthBucket.totalPips || 0),
+          lastPips: Math.round(lastMonthBucket.totalPips || 0),
+          curCount: curMonthBucket.count || 0,
+          lastCount: lastMonthBucket.count || 0,
+          curWins: curMonthBucket.wins || 0,
+          lastWins: lastMonthBucket.wins || 0
+        }
       }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Get Calendar daily aggregation across ALL user trades (for arbitrary month)
+// @route   GET /api/analytics/calendar
+// @access  Private
+const getCalendarStats = async (req, res, next) => {
+  try {
+    const ownerId = toObjectId(req.user._id);
+    const monthParam = /^\d{4}-\d{2}$/.test(req.query.month || '')
+      ? req.query.month
+      : new Date().toISOString().slice(0, 7);
+
+    const [y, m] = monthParam.split('-').map(Number);
+    const firstDayUtc = new Date(Date.UTC(y, m - 1, 1));
+    const startPad = new Date(firstDayUtc);
+    startPad.setUTCDate(startPad.getUTCDate() - 7);
+    const endPad = new Date(Date.UTC(y, m, 7));
+
+    const startStr = startPad.toISOString().slice(0, 10);
+    const endStr = endPad.toISOString().slice(0, 10);
+
+    const baseStages = buildNormalizedMatchAndProjectStages(ownerId);
+    const rows = await Trade.aggregate([
+      ...baseStages,
+      {
+        $match: {
+          normResult: { $in: ['WIN', 'LOSS', 'BE'] },
+          date: { $gte: startStr, $lte: endStr }
+        }
+      },
+      {
+        $group: {
+          _id: '$date',
+          tradesCount: { $sum: 1 },
+          profitUSD: { $sum: '$effProfitUSD' },
+          pips: { $sum: '$effPips' },
+          wins: { $sum: { $cond: [{ $eq: ['$normResult', 'WIN'] }, 1, 0] } },
+          losses: { $sum: { $cond: [{ $eq: ['$normResult', 'LOSS'] }, 1, 0] } },
+          be: { $sum: { $cond: [{ $eq: ['$normResult', 'BE'] }, 1, 0] } }
+        }
+      }
+    ]);
+
+    const days = {};
+    for (const r of rows) {
+      days[r._id] = {
+        date: r._id,
+        tradesCount: r.tradesCount,
+        profitUSD: Math.round(r.profitUSD || 0),
+        pips: Math.round(r.pips || 0),
+        wins: r.wins,
+        losses: r.losses,
+        be: r.be
+      };
+    }
+
+    res.json({
+      success: true,
+      month: monthParam,
+      days
     });
   } catch (error) {
     next(error);
@@ -429,11 +838,14 @@ const getEarlyExitAnalytics = async (req, res, next) => {
     const userId = req.user._id;
 
     const [totalTrades, earlyTrades] = await Promise.all([
-      Trade.countDocuments({ userId }),
+      Trade.countDocuments({ userId, result: { $in: ['WIN', 'LOSS', 'BE'] } }),
       Trade.find({
         userId,
+        result: { $in: ['WIN', 'LOSS', 'BE'] },
         reasonEarlyExit: { $exists: true, $nin: ['None', '', null] }
-      }).lean()
+      })
+        .select('reasonEarlyExit emotion setupRating result rr rResult')
+        .lean()
     ]);
 
     if (totalTrades === 0 || earlyTrades.length === 0) {
@@ -455,10 +867,9 @@ const getEarlyExitAnalytics = async (req, res, next) => {
 
     const earlyExitCount = earlyTrades.length;
     const pct = (earlyExitCount / totalTrades) * 100;
-    const totalR = earlyTrades.reduce((sum, t) => sum + (t.rResult || 0), 0);
+    const totalR = earlyTrades.reduce((sum, t) => sum + getEffectiveR(t), 0);
     const avgR = totalR / earlyExitCount;
 
-    // Reason frequency
     const reasonMap = {};
     const emotionMap = {};
     const setupMap = {};
@@ -474,7 +885,7 @@ const getEarlyExitAnalytics = async (req, res, next) => {
       const setup = t.setupRating || 'No Setup';
       setupMap[setup] = (setupMap[setup] || 0) + 1;
 
-      if (t.result === 'LOSS') losingEarlyCount++;
+      if (normalizeTradeResult(t) === 'LOSS') losingEarlyCount++;
     }
 
     const reasons = Object.entries(reasonMap).map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count);
@@ -507,7 +918,7 @@ const getEarlyExitAnalytics = async (req, res, next) => {
   }
 };
 
-// @desc    Get Equity Curve points (Chronological cumulative R and Pips)
+// @desc    Get Equity Curve points (Chronological cumulative R, Pips, and Profit)
 // @route   GET /api/analytics/equity-curve
 // @access  Private
 const getEquityCurve = async (req, res, next) => {
@@ -516,23 +927,21 @@ const getEquityCurve = async (req, res, next) => {
 
     const trades = await Trade.find({ userId })
       .select('date time rResult pips takeProfit takeProfitUSD tradeName result instrument rr')
-      .sort({ date: 1, time: 1 })
+      .sort({ date: 1, time: 1, _id: 1 })
       .lean();
+
+    const completed = trades.filter((t) => isCompletedResult(t));
 
     let cumulativeR = 0;
     let cumulativePips = 0;
-    const curve = trades.map((t, idx) => {
-      let rawPips = Number(t.pips !== undefined && t.pips !== null ? t.pips : 0);
-      if (t.result === 'LOSS' && rawPips > 0) rawPips = -rawPips;
-      else if (t.result === 'WIN' && rawPips < 0) rawPips = Math.abs(rawPips);
-      else if (t.result === 'BE') rawPips = 0;
+    const curve = completed.map((t, idx) => {
+      const normRes = normalizeTradeResult(t);
+      const effPips = getEffectivePips(t);
+      const effR = getEffectiveR(t);
+      const effTp = normRes === 'BE' ? 0 : getEffectiveProfitUSD(t);
 
-      cumulativeR += Number(t.rResult || 0);
-      cumulativePips += rawPips;
-
-      const rawTp = t.takeProfit !== undefined && t.takeProfit !== null && t.takeProfit !== ''
-        ? t.takeProfit
-        : (t.takeProfitUSD !== undefined && t.takeProfitUSD !== null && t.takeProfitUSD !== '' ? t.takeProfitUSD : 0);
+      cumulativeR += effR;
+      cumulativePips += effPips;
 
       return {
         _id: t._id,
@@ -541,14 +950,14 @@ const getEquityCurve = async (req, res, next) => {
         time: t.time,
         tradeName: t.tradeName,
         instrument: t.instrument,
-        result: t.result,
+        result: normRes,
         rr: t.rr,
-        pips: rawPips,
-        pipsGain: rawPips > 0 ? rawPips : 0,
-        loosePips: rawPips < 0 ? Math.abs(rawPips) : 0,
-        takeProfit: rawTp,
-        takeProfitUSD: rawTp,
-        rResult: t.rResult,
+        pips: effPips,
+        pipsGain: effPips > 0 ? effPips : 0,
+        loosePips: effPips < 0 ? Math.abs(effPips) : 0,
+        takeProfit: effTp,
+        takeProfitUSD: effTp,
+        rResult: effR,
         cumulativeR: Number(cumulativeR.toFixed(2)),
         cumulativePips: Math.round(cumulativePips)
       };
@@ -567,5 +976,6 @@ module.exports = {
   getKPIs,
   getBreakdowns,
   getEarlyExitAnalytics,
-  getEquityCurve
+  getEquityCurve,
+  getCalendarStats
 };

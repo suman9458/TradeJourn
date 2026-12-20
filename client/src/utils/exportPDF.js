@@ -1,54 +1,13 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { getPdfCurrencyDisplay, convertAmount, DEFAULT_EXCHANGE_RATES } from './currencyHelper';
-
-const getTradeProfitUSD = (p) => {
-  if (!p) return 0;
-
-  let rawTp = (p.takeProfit !== undefined && p.takeProfit !== null && p.takeProfit !== '')
-    ? p.takeProfit
-    : (p.takeProfitUSD !== undefined && p.takeProfitUSD !== null && p.takeProfitUSD !== '' ? p.takeProfitUSD : null);
-
-  if (rawTp === null || Number(rawTp) === 0) {
-    try {
-      const overrides = JSON.parse(localStorage.getItem('tradejourn_tp_overrides') || '{}');
-      if (p._id && overrides[p._id] !== undefined) {
-        rawTp = overrides[p._id];
-      } else if (p.tradeName && p.date) {
-        const sig = `${p.tradeName}_${p.date}_${p.time || '00:00'}`;
-        if (overrides[sig] !== undefined) {
-          rawTp = overrides[sig];
-        }
-      } else if (p.date) {
-        const dateKey = `${p.date}_${p.time || '00:00'}`;
-        if (overrides[dateKey] !== undefined) {
-          rawTp = overrides[dateKey];
-        }
-      }
-    } catch (e) {}
-  }
-
-  if (rawTp !== null && rawTp !== undefined && rawTp !== '') {
-    const tp = Number(rawTp);
-    if (!isNaN(tp) && tp !== 0) {
-      if (p.result === 'WIN') return Math.abs(tp);
-      if (p.result === 'LOSS') return tp < 0 ? tp : -tp;
-      if (p.result === 'BE') return 0;
-      return tp;
-    }
-  }
-
-  const pips = Number(p.pips || 0);
-  if (pips !== 0) {
-    if (p.result === 'LOSS' && pips > 0) return -pips;
-    if (p.result === 'WIN' && pips < 0) return Math.abs(pips);
-    if (p.result === 'BE') return 0;
-    return pips;
-  }
-
-  const rResult = Number(p.rResult !== undefined ? p.rResult : (p.result === 'WIN' ? (p.rr || 1.5) : p.result === 'LOSS' ? -1 : 0));
-  return Math.round(rResult * 100);
-};
+import {
+  normalizeTradeResult,
+  getTradeProfitUSD,
+  getTradeR,
+  getTradePips,
+  getTradeDisplaySide
+} from './tradeClassification';
 
 const formatUSD = (val) => {
   const num = Number(val || 0);
@@ -89,11 +48,11 @@ export const exportTradeHistoryPDF = ({ trades = [], user = {}, stats = null, op
   const pdfCurrency = getPdfCurrencyDisplay(activeCurrency);
   let liveRates = DEFAULT_EXCHANGE_RATES;
   try {
-    const cached = JSON.parse(localStorage.getItem('tradejourn_rates_cache') || '{}');
+    const cached = JSON.parse(localStorage.getItem('tradejourn_exchange_rates') || '{}');
     if (cached.rates && typeof cached.rates === 'object') {
       liveRates = { ...DEFAULT_EXCHANGE_RATES, ...cached.rates };
     }
-  } catch (e) {}
+  } catch {}
 
   const formatCurrency = (valUSD) => {
     const converted = convertAmount(valUSD, activeCurrency, liveRates);
@@ -163,25 +122,24 @@ export const exportTradeHistoryPDF = ({ trades = [], user = {}, stats = null, op
 
   if (includeSummary) {
     tableStartY = 118;
-    const totalTrades = filteredTrades.length;
-    const winCount = filteredTrades.filter(t => t.result === 'WIN').length;
-    const lossCount = filteredTrades.filter(t => t.result === 'LOSS').length;
-    const beCount = filteredTrades.filter(t => t.result === 'BE').length;
+    const completedTrades = filteredTrades.filter((t) => {
+      const r = normalizeTradeResult(t);
+      return r === 'WIN' || r === 'LOSS' || r === 'BE';
+    });
+    const totalTrades = completedTrades.length;
+    const winCount = completedTrades.filter(t => normalizeTradeResult(t) === 'WIN').length;
+    const lossCount = completedTrades.filter(t => normalizeTradeResult(t) === 'LOSS').length;
+    const beCount = completedTrades.filter(t => normalizeTradeResult(t) === 'BE').length;
     const winRate = totalTrades > 0 ? ((winCount / totalTrades) * 100).toFixed(1) : '0.0';
 
     let totalPips = 0;
     let totalProfitUSD = 0;
     let totalR = 0;
 
-    filteredTrades.forEach(t => {
-      let pips = Number(t.pips || 0);
-      if (t.result === 'LOSS' && pips > 0) pips = -pips;
-      else if (t.result === 'WIN' && pips < 0) pips = Math.abs(pips);
-      else if (t.result === 'BE') pips = 0;
-      totalPips += pips;
-
+    completedTrades.forEach(t => {
+      totalPips += getTradePips(t);
       totalProfitUSD += getTradeProfitUSD(t);
-      totalR += Number(t.rResult !== undefined ? t.rResult : (t.result === 'WIN' ? (t.rr || 1.5) : t.result === 'LOSS' ? -1 : 0));
+      totalR += getTradeR(t);
     });
 
     const summaryY = 74;
@@ -258,14 +216,10 @@ export const exportTradeHistoryPDF = ({ trades = [], user = {}, stats = null, op
       : '';
     const notesStr = `${mistakesStr}${t.notes || ''}`.trim() || '-';
 
-    let rawPips = Number(t.pips || 0);
-    if (t.result === 'LOSS' && rawPips > 0) rawPips = -rawPips;
-    else if (t.result === 'WIN' && rawPips < 0) rawPips = Math.abs(rawPips);
-    else if (t.result === 'BE') rawPips = 0;
-
+    const normResult = normalizeTradeResult(t);
+    const rawPips = getTradePips(t);
     const profitVal = getTradeProfitUSD(t);
-
-    const rResult = Number(t.rResult !== undefined ? t.rResult : (t.result === 'WIN' ? (t.rr || 1.5) : t.result === 'LOSS' ? -1 : 0));
+    const rResult = getTradeR(t);
 
     return {
       index: String(i + 1),
@@ -273,9 +227,9 @@ export const exportTradeHistoryPDF = ({ trades = [], user = {}, stats = null, op
       instrument: t.instrument || 'EURUSD',
       tradeName: t.tradeName || 'Trade',
       session: t.session || '-',
-      direction: t.direction || (t.bias === 'Bearish' ? 'SELL' : 'BUY'),
+      direction: getTradeDisplaySide(t).toUpperCase(),
       bias: t.bias || 'Bullish',
-      result: t.result || 'WIN',
+      result: normResult,
       rr: `${rResult >= 0 ? '+' : ''}${rResult.toFixed(2)}R`,
       pips: `${rawPips >= 0 ? '+' : ''}${rawPips.toFixed(1)}`,
       pnl: formatCurrency(profitVal),
@@ -377,8 +331,11 @@ export const exportTradeHistoryPDF = ({ trades = [], user = {}, stats = null, op
     }
   });
 
-  // Save the PDF file
-  const sanitizedName = (traderName || 'Trader').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const dateStamp = now.toISOString().slice(0, 10);
-  doc.save(`TradeJourn_History_${sanitizedName}_${dateStamp}.pdf`);
+  try {
+    const sanitizedName = (traderName || 'Trader').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const dateStamp = now.toISOString().slice(0, 10);
+    doc.save(`TradeJourn_History_${sanitizedName}_${dateStamp}.pdf`);
+  } catch (err) {
+    throw new Error('Could not generate the PDF export file. Please try again.');
+  }
 };

@@ -46,9 +46,11 @@ import { api } from '../services/api';
 import { compressImageFile, processAndUploadChartImage, getTradeImages, processAndUploadMultipleImages } from '../utils/imageHelper';
 import { ALL_CURRENCIES, getCurrencySymbol } from '../utils/currencyHelper';
 import { useCurrency } from '../context/CurrencyContext';
+import { useToast } from '../context/ToastContext';
 
 export const MT5IntegrationView = ({ trades = [], stats = null }) => {
   const { currency, symbol, format } = useCurrency();
+  const { showToast } = useToast();
   const [accounts, setAccounts] = useState([]);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [openPositions, setOpenPositions] = useState([]);
@@ -119,9 +121,7 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
   const [linkModalTrade, setLinkModalTrade] = useState(null);
   const [selectedManualTradeId, setSelectedManualTradeId] = useState('');
   const [linkingTrade, setLinkingTrade] = useState(false);
-
-  // Notification Toast state
-  const [toastMessage, setToastMessage] = useState(null);
+  const [manualTradesPool, setManualTradesPool] = useState(null);
 
   const pollTimerRef = useRef(null);
 
@@ -129,31 +129,47 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
   const fetchAccountsData = async (silent = false) => {
     if (!silent) setIsRefreshing(true);
     try {
-      const [accRes, pendingRes] = await Promise.all([
-        api.getMT5Accounts().catch(() => ({ success: false, accounts: [] })),
-        api.getMT5PendingJournals().catch(() => ({ success: false, trades: [] }))
+      const [accResult, pendingResult] = await Promise.allSettled([
+        api.getMT5Accounts(),
+        api.getMT5PendingJournals()
       ]);
 
-      if (accRes.success) {
+      const accRes = accResult.status === 'fulfilled' ? accResult.value : null;
+      const pendingRes = pendingResult.status === 'fulfilled' ? pendingResult.value : null;
+
+      if (accRes?.success) {
         setAccounts(accRes.accounts || []);
         if (accRes.accounts.length > 0 && !selectedAccountId) {
           setSelectedAccountId(accRes.accounts[0]._id);
         }
       }
 
-      if (pendingRes.success) {
+      if (pendingRes?.success) {
         const newPending = pendingRes.trades || [];
         setPendingJournals(newPending);
 
-        // In-app alert for newly closed trade
+        // Unified Toast notification for newly closed trade
         if (newPending.length > 0 && (!pendingJournals || newPending.length > pendingJournals.length)) {
-          setToastMessage(`Trade closed on MT5 (#${newPending[0].mt5PositionId || 'Ticket'}). Complete your journal entry.`);
+          showToast(
+            `Trade closed on MT5 (#${newPending[0].mt5PositionId || 'Ticket'}). Complete your journal entry.`,
+            'info',
+            { dedupeKey: `mt5-closed-${newPending[0].mt5PositionId || 'ticket'}` }
+          );
         }
       }
 
-      setLastSyncTime(Date.now());
+      if (accRes?.success || pendingRes?.success) {
+        setLastSyncTime(Date.now());
+      } else if (!silent) {
+        const err = accResult.reason || pendingResult.reason;
+        if (err?.status !== 401 && !err?.isAborted) {
+          showToast(err?.message || 'Unable to sync MT5 account telemetry.', 'error', { dedupeKey: 'mt5-sync-err' });
+        }
+      }
     } catch (err) {
-      console.warn('MT5 fetch error:', err);
+      if (!silent) {
+        showToast(err?.message || 'Unable to sync MT5 account telemetry.', 'error', { dedupeKey: 'mt5-sync-err' });
+      }
     } finally {
       setLoading(false);
       setIsRefreshing(false);
@@ -304,10 +320,14 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
         leverage: Number(editCapitalForm.leverage)
       });
       setIsEditCapitalOpen(false);
-      setToastMessage('Account balance updated to ' + editCapitalForm.currency + ' ' + Number(editCapitalForm.balance).toFixed(2));
+      showToast(
+        'Account balance updated to ' + editCapitalForm.currency + ' ' + Number(editCapitalForm.balance).toFixed(2),
+        'success',
+        { dedupeKey: 'mt5-balance-updated' }
+      );
       await fetchAccountsData();
     } catch (err) {
-      alert('Failed to update balance: ' + err.message);
+      showToast(err.message || 'Failed to update MT5 balance.', 'error', { dedupeKey: 'mt5-balance-err' });
     }
   };
 
@@ -342,7 +362,11 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
 
       if (res.success) {
         setIsCloudModalOpen(false);
-        setToastMessage(`Connected MT5 Account #${res.account?.login || cloudForm.login} (${res.account?.tradeMode?.toUpperCase() || 'LIVE'})!`);
+        showToast(
+          `Connected MT5 Account #${res.account?.login || cloudForm.login} (${res.account?.tradeMode?.toUpperCase() || 'LIVE'})!`,
+          'success',
+          { dedupeKey: 'mt5-cloud-connected' }
+        );
         await fetchAccountsData();
         if (res.account?._id) {
           setSelectedAccountId(res.account._id);
@@ -367,7 +391,7 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
       setSelectedAccountId('');
       await fetchAccountsData();
     } catch (err) {
-      alert('Disconnect failed: ' + err.message);
+      showToast(err.message || 'Failed to disconnect MT5 account.', 'error', { dedupeKey: 'mt5-disconnect-err' });
     } finally {
       setDisconnecting(false);
     }
@@ -408,7 +432,7 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
       setJournalModalTrade(null);
       await fetchAccountsData();
     } catch (err) {
-      alert('Failed to save journal: ' + err.message);
+      showToast(err.message || 'Failed to save MT5 journal.', 'error', { dedupeKey: 'mt5-journal-err' });
     } finally {
       setSavingJournal(false);
     }
@@ -427,7 +451,7 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
         screenshotUrl: nextImages[0] || ''
       }));
     } catch (err) {
-      alert('Failed to process image: ' + err.message);
+      showToast(err.message || 'Your screenshot could not be uploaded.', 'error', { dedupeKey: 'mt5-img-err' });
     } finally {
       setUploadingJournalImages(false);
       if (journalFileInputRef.current) journalFileInputRef.current.value = '';
@@ -445,10 +469,18 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
     });
   };
 
-  // Link Manual Trade Flow
-  const handleOpenLinkModal = (trade) => {
+  // Link Manual Trade Flow (fetches full manual trade pool instead of relying on 8 dashboard recent trades)
+  const handleOpenLinkModal = async (trade) => {
     setLinkModalTrade(trade);
     setSelectedManualTradeId('');
+    try {
+      const res = await api.getTrades({ limit: 200, sortBy: 'date', order: 'desc' });
+      if (res?.success && Array.isArray(res.trades)) {
+        setManualTradesPool(res.trades.filter(t => !t.isFromMT5));
+      }
+    } catch (err) {
+      // Keep fallback to trades prop cleanly if fetch fails
+    }
   };
 
   const handleExecuteLink = async () => {
@@ -461,7 +493,7 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
       setLinkModalTrade(null);
       await fetchAccountsData();
     } catch (err) {
-      alert('Failed to link trade: ' + err.message);
+      showToast(err.message || 'Failed to link manual trade.', 'error', { dedupeKey: 'mt5-link-err' });
     } finally {
       setLinkingTrade(false);
     }
@@ -489,26 +521,13 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
     return () => window.removeEventListener('paste', handlePaste);
   }, [journalModalTrade, journalForm.images]);
 
-  // Non-MT5 manual trades for linking dropdown
-  const manualTrades = trades.filter(t => !t.isFromMT5);
+  // Non-MT5 manual trades for linking dropdown (prefer fetched manual pool over recent slice)
+  const manualTrades = Array.isArray(manualTradesPool)
+    ? manualTradesPool
+    : trades.filter(t => !t.isFromMT5);
 
   return (
     <div className="analytics-page-container mt5-page">
-      {/* Closed Trade In-App Notification Toast */}
-      {toastMessage && (
-        <div className="mt5-toast">
-          <Zap size={16} />
-          <span>{toastMessage}</span>
-          <button
-            type="button"
-            onClick={() => setToastMessage(null)}
-            style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', padding: '2px' }}
-          >
-            <X size={15} />
-          </button>
-        </div>
-      )}
-
       {/* 1. Header Section */}
       <div className="mt5-header">
         <div className="mt5-header-title-block">

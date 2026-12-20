@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { FileText, X, CheckSquare, Square, Download, Sparkles } from 'lucide-react';
 import { useCurrency } from '../context/CurrencyContext';
+import { useToast } from '../context/ToastContext';
 
 const BASE_COLUMNS = [
   { id: 'dateTime', label: 'Date & Time', category: 'General' },
@@ -22,6 +23,7 @@ const DEFAULT_SELECTED = BASE_COLUMNS.map(c => c.id);
 
 export const ExportPDFModal = ({ isOpen, onClose, onExport, loading = false, totalTradesCount = 0 }) => {
   const { currency, symbol } = useCurrency();
+  const { showToast } = useToast();
   const [selectedColumns, setSelectedColumns] = useState(DEFAULT_SELECTED);
   const [includeSummary, setIncludeSummary] = useState(true);
   const [timeframe, setTimeframe] = useState('ALL');
@@ -50,7 +52,7 @@ export const ExportPDFModal = ({ isOpen, onClose, onExport, loading = false, tot
 
   const handleExportSubmit = () => {
     if (selectedColumns.length === 0) {
-      alert('Please select at least one data column to include in the PDF export.');
+      showToast('Please select at least one data column to include in the PDF export.', 'warning', { dedupeKey: 'pdf-col-warn' });
       return;
     }
     onExport({

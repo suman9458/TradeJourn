@@ -8,7 +8,8 @@ const {
   deleteTrade,
   clearAllTrades,
   exportTradesCSV,
-  seedSampleTrades
+  seedSampleTrades,
+  checkSuspectedDuplicates
 } = require('../controllers/tradeController');
 const { protect, preventDemoModification } = require('../middleware/auth');
 const { validateBody, validateQuery } = require('../middleware/validate');
@@ -27,6 +28,7 @@ router.route('/')
   .post(preventDemoModification, validateBody(createTradeSchema), createTrade)
   .delete(preventDemoModification, clearAllTrades);
 
+router.get('/duplicates', checkSuspectedDuplicates);
 router.get('/export/csv', exportTradesCSV);
 
 router.route('/:id')

@@ -16,9 +16,11 @@ import {
   ChevronDown
 } from 'lucide-react';
 import { api } from '../services/api';
+import { useToast } from '../context/ToastContext';
 
 export const FeedbackResponsesView = ({ theme }) => {
   const isLight = theme === 'light' || (typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'light');
+  const { showToast } = useToast();
   const [feedbacks, setFeedbacks] = useState([]);
   const [stats, setStats] = useState({ total: 0, bugs: 0, feedback: 0, newCount: 0 });
   const [loading, setLoading] = useState(true);
@@ -63,7 +65,7 @@ export const FeedbackResponsesView = ({ theme }) => {
         newCount: feedbacks.filter(f => (f._id === id ? newStatus === 'New' : f.status === 'New')).length
       }));
     } catch (err) {
-      alert('Failed to update status: ' + (err.message || 'Unknown error'));
+      showToast(err.message || 'Failed to update feedback status.', 'error', { dedupeKey: 'feedback-status-err' });
     } finally {
       setUpdatingId(null);
     }
@@ -82,7 +84,7 @@ export const FeedbackResponsesView = ({ theme }) => {
         total: Math.max(0, prev.total - 1)
       }));
     } catch (err) {
-      alert('Failed to delete feedback: ' + (err.message || 'Unknown error'));
+      showToast(err.message || 'Failed to delete feedback.', 'error', { dedupeKey: 'feedback-delete-err' });
     } finally {
       setDeletingId(null);
     }

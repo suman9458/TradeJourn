@@ -6,6 +6,12 @@
  * and streaks. Decoupled from database models to prevent circular dependency cycles.
  */
 
+const {
+  normalizeTradeResult,
+  getEffectiveR,
+  getEffectivePips
+} = require('../../utils/tradeClassification');
+
 /**
  * Extract gross realized profit from a trade document (before fees and swaps)
  * @param {Object} t - Trade document or object
@@ -14,8 +20,9 @@
 const getTradeGrossProfit = (t) => {
   if (!t) return 0;
 
-  // If trade result is BE (Breakeven), gross price outcome is $0
-  if (t.result === 'BE') return 0;
+  const res = normalizeTradeResult(t);
+  // BE, PENDING, DRAFT, UNKNOWN trades yield $0 gross price movement
+  if (res !== 'WIN' && res !== 'LOSS') return 0;
 
   // MT5 trades store takeProfitUSD as netProfit (gross + commission + swap)
   // If trade is from MT5 and has commissions/swaps, recover gross profit
@@ -28,9 +35,9 @@ const getTradeGrossProfit = (t) => {
     // In MT5: netProfit = grossProfit + commission + swap (where commission is negative)
     // So grossProfit = netProfit - commission - swap
     const recoveredGross = Number((rawTp - comm - swap).toFixed(2));
-    if (t.result === 'WIN') return Math.abs(recoveredGross);
-    if (t.result === 'LOSS') return recoveredGross < 0 ? recoveredGross : -recoveredGross;
-    return recoveredGross;
+    if (res === 'WIN') return Math.abs(recoveredGross);
+    if (res === 'LOSS') return recoveredGross < 0 ? recoveredGross : -Math.abs(recoveredGross);
+    return 0;
   }
 
   // 1. Explicit takeProfitUSD, profitUSD, takeProfit, or profit
@@ -45,25 +52,19 @@ const getTradeGrossProfit = (t) => {
   if (rawTp !== null && rawTp !== undefined && rawTp !== '') {
     const tp = Number(rawTp);
     if (!isNaN(tp) && tp !== 0) {
-      if (t.result === 'WIN') return Math.abs(tp);
-      if (t.result === 'LOSS') return tp < 0 ? tp : -tp;
-      return tp;
+      if (res === 'WIN') return Math.abs(tp);
+      if (res === 'LOSS') return -Math.abs(tp);
     }
   }
 
-  // 2. Pips fallback
-  const pips = Number(t.pips || 0);
+  // 2. Pips fallback (strictly clamped to canonical result)
+  const pips = getEffectivePips(t);
   if (pips !== 0) {
-    if (t.result === 'LOSS' && pips > 0) return -pips;
-    if (t.result === 'WIN' && pips < 0) return Math.abs(pips);
     return pips;
   }
 
   // 3. R-Multiple fallback (1R = $100 baseline assumption)
-  const rResult = Number(t.rResult !== undefined && t.rResult !== null
-    ? t.rResult
-    : (t.result === 'WIN' ? (t.rr || 1.5) : t.result === 'LOSS' ? -1 : 0));
-  return Math.round(rResult * 100);
+  return Math.round(getEffectiveR(t) * 100);
 };
 
 /**

@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 
 export const AuthModal = ({ isOpen, onClose }) => {
-  const { login, register, demoLogin } = useAuth();
+  const { login, register, demoLogin, authNotice, clearAuthNotice } = useAuth();
   const [isRegister, setIsRegister] = useState(false);
 
   // Form states
@@ -101,43 +101,36 @@ export const AuthModal = ({ isOpen, onClose }) => {
           <button className="btn-close" onClick={onClose}><X size={20} /></button>
         </div>
 
-        {error && (
-          <div style={{ background: 'var(--loss-soft)', border: '1px solid var(--loss)', padding: '12px 14px', borderRadius: '8px', color: '#ff6685', fontSize: '0.85rem', marginBottom: '16px' }}>
+        {(error || authNotice) && (
+          <div style={{ background: 'var(--loss-soft)', border: '1px solid var(--loss)', padding: '12px 14px', borderRadius: '8px', color: 'var(--loss)', fontSize: '0.85rem', marginBottom: '16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: '600' }}>
               <AlertTriangle size={16} />
-              <span>{error}</span>
+              <span>{error || authNotice}</span>
             </div>
-            {(error.includes('unreachable') || error.includes('5000')) && (
+            {error && (error.includes('unreachable') || error.includes('5000')) && (
               <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid rgba(255,102,133,0.2)', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
                 <p style={{ margin: '0 0 6px 0' }}>
-                  💡 <strong>To start the backend:</strong> Run <code style={{ color: 'var(--profit)', background: 'rgba(0,0,0,0.3)', padding: '2px 5px', borderRadius: '4px' }}>npm run dev</code> in the project root or double-click <code style={{ color: 'var(--profit)', background: 'rgba(0,0,0,0.3)', padding: '2px 5px', borderRadius: '4px' }}>start-dev.bat</code>.
+                  <strong>Backend Connection Notice:</strong> Ensure the backend API server is running, then retry.
                 </p>
                 <button
                   type="button"
                   onClick={async () => {
                     setError('');
+                    clearAuthNotice?.();
                     setLoading(true);
                     try {
                       await api.checkHealth();
                       setError('');
                     } catch (e) {
-                      setError('Backend server is still unreachable on port 5000.');
+                      setError('Unable to connect. Please check your internet connection or server availability.');
                     } finally {
                       setLoading(false);
                     }
                   }}
-                  style={{
-                    background: 'rgba(255,255,255,0.08)',
-                    border: '1px solid rgba(255,255,255,0.15)',
-                    color: '#fff',
-                    borderRadius: '5px',
-                    padding: '4px 10px',
-                    fontSize: '0.75rem',
-                    cursor: 'pointer',
-                    marginTop: '4px'
-                  }}
+                  className="tj-data-banner-retry"
+                  style={{ marginTop: '4px' }}
                 >
-                  🔄 Retry Backend Connection
+                  Retry Connection
                 </button>
               </div>
             )}

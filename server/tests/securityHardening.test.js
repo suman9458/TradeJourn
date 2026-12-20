@@ -1041,6 +1041,9 @@ describe('🛡️ TradeJourn Security Hardening Test Suite (OWASP Top 10 Hardene
     const {
       ONE_MINUTE_MS,
       AUTH_REQUESTS_PER_MINUTE,
+      MAX_CONCURRENT_LOGINS,
+      GLOBAL_LOGIN_REQUESTS_PER_MINUTE,
+      BoundedMemoryStore,
       normalizeClientIp,
       normalizeAuthIdentifier,
       createAuthRateLimiters
@@ -1240,6 +1243,115 @@ describe('🛡️ TradeJourn Security Hardening Test Suite (OWASP Top 10 Hardene
       });
       assert.equal(blocked.status, 429);
       assert.equal(blocked.body.code, 'RATE_LIMIT_EXCEEDED');
+    });
+
+    test('loginConcurrencyGuard caps simultaneous logins at 100 at a time and releases slots on finish/close', async () => {
+      assert.equal(MAX_CONCURRENT_LOGINS, 100);
+      const { loginConcurrencyGuard } = createAuthRateLimiters();
+      const openResponses = [];
+
+      // Simulate 100 simultaneous in-flight login requests before any finishes
+      for (let i = 0; i < 100; i++) {
+        const res = new EventEmitter();
+        res.statusCode = 200;
+        res.headersSent = false;
+        res.setHeader = () => {};
+        res.status = () => ({ json: () => {}, send: () => {} });
+        let nextCalled = false;
+
+        loginConcurrencyGuard(
+          { method: 'POST', url: '/api/auth/login', ip: `198.51.100.${(i % 250) + 1}`, socket: {} },
+          res,
+          () => { nextCalled = true; }
+        );
+        assert.equal(nextCalled, true, `Concurrent login #${i + 1} should enter`);
+        openResponses.push(res);
+      }
+
+      assert.equal(loginConcurrencyGuard.getActiveCount(), 100);
+
+      // 101st simultaneous login request MUST be shed immediately in O(1) without touching DB/bcrypt
+      const overflowRes = await invokeMiddleware(loginConcurrencyGuard, {
+        ip: '203.0.113.200',
+        path: '/api/auth/login'
+      });
+      assert.equal(overflowRes.nextCalled, false);
+      assert.equal(overflowRes.status, 429);
+      assert.equal(overflowRes.body.code, 'RATE_LIMIT_EXCEEDED');
+      assert.equal(overflowRes.body.reason, 'TOO_MANY_CONCURRENT_LOGINS');
+      assert.ok(Number(overflowRes.headers['retry-after']) >= 1);
+
+      // Aborted TCP connection ('close') and normal completion ('finish') must free slots cleanly
+      openResponses[0].emit('close');
+      assert.equal(loginConcurrencyGuard.getActiveCount(), 99);
+
+      const recovered = new EventEmitter();
+      recovered.setHeader = () => {};
+      recovered.status = () => ({ json: () => {}, send: () => {} });
+      let recoveredNext = false;
+      loginConcurrencyGuard(
+        { method: 'POST', url: '/api/auth/login', ip: '203.0.113.201', socket: {} },
+        recovered,
+        () => { recoveredNext = true; }
+      );
+      assert.equal(recoveredNext, true);
+      assert.equal(loginConcurrencyGuard.getActiveCount(), 100);
+
+      // Clean up all simulated requests
+      recovered.emit('finish');
+      openResponses.slice(1).forEach((r) => r.emit('finish'));
+      assert.equal(loginConcurrencyGuard.getActiveCount(), 0);
+    });
+
+    test('globalLoginLimiter enforces 100 login requests/min server-wide across distributed IPs (DDoS shield)', async () => {
+      assert.equal(GLOBAL_LOGIN_REQUESTS_PER_MINUTE, 100);
+      const { globalLoginLimiter } = createAuthRateLimiters();
+
+      for (let i = 1; i <= 100; i++) {
+        const res = await invokeMiddleware(globalLoginLimiter, {
+          ip: `100.64.${Math.floor(i / 250)}.${(i % 250) + 1}`,
+          path: '/api/auth/login'
+        });
+        assert.equal(res.nextCalled, true, `Distributed login #${i} within 100/min global cap should pass`);
+      }
+
+      const floodBlocked = await invokeMiddleware(globalLoginLimiter, {
+        ip: '203.0.113.254',
+        path: '/api/auth/login'
+      });
+      assert.equal(floodBlocked.nextCalled, false);
+      assert.equal(floodBlocked.status, 429);
+      assert.equal(floodBlocked.body.code, 'RATE_LIMIT_EXCEEDED');
+    });
+
+    test('BoundedMemoryStore prevents memory exhaustion (OOM) under spoofed-IP DoS floods', async () => {
+      const store = new BoundedMemoryStore(10);
+      store.init({ windowMs: 60000 });
+
+      for (let i = 0; i < 75; i++) {
+        await store.increment(`spoofed_ip_${i}`);
+      }
+
+      assert.ok(
+        store.current.size + store.previous.size <= 10,
+        `Store key count must never exceed cap (got ${store.current.size + store.previous.size})`
+      );
+      store.shutdown();
+    });
+
+    test('authValidators reject oversized password bloat (>128 chars) before bcrypt/DB execution', () => {
+      const { loginSchema, registerSchema } = require('../validators/authValidators');
+      const hugePassword = 'A'.repeat(129);
+
+      const loginCheck = loginSchema.safeParse({ userId: '@victim', password: hugePassword });
+      assert.equal(loginCheck.success, false);
+
+      const regCheck = registerSchema.safeParse({
+        name: 'Attacker',
+        userId: '@attacker',
+        password: hugePassword
+      });
+      assert.equal(regCheck.success, false);
     });
   });
 });

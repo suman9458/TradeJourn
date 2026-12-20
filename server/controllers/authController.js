@@ -7,6 +7,7 @@ const Goal = require('../models/Goal');
 const OtpToken = require('../models/OtpToken');
 const { generateOtp, sendOtp } = require('../services/otpService');
 const { verifyOAuthIdToken } = require('../services/oauthService');
+const { sanitizeUserSettings } = require('../utils/logger');
 
 const generateToken = (id, tokenVersion = 0) => {
   const secret = process.env.JWT_SECRET;
@@ -114,7 +115,7 @@ const registerUser = async (req, res, next) => {
         phoneNumber: user.phoneNumber || '',
         role: user.role,
         avatar: user.avatar || '',
-        settings: user.settings,
+        settings: sanitizeUserSettings(user.settings),
         hasSecurityPin: Boolean(cleanPin)
       }
     });
@@ -128,7 +129,7 @@ const registerUser = async (req, res, next) => {
 // @access  Public
 const loginUser = async (req, res, next) => {
   try {
-    const { userId, loginId, email, password } = req.body;
+    const { userId, loginId, email, password } = req.body || {};
     const identifier = (userId || loginId || email || '').trim();
 
     if (!identifier || !password) {
@@ -145,7 +146,9 @@ const loginUser = async (req, res, next) => {
         { userId: withoutAt },
         { email: clean }
       ]
-    }).select('+password +securityPin');
+    })
+      .select('+password +securityPin')
+      .maxTimeMS(5000);
 
     if (!user) {
       await bcrypt.compare(password, '$2a$12$e8O6nB55N3l3sA7Hj2z79e5Z0u4U9i0k4W7y3Q5e7u1I3o5q7y9W2').catch(() => {});
@@ -175,7 +178,7 @@ const loginUser = async (req, res, next) => {
         role: isDemo ? 'demo' : user.role,
         isDemo: Boolean(isDemo),
         avatar: user.avatar || '',
-        settings: user.settings,
+        settings: sanitizeUserSettings(user.settings),
         hasSecurityPin: Boolean(user.securityPin)
       }
     });
@@ -201,6 +204,8 @@ const getMe = async (req, res, next) => {
     }
     userObj.hasSecurityPin = Boolean(user.securityPin);
     delete userObj.securityPin;
+    delete userObj.password;
+    userObj.settings = sanitizeUserSettings(user.settings);
     res.json({
       success: true,
       user: userObj
@@ -221,8 +226,36 @@ const updateSettings = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
-    if (settings) {
-      user.settings = { ...user.settings, ...settings };
+    if (settings && typeof settings === 'object') {
+      const currentSettings = user.settings && typeof user.settings.toObject === 'function'
+        ? user.settings.toObject()
+        : { ...(user.settings || {}) };
+
+      const nextSettings = { ...currentSettings };
+      const allowedGeneral = ['currency', 'riskPerTrade', 'defaultInstrument', 'aiModel'];
+      for (const field of allowedGeneral) {
+        if (settings[field] !== undefined) {
+          nextSettings[field] = settings[field];
+        }
+      }
+
+      if (user.role === 'admin') {
+        if (settings.aiProvider !== undefined) {
+          nextSettings.aiProvider = settings.aiProvider;
+        }
+        if (settings.clearGeminiApiKey === true) {
+          nextSettings.geminiApiKey = '';
+        } else if (typeof settings.geminiApiKey === 'string' && settings.geminiApiKey.trim() && !settings.geminiApiKey.includes('••••')) {
+          nextSettings.geminiApiKey = settings.geminiApiKey.trim();
+        }
+        if (settings.clearAiApiKey === true) {
+          nextSettings.aiApiKey = '';
+        } else if (typeof settings.aiApiKey === 'string' && settings.aiApiKey.trim() && !settings.aiApiKey.includes('••••')) {
+          nextSettings.aiApiKey = settings.aiApiKey.trim();
+        }
+      }
+
+      user.settings = nextSettings;
     }
 
     if (avatar !== undefined) {
@@ -288,6 +321,8 @@ const updateSettings = async (req, res, next) => {
     const userObj = user.toObject();
     userObj.hasSecurityPin = Boolean(user.securityPin);
     delete userObj.securityPin;
+    delete userObj.password;
+    userObj.settings = sanitizeUserSettings(user.settings);
 
     res.json({
       success: true,
@@ -304,7 +339,7 @@ const updateSettings = async (req, res, next) => {
 const demoLogin = async (req, res, next) => {
   try {
     const demoEmail = 'protrader@tradejourn.com';
-    let user = await User.findOne({ email: demoEmail });
+    let user = await User.findOne({ email: demoEmail }).maxTimeMS(5000);
 
     if (!user) {
       user = await User.create({
@@ -341,7 +376,7 @@ const demoLogin = async (req, res, next) => {
         role: 'demo',
         isDemo: true,
         avatar: user.avatar || '',
-        settings: user.settings,
+        settings: sanitizeUserSettings(user.settings),
         hasSecurityPin: true
       }
     });
@@ -355,7 +390,7 @@ const demoLogin = async (req, res, next) => {
 // @access  Public
 const socialLogin = async (req, res, next) => {
   try {
-    const { provider, idToken } = req.body;
+    const { provider, idToken } = req.body || {};
 
     if (!idToken || typeof idToken !== 'string' || idToken.trim() === '') {
       return res.status(400).json({
@@ -379,7 +414,7 @@ const socialLogin = async (req, res, next) => {
     const { email: verifiedEmail, name: verifiedName, sub } = verifiedProfile;
 
     // Securely find user by cryptographically verified email
-    let user = await User.findOne({ email: verifiedEmail }).select('+securityPin');
+    let user = await User.findOne({ email: verifiedEmail }).select('+securityPin').maxTimeMS(5000);
 
     if (!user) {
       const providerTag = (provider || 'google').toLowerCase();
@@ -414,7 +449,7 @@ const socialLogin = async (req, res, next) => {
         phoneNumber: user.phoneNumber || '',
         role: user.role,
         avatar: user.avatar || '',
-        settings: user.settings,
+        settings: sanitizeUserSettings(user.settings),
         hasSecurityPin: Boolean(user.securityPin)
       }
     });

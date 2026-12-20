@@ -1,53 +1,12 @@
 import React, { useState, useMemo } from 'react';
 import { BarChart3, Clock, Compass, Brain, AlertOctagon, CalendarDays } from 'lucide-react';
 import { useCurrency } from '../context/CurrencyContext';
-
-const getTradeProfitUSD = (p) => {
-
-  let rawTp = (p.takeProfit !== undefined && p.takeProfit !== null && p.takeProfit !== '')
-    ? p.takeProfit
-    : (p.takeProfitUSD !== undefined && p.takeProfitUSD !== null && p.takeProfitUSD !== '' ? p.takeProfitUSD : null);
-
-  if (rawTp === null || Number(rawTp) === 0) {
-    try {
-      const overrides = JSON.parse(localStorage.getItem('tradejourn_tp_overrides') || '{}');
-      if (p._id && overrides[p._id] !== undefined) {
-        rawTp = overrides[p._id];
-      } else if (p.tradeName && p.date) {
-        const sig = `${p.tradeName}_${p.date}_${p.time || '00:00'}`;
-        if (overrides[sig] !== undefined) {
-          rawTp = overrides[sig];
-        }
-      } else if (p.date) {
-        const dateKey = `${p.date}_${p.time || '00:00'}`;
-        if (overrides[dateKey] !== undefined) {
-          rawTp = overrides[dateKey];
-        }
-      }
-    } catch (e) {}
-  }
-
-  if (rawTp !== null && rawTp !== undefined && rawTp !== '') {
-    const tp = Number(rawTp);
-    if (!isNaN(tp) && tp !== 0) {
-      if (p.result === 'WIN') return Math.abs(tp);
-      if (p.result === 'LOSS') return tp < 0 ? tp : -tp;
-      if (p.result === 'BE') return 0;
-      return tp;
-    }
-  }
-
-  const pips = Number(p.pips || 0);
-  if (pips !== 0) {
-    if (p.result === 'LOSS' && pips > 0) return -pips;
-    if (p.result === 'WIN' && pips < 0) return Math.abs(pips);
-    if (p.result === 'BE') return 0;
-    return pips;
-  }
-
-  const rResult = Number(p.rResult !== undefined ? p.rResult : (p.result === 'WIN' ? (p.rr || 1.5) : p.result === 'LOSS' ? -1 : 0));
-  return Math.round(rResult * 100);
-};
+import {
+  normalizeTradeResult,
+  getTradeProfitUSD,
+  getTradePips,
+  isWinningTrade
+} from '../utils/tradeClassification';
 
 const formatUSD = (val) => {
   const num = Number(val || 0);
@@ -109,13 +68,46 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
   const formatUSD = (val) => {
     return format(val, { showSign: true, decimals: currency === 'JPY' ? 0 : 2 });
   };
-  const { setups: bkSetups = [], sessions: bkSessions = [], biases: bkBiases = [], emotions: bkEmotions = [], mistakes: bkMistakes = [] } = breakdowns || {};
+  const {
+    setups: bkSetups = [],
+    sessions: bkSessions = [],
+    biases: bkBiases = [],
+    emotions: bkEmotions = [],
+    mistakes: bkMistakes = [],
+    weekdays: bkWeekdays = []
+  } = breakdowns || {};
+
+  // Server breakdowns aggregate across 100% of user trading history (never capped by pagination)
+  const hasServerBreakdowns = Boolean(
+    breakdowns && (
+      Array.isArray(breakdowns.setups) ||
+      Array.isArray(breakdowns.sessions) ||
+      Array.isArray(breakdowns.weekdays)
+    )
+  );
 
   const [setupSort, setSetupSort] = useState('profit'); // 'az' | 'profit'
 
   // 1. Setup Stats Breakdown
   const setupStats = useMemo(() => {
     const sorter = setupSort === 'az' ? sortSetupByAZ : sortByBestPerformance;
+    if (hasServerBreakdowns) {
+      return bkSetups.map(s => {
+        const totProf = s.totalProfit !== undefined
+          ? Math.round(s.totalProfit)
+          : Math.round((s.totalR || 0) * 100);
+        const cnt = s.count || 1;
+        return {
+          setup: s.setup,
+          count: s.count,
+          winRate: s.winRate || 0,
+          avgPips: Math.round(s.avgPips || 0),
+          avgProfit: s.avgProfit !== undefined ? Math.round(s.avgProfit) : Math.round(totProf / cnt),
+          totalProfit: totProf
+        };
+      }).sort(sorter);
+    }
+
     if (trades && trades.length > 0) {
       const map = {};
       for (const t of trades) {
@@ -124,14 +116,8 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
           map[key] = { setup: key, count: 0, wins: 0, totalPips: 0, totalProfit: 0 };
         }
         map[key].count += 1;
-        if (t.result === 'WIN') map[key].wins += 1;
-
-        let pips = Number(t.pips || 0);
-        if (t.result === 'LOSS' && pips > 0) pips = -pips;
-        else if (t.result === 'WIN' && pips < 0) pips = Math.abs(pips);
-        else if (t.result === 'BE') pips = 0;
-        map[key].totalPips += pips;
-
+        if (isWinningTrade(t)) map[key].wins += 1;
+        map[key].totalPips += getTradePips(t);
         map[key].totalProfit += getTradeProfitUSD(t);
       }
 
@@ -145,22 +131,28 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
       })).sort(sorter);
     }
 
-    return bkSetups.map(s => {
-      const totProf = Math.round((s.totalR || 0) * 100);
-      const cnt = s.count || 1;
-      return {
-        setup: s.setup,
-        count: s.count,
-        winRate: s.winRate || 0,
-        avgPips: Math.round(s.avgPips || 0),
-        avgProfit: Math.round(totProf / cnt),
-        totalProfit: totProf
-      };
-    }).sort(sorter);
-  }, [trades, bkSetups, setupSort]);
+    return [];
+  }, [hasServerBreakdowns, trades, bkSetups, setupSort]);
 
   // 2. Session Stats Breakdown (Ranked Best Performance on Top)
   const sessionStats = useMemo(() => {
+    if (hasServerBreakdowns) {
+      return bkSessions.map(s => {
+        const totProf = s.totalProfit !== undefined
+          ? Math.round(s.totalProfit)
+          : Math.round((s.totalR || 0) * 100);
+        const cnt = s.count || 1;
+        return {
+          session: s.session,
+          count: s.count,
+          winRate: s.winRate || 0,
+          avgPips: Math.round(s.avgPips || 0),
+          avgProfit: s.avgProfit !== undefined ? Math.round(s.avgProfit) : Math.round(totProf / cnt),
+          totalProfit: totProf
+        };
+      }).sort(sortByBestPerformance);
+    }
+
     if (trades && trades.length > 0) {
       const map = {};
       for (const t of trades) {
@@ -169,14 +161,8 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
           map[key] = { session: key, count: 0, wins: 0, totalPips: 0, totalProfit: 0 };
         }
         map[key].count += 1;
-        if (t.result === 'WIN') map[key].wins += 1;
-
-        let pips = Number(t.pips || 0);
-        if (t.result === 'LOSS' && pips > 0) pips = -pips;
-        else if (t.result === 'WIN' && pips < 0) pips = Math.abs(pips);
-        else if (t.result === 'BE') pips = 0;
-        map[key].totalPips += pips;
-
+        if (isWinningTrade(t)) map[key].wins += 1;
+        map[key].totalPips += getTradePips(t);
         map[key].totalProfit += getTradeProfitUSD(t);
       }
 
@@ -190,19 +176,8 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
       })).sort(sortByBestPerformance);
     }
 
-    return bkSessions.map(s => {
-      const totProf = Math.round((s.totalR || 0) * 100);
-      const cnt = s.count || 1;
-      return {
-        session: s.session,
-        count: s.count,
-        winRate: s.winRate || 0,
-        avgPips: 0,
-        avgProfit: Math.round(totProf / cnt),
-        totalProfit: totProf
-      };
-    }).sort(sortByBestPerformance);
-  }, [trades, bkSessions]);
+    return [];
+  }, [hasServerBreakdowns, trades, bkSessions]);
 
   // 3. Weekday Performance & P&L Breakdown (Monday to Friday + Weekends)
   const [weekdaySort, setWeekdaySort] = useState('day'); // 'day' | 'profit'
@@ -219,14 +194,44 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
         losses: 0,
         be: 0,
         totalPips: 0,
-        totalProfit: 0
+        totalProfit: 0,
+        winRate: 0,
+        avgPips: 0,
+        avgProfit: 0
       };
     });
+
+    if (hasServerBreakdowns && Array.isArray(bkWeekdays)) {
+      for (const w of bkWeekdays) {
+        if (!w?.weekday) continue;
+        const idx = dayOrder.indexOf(w.weekday);
+        map[w.weekday] = {
+          weekday: w.weekday,
+          order: idx !== -1 ? idx : 7,
+          count: Number(w.count || 0),
+          wins: Number(w.wins || 0),
+          losses: Number(w.losses || 0),
+          be: Number(w.be || 0),
+          totalPips: Math.round(w.totalPips || 0),
+          totalProfit: Math.round(w.totalProfit || 0),
+          winRate: Number(w.winRate || 0),
+          avgPips: Math.round(w.avgPips || 0),
+          avgProfit: Math.round(w.avgProfit || 0)
+        };
+      }
+      const list = Object.values(map).filter(
+        d => d.count > 0 || ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].includes(d.weekday)
+      );
+      if (weekdaySort === 'profit') {
+        return [...list].sort(sortByBestPerformance);
+      }
+      return [...list].sort((a, b) => a.order - b.order);
+    }
 
     if (trades && trades.length > 0) {
       for (const t of trades) {
         if (!t.date) continue;
-        const parts = t.date.split('-');
+        const parts = String(t.date).slice(0, 10).split('-');
         if (parts.length !== 3) continue;
         const y = Number(parts[0]);
         const m = Number(parts[1]);
@@ -248,16 +253,11 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
           };
         }
         map[dayName].count += 1;
-        if (t.result === 'WIN') map[dayName].wins += 1;
-        else if (t.result === 'LOSS') map[dayName].losses += 1;
-        else if (t.result === 'BE') map[dayName].be += 1;
-
-        let pips = Number(t.pips || 0);
-        if (t.result === 'LOSS' && pips > 0) pips = -pips;
-        else if (t.result === 'WIN' && pips < 0) pips = Math.abs(pips);
-        else if (t.result === 'BE') pips = 0;
-        map[dayName].totalPips += pips;
-
+        const norm = normalizeTradeResult(t);
+        if (norm === 'WIN') map[dayName].wins += 1;
+        else if (norm === 'LOSS') map[dayName].losses += 1;
+        else if (norm === 'BE') map[dayName].be += 1;
+        map[dayName].totalPips += getTradePips(t);
         map[dayName].totalProfit += getTradeProfitUSD(t);
       }
     }
@@ -278,10 +278,27 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
       return [...list].sort(sortByBestPerformance);
     }
     return [...list].sort((a, b) => a.order - b.order);
-  }, [trades, weekdaySort]);
+  }, [hasServerBreakdowns, bkWeekdays, trades, weekdaySort]);
 
   // 3. Market Bias Stats Breakdown (Ranked Best Performance on Top)
   const biasStats = useMemo(() => {
+    if (hasServerBreakdowns) {
+      return bkBiases.map(b => {
+        const totProf = b.totalProfit !== undefined
+          ? Math.round(b.totalProfit)
+          : Math.round((b.totalR || 0) * 100);
+        const cnt = b.count || 1;
+        return {
+          bias: b.bias,
+          count: b.count,
+          winRate: b.winRate || 0,
+          avgPips: Math.round(b.avgPips || 0),
+          avgProfit: b.avgProfit !== undefined ? Math.round(b.avgProfit) : Math.round(totProf / cnt),
+          totalProfit: totProf
+        };
+      }).sort(sortByBestPerformance);
+    }
+
     if (trades && trades.length > 0) {
       const map = {};
       for (const t of trades) {
@@ -290,14 +307,8 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
           map[key] = { bias: key, count: 0, wins: 0, totalPips: 0, totalProfit: 0 };
         }
         map[key].count += 1;
-        if (t.result === 'WIN') map[key].wins += 1;
-
-        let pips = Number(t.pips || 0);
-        if (t.result === 'LOSS' && pips > 0) pips = -pips;
-        else if (t.result === 'WIN' && pips < 0) pips = Math.abs(pips);
-        else if (t.result === 'BE') pips = 0;
-        map[key].totalPips += pips;
-
+        if (isWinningTrade(t)) map[key].wins += 1;
+        map[key].totalPips += getTradePips(t);
         map[key].totalProfit += getTradeProfitUSD(t);
       }
 
@@ -311,22 +322,28 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
       })).sort(sortByBestPerformance);
     }
 
-    return bkBiases.map(b => {
-      const totProf = Math.round((b.totalR || 0) * 100);
-      const cnt = b.count || 1;
-      return {
-        bias: b.bias,
-        count: b.count,
-        winRate: b.winRate || 0,
-        avgPips: 0,
-        avgProfit: Math.round(totProf / cnt),
-        totalProfit: totProf
-      };
-    }).sort(sortByBestPerformance);
-  }, [trades, bkBiases]);
+    return [];
+  }, [hasServerBreakdowns, trades, bkBiases]);
 
   // 4. Emotional State Matrix Breakdown (Ranked Best Performance on Top)
   const emotionStats = useMemo(() => {
+    if (hasServerBreakdowns) {
+      return bkEmotions.map(e => {
+        const totProf = e.totalProfit !== undefined
+          ? Math.round(e.totalProfit)
+          : Math.round((e.totalR || 0) * 100);
+        const cnt = e.count || 1;
+        return {
+          emotion: e.emotion,
+          count: e.count,
+          winRate: e.winRate || 0,
+          avgPips: Math.round(e.avgPips || 0),
+          avgProfit: e.avgProfit !== undefined ? Math.round(e.avgProfit) : Math.round(totProf / cnt),
+          totalProfit: totProf
+        };
+      }).sort(sortByBestPerformance);
+    }
+
     if (trades && trades.length > 0) {
       const map = {};
       for (const t of trades) {
@@ -335,14 +352,8 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
           map[key] = { emotion: key, count: 0, wins: 0, totalPips: 0, totalProfit: 0 };
         }
         map[key].count += 1;
-        if (t.result === 'WIN') map[key].wins += 1;
-
-        let pips = Number(t.pips || 0);
-        if (t.result === 'LOSS' && pips > 0) pips = -pips;
-        else if (t.result === 'WIN' && pips < 0) pips = Math.abs(pips);
-        else if (t.result === 'BE') pips = 0;
-        map[key].totalPips += pips;
-
+        if (isWinningTrade(t)) map[key].wins += 1;
+        map[key].totalPips += getTradePips(t);
         map[key].totalProfit += getTradeProfitUSD(t);
       }
 
@@ -356,22 +367,28 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
       })).sort(sortByBestPerformance);
     }
 
-    return bkEmotions.map(e => {
-      const totProf = Math.round((e.totalR || 0) * 100);
-      const cnt = e.count || 1;
-      return {
-        emotion: e.emotion,
-        count: e.count,
-        winRate: e.winRate || 0,
-        avgPips: 0,
-        avgProfit: Math.round(totProf / cnt),
-        totalProfit: totProf
-      };
-    }).sort(sortByBestPerformance);
-  }, [trades, bkEmotions]);
+    return [];
+  }, [hasServerBreakdowns, trades, bkEmotions]);
 
   // 5. Execution Mistakes Breakdown
   const mistakeStats = useMemo(() => {
+    if (hasServerBreakdowns) {
+      return bkMistakes.map(m => {
+        const totProf = m.totalProfit !== undefined
+          ? Math.round(m.totalProfit)
+          : Math.round((m.totalR || 0) * 100);
+        const cnt = m.count || 1;
+        return {
+          mistake: m.mistake,
+          count: m.count,
+          winRate: m.winRate || 0,
+          avgPips: Math.round(m.avgPips || 0),
+          avgProfit: m.avgProfit !== undefined ? Math.round(m.avgProfit) : Math.round(totProf / cnt),
+          totalProfit: totProf
+        };
+      }).sort((a, b) => a.totalProfit - b.totalProfit);
+    }
+
     if (trades && trades.length > 0) {
       const map = {};
       for (const t of trades) {
@@ -382,14 +399,8 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
             map[m] = { mistake: m, count: 0, wins: 0, totalPips: 0, totalProfit: 0 };
           }
           map[m].count += 1;
-          if (t.result === 'WIN') map[m].wins += 1;
-
-          let pips = Number(t.pips || 0);
-          if (t.result === 'LOSS' && pips > 0) pips = -pips;
-          else if (t.result === 'WIN' && pips < 0) pips = Math.abs(pips);
-          else if (t.result === 'BE') pips = 0;
-          map[m].totalPips += pips;
-
+          if (isWinningTrade(t)) map[m].wins += 1;
+          map[m].totalPips += getTradePips(t);
           map[m].totalProfit += getTradeProfitUSD(t);
         }
       }
@@ -404,19 +415,8 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
       })).sort((a, b) => a.totalProfit - b.totalProfit);
     }
 
-    return bkMistakes.map(m => {
-      const totProf = Math.round((m.totalR || 0) * 100);
-      const cnt = m.count || 1;
-      return {
-        mistake: m.mistake,
-        count: m.count,
-        winRate: m.winRate || 0,
-        avgPips: 0,
-        avgProfit: Math.round(totProf / cnt),
-        totalProfit: totProf
-      };
-    });
-  }, [trades, bkMistakes]);
+    return [];
+  }, [hasServerBreakdowns, trades, bkMistakes]);
 
   if (!breakdowns && (!trades || trades.length === 0)) {
     return (

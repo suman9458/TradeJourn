@@ -547,21 +547,6 @@ export const EquityChart = ({ curve = [] }) => {
     return () => el.removeEventListener('wheel', onWheel);
   }, [handleProfitZoomIn, handleProfitZoomOut, handleProfitPanBy]);
 
-  if (!curve || curve.length === 0) {
-    return (
-      <div className="dashboard-panel poppins-page">
-        <div className="panel-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Activity size={20} color="var(--profit)" />
-            <h3>Pips and Profit Trajectory</h3>
-          </div>
-        </div>
-        <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '50px 0' }}>
-          No closed trades yet to generate trajectory curves. Add trades to track cumulative pips and USD profit performance.
-        </p>
-      </div>
-    );
-  }
 
   // 1. Pips HUD statistics
   const totalPipsGain = Number(processedPipsData.reduce((sum, p) => sum + (p.pipsGain || 0), 0).toFixed(1));
@@ -681,6 +666,22 @@ export const EquityChart = ({ curve = [] }) => {
 
   const isProfitZoomed = profitZoom.start > 0 || profitZoom.end < profitDataPoints.length - 1;
   const profitZoomRatio = profitDataPoints.length > 0 ? Math.round((profitDataPoints.length / (visibleProfitDataPoints.length || 1)) * 100) : 100;
+
+  if (!curve || curve.length === 0) {
+    return (
+      <div className="dashboard-panel poppins-page">
+        <div className="panel-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Activity size={20} color="var(--profit)" />
+            <h3>Pips and Profit Trajectory</h3>
+          </div>
+        </div>
+        <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '50px 0' }}>
+          No closed trades yet to generate trajectory curves. Add trades to track cumulative pips and USD profit performance.
+        </p>
+      </div>
+    );
+  }
 
   const renderPipsChart = () => (
     /* =========================================================================

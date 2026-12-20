@@ -11,6 +11,7 @@ import { api } from '../services/api';
 import { compressImageFile, processAndUploadChartImage, getTradeImages, processAndUploadMultipleImages } from '../utils/imageHelper';
 import {
   normalizeTradeResult,
+  isCompletedTrade,
   isWinningTrade,
   isLosingTrade,
   isBreakEvenTrade,
@@ -117,8 +118,8 @@ export const ModernPipsDashboard = ({
 
   // All trade records for dynamic auditing
   const allTrades = useMemo(() => {
-    if (Array.isArray(trades) && trades.length > 0) return trades;
-    if (Array.isArray(recentTrades) && recentTrades.length > 0) return recentTrades;
+    if (Array.isArray(trades) && trades.length > 0) return trades.filter(Boolean);
+    if (Array.isArray(recentTrades) && recentTrades.length > 0) return recentTrades.filter(Boolean);
     return [];
   }, [trades, recentTrades]);
 
@@ -357,14 +358,14 @@ export const ModernPipsDashboard = ({
   const [hoveredAsset, setHoveredAsset] = useState(null);
 
   // Core metrics calculated dynamically from server stats (full history) or trades fallback
-  const totalTradesCount = stats?.totalTrades !== undefined ? stats.totalTrades : allTrades.length;
+  const totalTradesCount = stats?.totalTrades !== undefined && stats?.totalTrades !== null ? toSafeNum(stats.totalTrades) : allTrades.length;
   const winningTrades = useMemo(() => allTrades.filter(isWinningTrade), [allTrades]);
   const losingTrades = useMemo(() => allTrades.filter(isLosingTrade), [allTrades]);
   const beTrades = useMemo(() => allTrades.filter(isBreakEvenTrade), [allTrades]);
 
-  const winCount = stats?.winningTrades !== undefined ? stats.winningTrades : winningTrades.length;
-  const lossCount = stats?.losingTrades !== undefined ? stats.losingTrades : losingTrades.length;
-  const beCount = stats?.breakEvenTrades !== undefined ? stats.breakEvenTrades : beTrades.length;
+  const winCount = stats?.winningTrades !== undefined && stats?.winningTrades !== null ? toSafeNum(stats.winningTrades) : winningTrades.length;
+  const lossCount = stats?.losingTrades !== undefined && stats?.losingTrades !== null ? toSafeNum(stats.losingTrades) : losingTrades.length;
+  const beCount = stats?.breakEvenTrades !== undefined && stats?.breakEvenTrades !== null ? toSafeNum(stats.breakEvenTrades) : beTrades.length;
 
   const winRateVal = totalTradesCount > 0
     ? (stats?.winRate !== undefined && stats?.winRate !== null
@@ -372,8 +373,8 @@ export const ModernPipsDashboard = ({
         : Number(((winCount / totalTradesCount) * 100).toFixed(1)))
     : 0;
 
-  const totalPipsVal = stats?.totalPips !== undefined
-    ? Math.round(stats.totalPips)
+  const totalPipsVal = stats?.totalPips !== undefined && stats?.totalPips !== null
+    ? Math.round(toSafeNum(stats.totalPips))
     : allTrades.reduce((sum, t) => sum + getTradePips(t), 0);
 
   // Dynamic Risk:Reward Ratio (Avg RR for user)
@@ -382,7 +383,7 @@ export const ModernPipsDashboard = ({
       return `1 : ${Number(stats.avgRR).toFixed(1)}`;
     }
     const validTrades = allTrades.filter(t => {
-      const val = Number(t.rr !== undefined && t.rr !== null ? t.rr : t.rResult);
+      const val = Number(t?.rr !== undefined && t?.rr !== null ? t.rr : t?.rResult);
       return !isNaN(val) && val > 0;
     });
 
@@ -911,7 +912,7 @@ export const ModernPipsDashboard = ({
     const serverYearly = Array.isArray(breakdowns?.yearly) ? breakdowns.yearly : null;
     return sortedYears.map(y => {
       if (serverYearly) {
-        const yItem = serverYearly.find(item => item._id === y);
+        const yItem = serverYearly.find(item => item?._id === y);
         const count = yItem?.count || 0;
         const pips = Number(yItem?.totalPips || 0);
         const profitUSD = Number(yItem?.totalProfitUSD || 0);
@@ -1068,8 +1069,8 @@ export const ModernPipsDashboard = ({
   // 4. DYNAMIC TRADE DIRECTION (Donut: Buy vs Sell across 100% history)
   const directionData = useMemo(() => {
     if (Array.isArray(breakdowns?.directions)) {
-      const buyRow = breakdowns.directions.find(d => d.direction === 'Buy');
-      const sellRow = breakdowns.directions.find(d => d.direction === 'Sell');
+      const buyRow = breakdowns.directions.find(d => d?.direction === 'Buy');
+      const sellRow = breakdowns.directions.find(d => d?.direction === 'Sell');
       const buyCount = Number(buyRow?.count || 0);
       const sellCount = Number(sellRow?.count || 0);
       const total = buyCount + sellCount;
@@ -1238,7 +1239,7 @@ export const ModernPipsDashboard = ({
         };
       }
 
-      const dayTrades = allTrades.filter(t => t.date === dateKey && isCompletedTrade(t));
+      const dayTrades = allTrades.filter(t => t?.date === dateKey && isCompletedTrade(t));
       if (dayTrades.length === 0) {
         return { status: 'none', pips: 0, dayProfit: 0, profitText: null, tradesCount: 0 };
       }

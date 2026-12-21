@@ -8,6 +8,7 @@ const OtpToken = require('../models/OtpToken');
 const { generateOtp, sendOtp } = require('../services/otpService');
 const { verifyOAuthIdToken } = require('../services/oauthService');
 const { sanitizeUserSettings } = require('../utils/logger');
+const { ensureDemoAccount1000Trades } = require('../utils/demoTradeGenerator');
 
 const generateToken = (id, tokenVersion = 0) => {
   const secret = process.env.JWT_SECRET;
@@ -348,7 +349,7 @@ const demoLogin = async (req, res, next) => {
         dob: '1996-01-15',
         tradingExperience: 'Expert',
         email: demoEmail,
-        password: 'Password123!',
+        password: process.env.DEMO_SEED_PASSWORD || crypto.randomBytes(24).toString('hex'),
         role: 'demo'
       });
       await Playbook.create({ userId: user._id });
@@ -359,6 +360,8 @@ const demoLogin = async (req, res, next) => {
       user.tradingExperience = user.tradingExperience || 'Expert';
       await user.save();
     }
+
+    await ensureDemoAccount1000Trades(user._id);
 
     const token = generateToken(user._id, user.tokenVersion || 0);
 

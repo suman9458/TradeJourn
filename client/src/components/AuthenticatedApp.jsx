@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Bell, RefreshCw, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { Sidebar } from './Sidebar';
@@ -25,6 +25,17 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { api } from '../services/api';
 import { exportTradeHistoryPDF } from '../utils/exportPDF';
 import { getLocalTodayDateString } from '../utils/tradeClassification';
+import {
+  getReminderScopeKey,
+  loadReminderSettings,
+  isDeviceNotificationsSupported,
+  getDeviceNotificationPermission,
+  registerNotificationServiceWorker,
+  requestDeviceNotificationPermission,
+  consumePostSignupNotificationPrompt,
+  isNotificationPromptDismissed,
+  dismissNotificationPrompt
+} from '../utils/reminderHelper';
 
 const VALID_TABS = ['overview', 'charts', 'analytics', 'ai-coach', 'reviews', 'goals', 'database', 'mt5', 'feedback-responses', 'user-details'];
 
@@ -76,6 +87,7 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
   const [dashboardLoading, setDashboardLoading] = useState(false);
   const [dashboardError, setDashboardError] = useState(null);
   const [dashboardWarning, setDashboardWarning] = useState(null);
+  const [showNotifPermissionBanner, setShowNotifPermissionBanner] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const fetchSeqRef = useRef(0);
   const prevUserScopeRef = useRef(null);
@@ -118,13 +130,116 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
   }, [loading, token, user?._id, user?.userId, user?.hasSecurityPin]);
 
   const handleCloseSetupPin = () => {
-    if (user) {
-      const userKey = user._id || user.id || user.userId || 'current_user';
-      localStorage.setItem(`tradejourn_pin_dismissed_${userKey}`, 'true');
-    }
+    const userKey = user?._id || user?.id || user?.userId || 'current_user';
+    localStorage.setItem(`tradejourn_pin_dismissed_${userKey}`, 'true');
     sessionStorage.setItem('tradejourn_dismissed_pin_prompt', 'true');
     setIsSetupPinOpen(false);
   };
+
+  // Register Service Worker & ask browser / phone APK notification permission after signup or first browser open
+  useEffect(() => {
+    if (loading || !token || !user) return undefined;
+    let cancelled = false;
+    const scopeKey = getReminderScopeKey(user);
+
+    const evaluatePermissionPrompt = async () => {
+      await registerNotificationServiceWorker();
+      if (cancelled || !isDeviceNotificationsSupported()) return;
+
+      const settings = loadReminderSettings(scopeKey);
+      if (!settings.enabled) {
+        if (!cancelled) setShowNotifPermissionBanner(false);
+        return;
+      }
+
+      let perm = await getDeviceNotificationPermission();
+      const justSignedUp = consumePostSignupNotificationPrompt(scopeKey);
+      if (justSignedUp && perm === 'default') {
+        perm = await requestDeviceNotificationPermission();
+        window.dispatchEvent(new CustomEvent('tradejourn:notif-permission-updated'));
+      }
+
+      if (!cancelled) {
+        const dismissed = isNotificationPromptDismissed(scopeKey);
+        setShowNotifPermissionBanner(perm === 'default' && !dismissed);
+      }
+    };
+
+    evaluatePermissionPrompt();
+
+    const onPermSync = async () => {
+      const perm = await getDeviceNotificationPermission();
+      if (!cancelled && perm !== 'default') {
+        setShowNotifPermissionBanner(false);
+      }
+    };
+    window.addEventListener('tradejourn:notif-permission-updated', onPermSync);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('tradejourn:notif-permission-updated', onPermSync);
+    };
+  }, [loading, token, user]);
+
+  const handleAllowNotifPermission = async () => {
+    const perm = await requestDeviceNotificationPermission();
+    window.dispatchEvent(new CustomEvent('tradejourn:notif-permission-updated'));
+    setShowNotifPermissionBanner(false);
+    if (perm === 'granted') {
+      showToast('Browser & phone notifications enabled for your daily reminder.', 'success', {
+        dedupeKey: 'notif-perm-granted'
+      });
+    } else if (perm === 'denied') {
+      const scopeKey = getReminderScopeKey(user);
+      dismissNotificationPrompt(scopeKey);
+    }
+  };
+
+  const handleDismissNotifBanner = () => {
+    dismissNotificationPrompt(getReminderScopeKey(user));
+    setShowNotifPermissionBanner(false);
+  };
+
+  // Land on Add Trade modal when opening or clicking a daily reminder notification (Web, PWA, or Phone APK)
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    let openTimer = null;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('action') === 'add-trade') {
+      params.delete('action');
+      const cleaned = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}${window.location.hash}`;
+      window.history.replaceState(window.history.state, '', cleaned);
+      openTimer = setTimeout(() => setIsAddTradeOpen(true), 120);
+    }
+
+    const onSwMessage = (event) => {
+      if (event?.data?.type === 'OPEN_ADD_TRADE') {
+        setIsAddTradeOpen(true);
+      }
+    };
+    const swContainer = navigator?.serviceWorker;
+    if (swContainer && typeof swContainer.addEventListener === 'function') {
+      swContainer.addEventListener('message', onSwMessage);
+    }
+
+    let capListenerPromise = null;
+    const localNotifs = window.Capacitor?.Plugins?.LocalNotifications;
+    if (localNotifs && typeof localNotifs.addListener === 'function') {
+      capListenerPromise = localNotifs.addListener('localNotificationActionPerformed', () => {
+        setIsAddTradeOpen(true);
+      });
+    }
+
+    return () => {
+      if (openTimer) clearTimeout(openTimer);
+      if (swContainer && typeof swContainer.removeEventListener === 'function') {
+        swContainer.removeEventListener('message', onSwMessage);
+      }
+      if (capListenerPromise && typeof capListenerPromise.then === 'function') {
+        capListenerPromise.then((handle) => handle?.remove?.()).catch(() => {});
+      }
+    };
+  }, []);
 
   const clearCachedDashboardData = useCallback(() => {
     setStats(null);
@@ -432,6 +547,33 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
               <RefreshCw size={14} className={dashboardLoading ? 'spin' : ''} />
               <span>{dashboardLoading ? 'Retrying...' : 'Retry'}</span>
             </button>
+          </div>
+        )}
+
+        {showNotifPermissionBanner && (
+          <div className="tj-data-banner tj-notif-perm-banner" role="status">
+            <div className="tj-data-banner-left">
+              <Bell size={16} style={{ flexShrink: 0 }} />
+              <span>Allow notifications on this browser &amp; phone APK so you never miss your daily trade journal reminder.</span>
+            </div>
+            <div className="tj-notif-banner-actions">
+              <button
+                type="button"
+                className="tj-data-banner-retry tj-notif-allow-cta"
+                onClick={handleAllowNotifPermission}
+              >
+                Allow
+              </button>
+              <button
+                type="button"
+                className="notif-header-icon-btn"
+                onClick={handleDismissNotifBanner}
+                aria-label="Dismiss notification permission prompt"
+                title="Not now"
+              >
+                <X size={14} />
+              </button>
+            </div>
           </div>
         )}
 

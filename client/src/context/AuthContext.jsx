@@ -1,5 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
+import {
+  getReminderScopeKey,
+  markPostSignupNotificationPrompt,
+  requestDeviceNotificationPermission
+} from '../utils/reminderHelper';
 
 const AuthContext = createContext(null);
 
@@ -106,6 +111,9 @@ export const AuthProvider = ({ children }) => {
   const register = async (userData) => {
     const data = await api.register(userData);
     localStorage.setItem('tradejourn_token', data.token);
+    markPostSignupNotificationPrompt(getReminderScopeKey(data.user));
+    // Trigger browser / phone APK notification permission prompt cleanly right after signup
+    requestDeviceNotificationPermission().catch(() => {});
     setAuthNotice(null);
     setToken(data.token);
     setUser(data.user);

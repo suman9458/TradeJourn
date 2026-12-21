@@ -400,7 +400,20 @@ export const EquityChart = ({ curve = [] }) => {
   }, [pipsZoom, pipsDataPoints.length]);
 
   const handlePipsPointerMove = useCallback((e) => {
-    if (!isPipsDragging || !pipsDragRef.current) return;
+    if (!isPipsDragging || !pipsDragRef.current) {
+      if (visiblePipsDataPoints.length > 80 && pipsSvgRef.current) {
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const rect = pipsSvgRef.current.getBoundingClientRect();
+        if (rect.width > 0) {
+          const svgX = ((clientX - rect.left) / rect.width) * 880;
+          const rel = Math.max(0, Math.min(1, (svgX - 64) / (880 - 128)));
+          const idx = Math.round(rel * (visiblePipsDataPoints.length - 1));
+          const pt = visiblePipsDataPoints[idx];
+          if (pt && pt.tradeIndex > 0) setHoveredPipsPoint(pt);
+        }
+      }
+      return;
+    }
     const clientX = e.touches ? e.touches[0].clientX : e.clientX;
     const dx = clientX - pipsDragRef.current.startX;
 
@@ -425,7 +438,7 @@ export const EquityChart = ({ curve = [] }) => {
     }
 
     setPipsZoom({ start: newStart, end: newEnd });
-  }, [isPipsDragging, pipsDataPoints.length]);
+  }, [isPipsDragging, pipsDataPoints.length, visiblePipsDataPoints]);
 
   const handlePipsPointerUp = useCallback(() => {
     setIsPipsDragging(false);
@@ -444,7 +457,20 @@ export const EquityChart = ({ curve = [] }) => {
   }, [profitZoom, profitDataPoints.length]);
 
   const handleProfitPointerMove = useCallback((e) => {
-    if (!isProfitDragging || !profitDragRef.current) return;
+    if (!isProfitDragging || !profitDragRef.current) {
+      if (visibleProfitDataPoints.length > 80 && profitSvgRef.current) {
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const rect = profitSvgRef.current.getBoundingClientRect();
+        if (rect.width > 0) {
+          const svgX = ((clientX - rect.left) / rect.width) * 880;
+          const rel = Math.max(0, Math.min(1, (svgX - 64) / (880 - 128)));
+          const idx = Math.round(rel * (visibleProfitDataPoints.length - 1));
+          const pt = visibleProfitDataPoints[idx];
+          if (pt && pt.tradeIndex > 0) setHoveredProfitPoint(pt);
+        }
+      }
+      return;
+    }
     const clientX = e.touches ? e.touches[0].clientX : e.clientX;
     const dx = clientX - profitDragRef.current.startX;
 
@@ -469,7 +495,7 @@ export const EquityChart = ({ curve = [] }) => {
     }
 
     setProfitZoom({ start: newStart, end: newEnd });
-  }, [isProfitDragging, profitDataPoints.length]);
+  }, [isProfitDragging, profitDataPoints.length, visibleProfitDataPoints]);
 
   const handleProfitPointerUp = useCallback(() => {
     setIsProfitDragging(false);
@@ -907,8 +933,10 @@ export const EquityChart = ({ curve = [] }) => {
 
               {/* Faded Vertical Grid Lines */}
               {visiblePipsDataPoints.map((p, i) => {
-                const cx = getXPips(i);
+                const vStep = visiblePipsDataPoints.length > 36 ? Math.ceil(visiblePipsDataPoints.length / 18) : 1;
                 const isHovered = hoveredPipsPoint === p;
+                if (!isHovered && i % vStep !== 0 && i !== visiblePipsDataPoints.length - 1) return null;
+                const cx = getXPips(i);
                 return (
                   <line
                     key={`pips-vgrid-${i}`}
@@ -1001,6 +1029,7 @@ export const EquityChart = ({ curve = [] }) => {
                 const cx = getXPips(i);
                 const isGain = p.pips > 0;
                 const barHeight = Math.min(graphHeight * 0.45, (Math.abs(p.pips) / rangePips) * graphHeight);
+                const pillarW = Math.max(1.2, Math.min(10, (graphWidth / Math.max(1, visiblePipsDataPoints.length)) * 0.58));
 
                 if (p.pips === 0) return null;
 
@@ -1008,20 +1037,20 @@ export const EquityChart = ({ curve = [] }) => {
                   <g key={`pips-pillar-${i}`} opacity={hoveredPipsPoint === p ? 0.9 : 0.45}>
                     {isGain ? (
                       <rect
-                        x={cx - 5}
+                        x={cx - pillarW / 2}
                         y={pipsZeroY - barHeight}
-                        width={10}
+                        width={pillarW}
                         height={barHeight}
-                        rx={3}
+                        rx={Math.min(3, pillarW / 2)}
                         fill="url(#gainBarGrad)"
                       />
                     ) : (
                       <rect
-                        x={cx - 5}
+                        x={cx - pillarW / 2}
                         y={pipsZeroY}
-                        width={10}
+                        width={pillarW}
                         height={barHeight}
-                        rx={3}
+                        rx={Math.min(3, pillarW / 2)}
                         fill="url(#lossBarGrad)"
                       />
                     )}
@@ -1045,12 +1074,15 @@ export const EquityChart = ({ curve = [] }) => {
 
               {/* Data Point Dots & Hover Interactivity */}
               {visiblePipsDataPoints.map((p, i) => {
+                const dotStep = visiblePipsDataPoints.length > 80 ? Math.ceil(visiblePipsDataPoints.length / 60) : 1;
+                const isHovered = hoveredPipsPoint === p;
+                const isBaseline = p.tradeIndex === 0;
+                const isLast = i === visiblePipsDataPoints.length - 1;
+                if (!isHovered && !isBaseline && !isLast && i % dotStep !== 0) return null;
                 const cx = getXPips(i);
                 const cy = getPipsY(p.cumulativePips);
                 const isWin = p.result === 'WIN';
                 const isLoss = p.result === 'LOSS';
-                const isHovered = hoveredPipsPoint === p;
-                const isBaseline = p.tradeIndex === 0;
 
                 return (
                   <g
@@ -1062,7 +1094,7 @@ export const EquityChart = ({ curve = [] }) => {
                       className="chart-data-dot"
                       cx={cx}
                       cy={cy}
-                      r={isHovered ? 6.5 : isBaseline ? 3 : 4}
+                      r={isHovered ? 6.5 : isBaseline ? 3 : (visiblePipsDataPoints.length > 80 ? 2.6 : 4)}
                       fill={isBaseline ? 'var(--accent-cyan)' : isWin ? 'var(--profit)' : isLoss ? 'var(--loss)' : 'var(--warning)'}
                       strokeWidth={isHovered ? 2 : 1.2}
                       style={{ transition: 'all 0.15s ease' }}
@@ -1350,8 +1382,10 @@ export const EquityChart = ({ curve = [] }) => {
 
           {/* Faded Vertical Grid Lines */}
           {visibleProfitDataPoints.map((p, i) => {
-            const cx = getXProfit(i);
+            const vStep = visibleProfitDataPoints.length > 36 ? Math.ceil(visibleProfitDataPoints.length / 18) : 1;
             const isHovered = hoveredProfitPoint === p;
+            if (!isHovered && i % vStep !== 0 && i !== visibleProfitDataPoints.length - 1) return null;
+            const cx = getXProfit(i);
             return (
               <line
                 key={`profit-vgrid-${i}`}
@@ -1444,6 +1478,7 @@ export const EquityChart = ({ curve = [] }) => {
             const cx = getXProfit(i);
             const isGain = p.profitUSD > 0;
             const barHeight = Math.min(graphHeight * 0.45, (Math.abs(p.profitUSD) / rangeProfit) * graphHeight);
+            const pillarW = Math.max(1.2, Math.min(10, (graphWidth / Math.max(1, visibleProfitDataPoints.length)) * 0.58));
 
             if (p.profitUSD === 0) return null;
 
@@ -1451,20 +1486,20 @@ export const EquityChart = ({ curve = [] }) => {
               <g key={`profit-pillar-${i}`} opacity={hoveredProfitPoint === p ? 0.9 : 0.45}>
                 {isGain ? (
                   <rect
-                    x={cx - 5}
+                    x={cx - pillarW / 2}
                     y={profitZeroY - barHeight}
-                    width={10}
+                    width={pillarW}
                     height={barHeight}
-                    rx={3}
+                    rx={Math.min(3, pillarW / 2)}
                     fill="url(#profitGainBarGrad)"
                   />
                 ) : (
                   <rect
-                    x={cx - 5}
+                    x={cx - pillarW / 2}
                     y={profitZeroY}
-                    width={10}
+                    width={pillarW}
                     height={barHeight}
-                    rx={3}
+                    rx={Math.min(3, pillarW / 2)}
                     fill="url(#profitLossBarGrad)"
                   />
                 )}
@@ -1488,12 +1523,15 @@ export const EquityChart = ({ curve = [] }) => {
 
           {/* Data Point Dots & Hover Interactivity */}
           {visibleProfitDataPoints.map((p, i) => {
+            const dotStep = visibleProfitDataPoints.length > 80 ? Math.ceil(visibleProfitDataPoints.length / 60) : 1;
+            const isHovered = hoveredProfitPoint === p;
+            const isBaseline = p.tradeIndex === 0;
+            const isLast = i === visibleProfitDataPoints.length - 1;
+            if (!isHovered && !isBaseline && !isLast && i % dotStep !== 0) return null;
             const cx = getXProfit(i);
             const cy = getProfitY(p.cumulativeProfitUSD);
             const isWin = p.result === 'WIN';
             const isLoss = p.result === 'LOSS';
-            const isHovered = hoveredProfitPoint === p;
-            const isBaseline = p.tradeIndex === 0;
 
             return (
               <g
@@ -1505,7 +1543,7 @@ export const EquityChart = ({ curve = [] }) => {
                   className="chart-data-dot"
                   cx={cx}
                   cy={cy}
-                  r={isHovered ? 6.5 : isBaseline ? 3 : 4}
+                  r={isHovered ? 6.5 : isBaseline ? 3 : (visibleProfitDataPoints.length > 80 ? 2.6 : 4)}
                   fill={isBaseline ? 'var(--accent-cyan)' : isWin ? 'var(--profit)' : isLoss ? 'var(--loss)' : 'var(--warning)'}
                   strokeWidth={isHovered ? 2 : 1.2}
                   style={{ transition: 'all 0.15s ease' }}

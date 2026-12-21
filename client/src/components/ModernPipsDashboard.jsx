@@ -426,7 +426,9 @@ export const ModernPipsDashboard = ({
         curPips,
         lastPips,
         curProfit,
-        lastProfit
+        lastProfit,
+        curAvgRR = 0,
+        lastAvgRR = 0
       } = breakdowns.momTrends;
 
       if (curCount === 0 && Array.isArray(breakdowns.monthly) && breakdowns.monthly.length > 0) {
@@ -490,6 +492,14 @@ export const ModernPipsDashboard = ({
         profitTrendUp = curProfit >= 0;
       }
 
+      let rrTrend = '+0.0%';
+      let rrTrendUp = true;
+      if (lastAvgRR > 0 && curAvgRR > 0) {
+        const diff = ((curAvgRR - lastAvgRR) / lastAvgRR) * 100;
+        rrTrend = `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}%`;
+        rrTrendUp = diff >= 0;
+      }
+
       return {
         tradesTrend,
         tradesTrendUp,
@@ -499,8 +509,8 @@ export const ModernPipsDashboard = ({
         profitTrendUp,
         pipsTrend,
         pipsTrendUp,
-        rrTrend: '+0.0%',
-        rrTrendUp: true
+        rrTrend,
+        rrTrendUp
       };
     }
 
@@ -1271,6 +1281,7 @@ export const ModernPipsDashboard = ({
         day: prevDayNum,
         isOtherMonth: true,
         dateKey: prevDateKey,
+        dayResult: metrics.status,
         status: metrics.status === 'none' ? 'none other-month' : `${metrics.status} other-month`,
         pips: `${metrics.pips >= 0 ? '+' : ''}${Math.round(metrics.pips)}`,
         profitUSD: metrics.dayProfit,
@@ -1294,6 +1305,7 @@ export const ModernPipsDashboard = ({
         isOtherMonth: false,
         isToday,
         dateKey,
+        dayResult: metrics.status,
         status: isToday ? `${metrics.status} is-today` : metrics.status,
         pips: `${metrics.pips >= 0 ? '+' : ''}${Math.round(metrics.pips)}`,
         profitUSD: metrics.dayProfit,
@@ -1322,6 +1334,7 @@ export const ModernPipsDashboard = ({
         day: nextDay,
         isOtherMonth: true,
         dateKey: nextDateKey,
+        dayResult: metrics.status,
         status: metrics.status === 'none' ? 'none other-month' : `${metrics.status} other-month`,
         pips: `${metrics.pips >= 0 ? '+' : ''}${Math.round(metrics.pips)}`,
         profitUSD: metrics.dayProfit,
@@ -1332,6 +1345,21 @@ export const ModernPipsDashboard = ({
 
     return days;
   }, [calendarApiDays, allTrades, selectedMonth, formatCompact]);
+
+  const calendarMonthSummary = useMemo(() => {
+    const activeDays = calendarDays.filter(d => !d.isOtherMonth && d.tradesCount > 0);
+    let winDays = 0;
+    let lossDays = 0;
+    let beDays = 0;
+    for (const d of activeDays) {
+      if (d.dayResult === 'win') winDays += 1;
+      else if (d.dayResult === 'loss') lossDays += 1;
+      else if (d.dayResult === 'be') beDays += 1;
+    }
+    const totalActive = activeDays.length;
+    const dayWinRate = totalActive > 0 ? Number(((winDays / totalActive) * 100).toFixed(1)) : 0;
+    return { winDays, lossDays, beDays, totalActive, dayWinRate };
+  }, [calendarDays]);
 
   // 9. DYNAMIC KEY METRICS (Avg Win, Avg Loss, Largest Win, Largest Loss in P&L $ and Pips across all history)
   const keyMetrics = useMemo(() => {
@@ -2222,6 +2250,13 @@ export const ModernPipsDashboard = ({
                   )}
                 </div>
               ))}
+            </div>
+
+            <div className="calendar-day-summary" aria-label="Monthly trading days breakdown">
+              <span className="day-sum-pill win">{calendarMonthSummary.winDays} Win Days</span>
+              <span className="day-sum-pill loss">{calendarMonthSummary.lossDays} Loss Days</span>
+              <span className="day-sum-pill be">{calendarMonthSummary.beDays} BE Days</span>
+              <span className="day-sum-pill wr">Day WR {calendarMonthSummary.dayWinRate}%</span>
             </div>
           </div>
         </div>

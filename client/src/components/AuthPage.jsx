@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
+import { requestDeviceNotificationPermission } from '../utils/reminderHelper';
 
 export const AuthPage = ({
   onDemoAccess,
@@ -363,6 +364,10 @@ export const AuthPage = ({
       setError('Please agree to the Terms & Conditions to create an account');
       return;
     }
+
+    // Trigger notification permission inside the synchronous submit gesture so
+    // macOS Safari, iOS PWA, Android Chrome, and Windows prompt reliably.
+    requestDeviceNotificationPermission().catch(() => {});
 
     setLoading(true);
 

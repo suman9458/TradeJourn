@@ -10,6 +10,12 @@ const {
   getReferenceDateWindow
 } = require('../utils/tradeClassification');
 
+const {
+  DEMO_TRADE_COUNT,
+  generateDemoTrades,
+  buildTradeDocumentsForInsert
+} = require('../utils/demoTradeGenerator');
+
 const toObjectId = (id) => (
   mongoose.Types.ObjectId.isValid(id) ? new mongoose.Types.ObjectId(String(id)) : id
 );
@@ -566,382 +572,34 @@ const checkSuspectedDuplicates = async (req, res, next) => {
   }
 };
 
-const getOffsetDate = (daysAgo) => {
-  const d = new Date();
-  d.setDate(d.getDate() - daysAgo);
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
-const getDynamicSampleTrades = () => [
-  {
-    tradeName: 'EURUSD London Liquidity Reversal',
-    date: getOffsetDate(0),
-    time: '08:30',
-    instrument: 'EURUSD',
-    levelTraded: 'Previous Day Low Sweep',
-    session: 'London',
-    bias: 'Bullish',
-    result: 'WIN',
-    rr: 2.4,
-    pips: 32,
-    setupRating: 'A+',
-    entryType: 'Confirmation',
-    confirmation: 'Yes',
-    emotion: 'Calm',
-    reasonEarlyExit: 'None',
-    marketCondition: 'Trending',
-    mistakes: ['None'],
-    notes: 'Clean sweep of Asian low followed by 5m MSS.'
-  },
-  {
-    tradeName: 'XAUUSD NY Open Breakout',
-    date: getOffsetDate(0),
-    time: '14:45',
-    instrument: 'XAUUSD',
-    levelTraded: 'Daily Resistance 2640',
-    session: 'New York',
-    bias: 'Bullish',
-    result: 'WIN',
-    rr: 1.8,
-    pips: 85,
-    setupRating: 'A',
-    entryType: 'Breakout',
-    confirmation: 'Yes',
-    emotion: 'Confident',
-    reasonEarlyExit: 'None',
-    marketCondition: 'Volatile',
-    mistakes: ['None'],
-    notes: 'Entered on retest of 2640 level.'
-  },
-  {
-    tradeName: 'GBPUSD Early Impulse Chasing',
-    date: getOffsetDate(1),
-    time: '07:15',
-    instrument: 'GBPUSD',
-    levelTraded: 'Mid-range Pivot',
-    session: 'Asian',
-    bias: 'Bearish',
-    result: 'LOSS',
-    rr: 1.5,
-    pips: -18,
-    setupRating: 'C',
-    entryType: 'Early Entry',
-    confirmation: 'No',
-    emotion: 'FOMO',
-    reasonEarlyExit: 'Impatience',
-    marketCondition: 'Choppy',
-    mistakes: ['Early Entry', 'FOMO', 'Entered Without Setup'],
-    notes: 'Chased candle before London open.'
-  },
-  {
-    tradeName: 'NAS100 London Rejection',
-    date: getOffsetDate(2),
-    time: '09:15',
-    instrument: 'NAS100',
-    levelTraded: 'H4 Order Block',
-    session: 'London',
-    bias: 'Bearish',
-    result: 'WIN',
-    rr: 3.1,
-    pips: 110,
-    setupRating: 'A+',
-    entryType: 'Liquidity Sweep',
-    confirmation: 'Yes',
-    emotion: 'Focused',
-    reasonEarlyExit: 'None',
-    marketCondition: 'Trending',
-    mistakes: ['None'],
-    notes: 'Patience paid off.'
-  },
-  {
-    tradeName: 'USDJPY Retest Fear Exit',
-    date: getOffsetDate(3),
-    time: '13:30',
-    instrument: 'USDJPY',
-    levelTraded: '152.00 Psychological Level',
-    session: 'London + New York',
-    bias: 'Bullish',
-    result: 'WIN',
-    rr: 0.8,
-    pips: 14,
-    setupRating: 'B+',
-    entryType: 'Retest',
-    confirmation: 'Yes',
-    emotion: 'Fear',
-    reasonEarlyExit: 'Fear',
-    marketCondition: 'Ranging',
-    mistakes: ['Early Exit'],
-    notes: 'Exited early because 1m candle showed wick rejection.'
-  },
-  {
-    tradeName: 'XAUUSD Post-Loss Revenge',
-    date: getOffsetDate(4),
-    time: '16:00',
-    instrument: 'XAUUSD',
-    levelTraded: 'Random 1m Support',
-    session: 'New York',
-    bias: 'Bullish',
-    result: 'LOSS',
-    rr: 1.2,
-    pips: -45,
-    setupRating: 'D',
-    entryType: 'Other',
-    confirmation: 'No',
-    emotion: 'Revenge',
-    reasonEarlyExit: 'None',
-    marketCondition: 'Choppy',
-    mistakes: ['Revenge Trading', 'Entered Without Setup'],
-    notes: 'Took trade right after losing stop-out.'
-  },
-  {
-    tradeName: 'EURUSD New York Continuation',
-    date: getOffsetDate(5),
-    time: '15:15',
-    instrument: 'EURUSD',
-    levelTraded: '1.0850 Demand Zone',
-    session: 'New York',
-    bias: 'Bullish',
-    result: 'WIN',
-    rr: 2.0,
-    pips: 26,
-    setupRating: 'A',
-    entryType: 'Confirmation',
-    confirmation: 'Yes',
-    emotion: 'Calm',
-    reasonEarlyExit: 'None',
-    marketCondition: 'Trending',
-    mistakes: ['None'],
-    notes: 'Respected trend continuation.'
-  },
-  {
-    tradeName: 'US30 Breakout Hesitation',
-    date: getOffsetDate(7),
-    time: '14:30',
-    instrument: 'US30',
-    levelTraded: 'Opening Range High',
-    session: 'New York',
-    bias: 'Bullish',
-    result: 'BE',
-    rr: 1.5,
-    pips: 5,
-    setupRating: 'B',
-    entryType: 'Breakout',
-    confirmation: 'Partial',
-    emotion: 'Hesitant',
-    reasonEarlyExit: 'Moved SL',
-    marketCondition: 'Volatile',
-    mistakes: ['Moved SL'],
-    notes: 'Moved stop loss to breakeven too fast.'
-  },
-  {
-    tradeName: 'GBPUSD Asian Range Expansion',
-    date: getOffsetDate(10),
-    time: '02:30',
-    instrument: 'GBPUSD',
-    levelTraded: 'Tokyo High Sweep',
-    session: 'Asian',
-    bias: 'Bearish',
-    result: 'WIN',
-    rr: 1.6,
-    pips: 20,
-    setupRating: 'B+',
-    entryType: 'Liquidity Sweep',
-    confirmation: 'Yes',
-    emotion: 'Calm',
-    reasonEarlyExit: 'None',
-    marketCondition: 'Ranging',
-    mistakes: ['None']
-  },
-  {
-    tradeName: 'EURUSD London Continuation',
-    date: getOffsetDate(14),
-    time: '08:45',
-    instrument: 'EURUSD',
-    levelTraded: '1.0810 Order Block',
-    session: 'London',
-    bias: 'Bullish',
-    result: 'WIN',
-    rr: 2.2,
-    pips: 28,
-    setupRating: 'A+',
-    entryType: 'Confirmation',
-    confirmation: 'Yes',
-    emotion: 'Confident',
-    reasonEarlyExit: 'None',
-    marketCondition: 'Trending',
-    mistakes: ['None']
-  },
-  {
-    tradeName: 'XAUUSD August Macro Rally',
-    date: getOffsetDate(18),
-    time: '14:00',
-    instrument: 'XAUUSD',
-    levelTraded: '2600 Breakout',
-    session: 'New York',
-    bias: 'Bullish',
-    result: 'WIN',
-    rr: 2.8,
-    pips: 140,
-    setupRating: 'A+',
-    entryType: 'Breakout',
-    confirmation: 'Yes',
-    emotion: 'Focused',
-    reasonEarlyExit: 'None',
-    marketCondition: 'Trending',
-    mistakes: ['None']
-  },
-  {
-    tradeName: 'EURUSD Jackson Hole Sweep',
-    date: getOffsetDate(24),
-    time: '13:00',
-    instrument: 'EURUSD',
-    levelTraded: 'Daily Fair Value Gap',
-    session: 'New York',
-    bias: 'Bearish',
-    result: 'WIN',
-    rr: 2.1,
-    pips: 45,
-    setupRating: 'A',
-    entryType: 'Liquidity Sweep',
-    confirmation: 'Yes',
-    emotion: 'Calm',
-    reasonEarlyExit: 'None',
-    marketCondition: 'Volatile',
-    mistakes: ['None']
-  },
-  {
-    tradeName: 'GBPUSD Support Breakdown',
-    date: getOffsetDate(32),
-    time: '09:00',
-    instrument: 'GBPUSD',
-    levelTraded: '1.2950 Support',
-    session: 'London',
-    bias: 'Bearish',
-    result: 'LOSS',
-    rr: 1.5,
-    pips: -25,
-    setupRating: 'C',
-    entryType: 'Breakout',
-    confirmation: 'Partial',
-    emotion: 'Anxious',
-    reasonEarlyExit: 'None',
-    marketCondition: 'Choppy',
-    mistakes: ['Late Entry']
-  },
-  {
-    tradeName: 'US30 July Index Ramp',
-    date: getOffsetDate(42),
-    time: '15:30',
-    instrument: 'US30',
-    levelTraded: '41,500 Support',
-    session: 'New York',
-    bias: 'Bullish',
-    result: 'WIN',
-    rr: 2.5,
-    pips: 95,
-    setupRating: 'A',
-    entryType: 'Retest',
-    confirmation: 'Yes',
-    emotion: 'Confident',
-    reasonEarlyExit: 'None',
-    marketCondition: 'Trending',
-    mistakes: ['None']
-  },
-  {
-    tradeName: 'EURUSD Mid-Summer Range',
-    date: getOffsetDate(55),
-    time: '10:15',
-    instrument: 'EURUSD',
-    levelTraded: 'Weekly Range EQ',
-    session: 'London',
-    bias: 'Bearish',
-    result: 'WIN',
-    rr: 1.7,
-    pips: 24,
-    setupRating: 'B+',
-    entryType: 'Confirmation',
-    confirmation: 'Yes',
-    emotion: 'Calm',
-    reasonEarlyExit: 'None',
-    marketCondition: 'Ranging',
-    mistakes: ['None']
-  },
-  {
-    tradeName: 'XAUUSD June Pullback',
-    date: getOffsetDate(75),
-    time: '11:00',
-    instrument: 'XAUUSD',
-    levelTraded: '2540 Resistance',
-    session: 'Asian',
-    bias: 'Bearish',
-    result: 'LOSS',
-    rr: 1.5,
-    pips: -35,
-    setupRating: 'B',
-    entryType: 'Early Entry',
-    confirmation: 'No',
-    emotion: 'Impatient',
-    reasonEarlyExit: 'Greed',
-    marketCondition: 'Choppy',
-    mistakes: ['Early Entry']
-  },
-  {
-    tradeName: 'EURUSD May Liquidity Cleanse',
-    date: getOffsetDate(95),
-    time: '08:15',
-    instrument: 'EURUSD',
-    levelTraded: 'Asian Low Sweep',
-    session: 'London',
-    bias: 'Bullish',
-    result: 'WIN',
-    rr: 2.3,
-    pips: 38,
-    setupRating: 'A+',
-    entryType: 'Liquidity Sweep',
-    confirmation: 'Yes',
-    emotion: 'Calm',
-    reasonEarlyExit: 'None',
-    marketCondition: 'Trending',
-    mistakes: ['None']
-  }
-];
-
-const seedTradesForUser = async (userId) => {
+const seedTradesForUser = async (userId, count = DEMO_TRADE_COUNT) => {
   await Trade.deleteMany({ userId });
-  const sampleTrades = getDynamicSampleTrades();
-  const createdTrades = [];
-  for (const item of sampleTrades) {
-    const trade = new Trade({
-      ...item,
-      userId
-    });
-    await trade.save();
-    createdTrades.push(trade);
-  }
+  const sampleTrades = generateDemoTrades(count);
+  const docs = buildTradeDocumentsForInsert(userId, sampleTrades);
+  const createdTrades = await Trade.insertMany(docs, { ordered: true });
   return createdTrades;
 };
 
-    // @desc    Seed realistic sample trades for the currently logged in user
-    // @route   POST /api/trades/seed
-    // @access  Private
-    const seedSampleTrades = async (req, res, next) => {
-      try {
-        const userId = req.user._id;
-        const createdTrades = await seedTradesForUser(userId);
+// @desc    Seed realistic sample trades for the currently logged in user
+// @route   POST /api/trades/seed
+// @access  Private
+const seedSampleTrades = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+    const requestedCount = Number(req.body?.count || req.query?.count) || DEMO_TRADE_COUNT;
+    const safeCount = Math.max(1, Math.min(2000, Math.floor(requestedCount)));
+    const createdTrades = await seedTradesForUser(userId, safeCount);
 
-        res.status(201).json({
-          success: true,
-          message: `Successfully seeded ${createdTrades.length} institutional sample trades.`,
-          count: createdTrades.length,
-          trades: createdTrades
-        });
-      } catch (error) {
-        next(error);
-      }
-    };
+    res.status(201).json({
+      success: true,
+      message: `Successfully seeded ${createdTrades.length} institutional sample trades.`,
+      count: createdTrades.length,
+      trades: createdTrades
+    });
+  } catch (error) {
+    next(error);
+  }
+};
 
 module.exports = {
   getTrades,

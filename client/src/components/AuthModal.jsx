@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, LogIn, UserPlus, Play, User, AtSign, Calendar, Lock, AlertTriangle, ShieldCheck, KeyRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
+import { requestDeviceNotificationPermission } from '../utils/reminderHelper';
 
 export const AuthModal = ({ isOpen, onClose }) => {
   const { login, register, demoLogin, authNotice, clearAuthNotice } = useAuth();
@@ -47,6 +48,9 @@ export const AuthModal = ({ isOpen, onClose }) => {
         if (securityPin.trim() && !/^\d{4}$/.test(securityPin.trim())) {
           throw new Error('Security PIN must be exactly 4 digits');
         }
+
+        // Capture user gesture synchronously before async API call for Safari/Mac/Phone permission prompt
+        requestDeviceNotificationPermission().catch(() => {});
 
         await register({
           name: name.trim(),

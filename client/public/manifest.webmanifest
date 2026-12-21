@@ -1,4 +1,6 @@
 {
+  "id": "/",
+  "scope": "/",
   "name": "TradeJourn — Trading Journal & Performance Analytics",
   "short_name": "TradeJourn",
   "description": "Digital trading journal, execution analytics, prop firm challenge tracking, MT5 sync, and AI behavioral coaching.",

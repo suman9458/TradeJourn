@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, FileText, RefreshCw, Menu, Clock, Sun, Moon, Settings } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { NotificationBell } from './NotificationBell';
 
 const LiveClock = () => {
   const [timeStr, setTimeStr] = useState(() => {
@@ -58,6 +59,11 @@ export const Navbar = ({
         </div>
 
         <div className="topbar-utility-actions">
+          <NotificationBell
+            key={user?._id || user?.id || user?.userId || 'guest'}
+            onOpenAddTrade={onOpenAddTrade}
+          />
+
           {onToggleTheme && (
             <button
               type="button"

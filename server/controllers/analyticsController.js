@@ -609,7 +609,13 @@ const getBreakdowns = async (req, res, next) => {
                 effPips: 1,
                 effR: 1,
                 effProfitUSD: 1,
-                normResult: 1
+                normResult: 1,
+                rrPos: {
+                  $let: {
+                    vars: { v: { $convert: { input: '$rr', to: 'double', onError: 0, onNull: 0 } } },
+                    in: { $cond: [{ $gt: ['$$v', 0] }, '$$v', 0] }
+                  }
+                }
               }
             },
             { $match: { yearMonth: { $regex: /^\d{4}-\d{2}$/ } } },
@@ -621,7 +627,9 @@ const getBreakdowns = async (req, res, next) => {
                 losses: { $sum: { $cond: [{ $eq: ['$normResult', 'LOSS'] }, 1, 0] } },
                 totalPips: { $sum: '$effPips' },
                 totalR: { $sum: '$effR' },
-                totalProfitUSD: { $sum: '$effProfitUSD' }
+                totalProfitUSD: { $sum: '$effProfitUSD' },
+                rrSum: { $sum: '$rrPos' },
+                rrCount: { $sum: { $cond: [{ $gt: ['$rrPos', 0] }, 1, 0] } }
               }
             },
             { $sort: { _id: 1 } }
@@ -736,6 +744,9 @@ const getBreakdowns = async (req, res, next) => {
     const curMonthBucket = monthlyArr.find((m) => m._id === curMonthKey) || { totalProfitUSD: 0, totalPips: 0, count: 0, wins: 0 };
     const lastMonthBucket = monthlyArr.find((m) => m._id === lastMonthKey) || { totalProfitUSD: 0, totalPips: 0, count: 0, wins: 0 };
 
+    const curAvgRR = curMonthBucket.rrCount > 0 ? Number((curMonthBucket.rrSum / curMonthBucket.rrCount).toFixed(2)) : 0;
+    const lastAvgRR = lastMonthBucket.rrCount > 0 ? Number((lastMonthBucket.rrSum / lastMonthBucket.rrCount).toFixed(2)) : 0;
+
     res.json({
       success: true,
       data: {
@@ -762,7 +773,9 @@ const getBreakdowns = async (req, res, next) => {
           curCount: curMonthBucket.count || 0,
           lastCount: lastMonthBucket.count || 0,
           curWins: curMonthBucket.wins || 0,
-          lastWins: lastMonthBucket.wins || 0
+          lastWins: lastMonthBucket.wins || 0,
+          curAvgRR,
+          lastAvgRR
         }
       }
     });
@@ -817,8 +830,8 @@ const getCalendarStats = async (req, res, next) => {
       days[r._id] = {
         date: r._id,
         tradesCount: r.tradesCount,
-        profitUSD: Math.round(r.profitUSD || 0),
-        pips: Math.round(r.pips || 0),
+        profitUSD: Number((r.profitUSD || 0).toFixed(2)),
+        pips: Number((r.pips || 0).toFixed(1)),
         wins: r.wins,
         losses: r.losses,
         be: r.be

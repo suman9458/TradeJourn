@@ -69,10 +69,14 @@ export const ToastProvider = ({ children }) => {
     const durationMs = typeof opts.durationMs === 'number'
       ? opts.durationMs
       : (DEFAULT_DURATIONS[type] || 4200);
+    const onClick = typeof opts.onClick === 'function' ? opts.onClick : null;
+    const actionHint = typeof opts.actionHint === 'string' && opts.actionHint.trim()
+      ? opts.actionHint.trim()
+      : null;
 
     setToasts((prev) => {
       const withoutDup = prev.filter((t) => t.dedupeKey !== dedupeKey);
-      return [...withoutDup.slice(-2), { id, type, title, message, dedupeKey }];
+      return [...withoutDup.slice(-2), { id, type, title, message, dedupeKey, onClick, actionHint }];
     });
 
     if (durationMs > 0) {
@@ -144,11 +148,25 @@ export const ToastProvider = ({ children }) => {
         <div className="tj-toast-stack" aria-live="polite" aria-atomic="false">
           {toasts.map((toast) => {
             const Icon = ICON_BY_TYPE[toast.type] || Info;
+            const isClickable = typeof toast.onClick === 'function';
+            const handleActivate = () => {
+              if (!isClickable) return;
+              toast.onClick();
+              dismissToast(toast.id);
+            };
             return (
               <div
                 key={toast.id}
-                className={`tj-toast tj-toast-${toast.type}`}
+                className={`tj-toast tj-toast-${toast.type}${isClickable ? ' tj-toast-clickable' : ''}`}
                 role={toast.type === 'error' ? 'alert' : 'status'}
+                tabIndex={isClickable ? 0 : undefined}
+                onClick={isClickable ? handleActivate : undefined}
+                onKeyDown={isClickable ? (e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleActivate();
+                  }
+                } : undefined}
               >
                 <span className="tj-toast-icon" aria-hidden="true">
                   <Icon size={17} />
@@ -156,11 +174,15 @@ export const ToastProvider = ({ children }) => {
                 <div className="tj-toast-body">
                   {toast.title && <div className="tj-toast-title">{toast.title}</div>}
                   <div className="tj-toast-message">{toast.message}</div>
+                  {toast.actionHint && <div className="tj-toast-hint">{toast.actionHint}</div>}
                 </div>
                 <button
                   type="button"
                   className="tj-toast-close"
-                  onClick={() => dismissToast(toast.id)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    dismissToast(toast.id);
+                  }}
                   aria-label="Dismiss notification"
                 >
                   <X size={14} />

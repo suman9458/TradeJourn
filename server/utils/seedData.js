@@ -3,7 +3,7 @@ const User = require('../models/User');
 const Playbook = require('../models/Playbook');
 const Goal = require('../models/Goal');
 const Trade = require('../models/Trade');
-const { seedTradesForUser } = require('../controllers/tradeController');
+const { ensureDemoAccount1000Trades } = require('./demoTradeGenerator');
 
 const seedDemoData = async () => {
   // SEC-04 Hardening: In production, skip mock credentials seeding, but ensure admin identity & email stay synchronized
@@ -49,6 +49,14 @@ const seedDemoData = async () => {
         if (changed) {
           await adminUser.save();
           console.log(`✅ Production Admin account synchronized to ${adminUser.userId} (${adminUser.email}).`);
+        }
+      }
+      // Sync existing read-only @protrader demo sample trades (never touches user/admin credentials)
+      const existingDemo = await User.findOne({ email: 'protrader@tradejourn.com' }).select('_id');
+      if (existingDemo) {
+        const seeded = await ensureDemoAccount1000Trades(existingDemo._id);
+        if (seeded && seeded.length) {
+          console.log(`✅ Production @protrader demo sample refreshed (${seeded.length} trades).`);
         }
       }
     } catch (prodErr) {
@@ -173,15 +181,9 @@ const seedDemoData = async () => {
     }
 
     if (user) {
-      const now = new Date();
-      const todayStr = now.toISOString().slice(0, 10);
-      const todayTrade = await Trade.findOne({ userId: user._id, date: todayStr });
-      const tradeCount = await Trade.countDocuments({ userId: user._id });
-
-      if (tradeCount === 0 || !todayTrade) {
-        console.log(`Refreshing dynamic demo trades for ${demoEmail}...`);
-        await seedTradesForUser(user._id);
-        console.log(`Dynamic demo trades for ${demoEmail} refreshed successfully.`);
+      const seeded = await ensureDemoAccount1000Trades(user._id);
+      if (seeded && seeded.length) {
+        console.log(`✅ Demo trades for ${demoEmail} refreshed (${seeded.length} sample trades).`);
       }
     }
 

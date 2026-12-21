@@ -9,6 +9,10 @@ import {
   CheckCheck,
   Trash2,
   Plus,
+  Play,
+  Pause,
+  ChevronDown,
+  Check,
   X
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -25,6 +29,7 @@ import {
   loadNotifications,
   saveNotifications,
   playReminderSound,
+  stopReminderSound,
   isDeviceNotificationsSupported,
   getDeviceNotificationPermission,
   registerNotificationServiceWorker,
@@ -42,12 +47,21 @@ export const NotificationBell = ({ onOpenAddTrade }) => {
   const [activePane, setActivePane] = useState('feed'); // 'feed' | 'settings'
   const [settings, setSettings] = useState(() => loadReminderSettings(scopeKey));
   const [notifications, setNotifications] = useState(() => loadNotifications(scopeKey));
+  const [clearingIds, setClearingIds] = useState(() => new Set());
+  const [isSoundMenuOpen, setIsSoundMenuOpen] = useState(false);
+  const [playingSoundId, setPlayingSoundId] = useState(null);
   const [devicePerm, setDevicePerm] = useState('default');
   const [osDeliveryBlocked, setOsDeliveryBlocked] = useState(false);
   const [deviceSupported] = useState(() => isDeviceNotificationsSupported());
 
   const wrapperRef = useRef(null);
   const settingsRef = useRef(settings);
+  const clearTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
+    stopReminderSound();
+  }, []);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -81,11 +95,19 @@ export const NotificationBell = ({ onOpenAddTrade }) => {
     if (!isOpen) return undefined;
     const handleOutside = (e) => {
       if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
+        stopReminderSound();
+        setPlayingSoundId(null);
+        setIsSoundMenuOpen(false);
         setIsOpen(false);
       }
     };
     const handleEsc = (e) => {
-      if (e.key === 'Escape') setIsOpen(false);
+      if (e.key === 'Escape') {
+        stopReminderSound();
+        setPlayingSoundId(null);
+        setIsSoundMenuOpen(false);
+        setIsOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('keydown', handleEsc);
@@ -169,16 +191,55 @@ export const NotificationBell = ({ onOpenAddTrade }) => {
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
+  const handleStopSoundPreview = () => {
+    stopReminderSound();
+    setPlayingSoundId(null);
+  };
+
+  const handlePlaySoundPreview = (soundId) => {
+    if (!soundId || soundId === 'none') {
+      handleStopSoundPreview();
+      return;
+    }
+    setPlayingSoundId(soundId);
+    const started = playReminderSound(soundId, {
+      onEnded: () => setPlayingSoundId((cur) => (cur === soundId ? null : cur))
+    });
+    if (!started) {
+      setPlayingSoundId(null);
+    }
+  };
+
+  const handleToggleSoundPreview = (soundId) => {
+    if (playingSoundId === soundId) {
+      handleStopSoundPreview();
+    } else {
+      handlePlaySoundPreview(soundId);
+    }
+  };
+
   const handleToggleOpen = () => {
     setIsOpen((prev) => {
       const next = !prev;
-      if (next) setActivePane('feed');
+      if (next) {
+        setActivePane('feed');
+      } else {
+        handleStopSoundPreview();
+        setIsSoundMenuOpen(false);
+      }
       return next;
     });
   };
 
   const handleToggleEnabled = () => {
-    setSettings((prev) => ({ ...prev, enabled: !prev.enabled }));
+    setSettings((prev) => {
+      const nextEnabled = !prev.enabled;
+      if (!nextEnabled) {
+        handleStopSoundPreview();
+        setIsSoundMenuOpen(false);
+      }
+      return { ...prev, enabled: nextEnabled };
+    });
   };
 
   const handleTimeChange = (e) => {
@@ -188,13 +249,14 @@ export const NotificationBell = ({ onOpenAddTrade }) => {
     setSettings((prev) => ({ ...prev, time: val, lastTriggeredDate: '' }));
   };
 
-  const handleSoundChange = (e) => {
-    const nextSound = e.target.value;
+  const handleSelectSound = (nextSound) => {
     setSettings((prev) => ({ ...prev, sound: nextSound }));
-    if (nextSound !== 'none') {
-      playReminderSound(nextSound);
-    }
+    setIsSoundMenuOpen(false);
+    handleStopSoundPreview();
   };
+
+  const selectedSoundOption = REMINDER_SOUND_OPTIONS.find((opt) => opt.id === settings.sound)
+    || REMINDER_SOUND_OPTIONS[0];
 
   const handleRequestDevicePermission = async () => {
     const nextPerm = await requestDeviceNotificationPermission();
@@ -211,7 +273,18 @@ export const NotificationBell = ({ onOpenAddTrade }) => {
   };
 
   const handleClearAll = () => {
-    setNotifications([]);
+    if (notifications.length === 0 || clearingIds.size > 0) return;
+
+    const clearSet = new Set(notifications.map((n) => n.id));
+    setClearingIds(clearSet);
+
+    if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
+    const slideDurationMs = 300 + Math.min(Math.max(notifications.length - 1, 0), 5) * 45;
+    clearTimerRef.current = setTimeout(() => {
+      setNotifications((prev) => prev.filter((n) => !clearSet.has(n.id)));
+      setClearingIds(new Set());
+      clearTimerRef.current = null;
+    }, slideDurationMs);
   };
 
   return (
@@ -246,7 +319,11 @@ export const NotificationBell = ({ onOpenAddTrade }) => {
                 <button
                   type="button"
                   className="notif-header-icon-btn"
-                  onClick={() => setActivePane('feed')}
+                  onClick={() => {
+                    handleStopSoundPreview();
+                    setIsSoundMenuOpen(false);
+                    setActivePane('feed');
+                  }}
                   title="Back to Notifications"
                   aria-label="Back to Notifications"
                 >
@@ -262,7 +339,14 @@ export const NotificationBell = ({ onOpenAddTrade }) => {
               <button
                 type="button"
                 className={`notif-header-icon-btn ${activePane === 'settings' ? 'active' : ''}`}
-                onClick={() => setActivePane((prev) => (prev === 'settings' ? 'feed' : 'settings'))}
+                onClick={() => {
+                  const nextPane = activePane === 'settings' ? 'feed' : 'settings';
+                  if (nextPane !== 'settings') {
+                    handleStopSoundPreview();
+                    setIsSoundMenuOpen(false);
+                  }
+                  setActivePane(nextPane);
+                }}
                 title={activePane === 'settings' ? 'Back to Notifications' : 'Notification & Reminder Settings'}
                 aria-label="Notification Settings"
               >
@@ -271,7 +355,11 @@ export const NotificationBell = ({ onOpenAddTrade }) => {
               <button
                 type="button"
                 className="notif-header-icon-btn"
-                onClick={() => setIsOpen(false)}
+                onClick={() => {
+                  handleStopSoundPreview();
+                  setIsSoundMenuOpen(false);
+                  setIsOpen(false);
+                }}
                 title="Close"
                 aria-label="Close notifications"
               >
@@ -297,11 +385,21 @@ export const NotificationBell = ({ onOpenAddTrade }) => {
 
               {notifications.length > 0 && (
                 <div className="notif-feed-toolbar">
-                  <button type="button" className="notif-text-action" onClick={handleMarkAllRead}>
+                  <button
+                    type="button"
+                    className="notif-text-action"
+                    onClick={handleMarkAllRead}
+                    disabled={clearingIds.size > 0}
+                  >
                     <CheckCheck size={13} />
                     <span>Mark all read</span>
                   </button>
-                  <button type="button" className="notif-text-action danger" onClick={handleClearAll}>
+                  <button
+                    type="button"
+                    className="notif-text-action danger"
+                    onClick={handleClearAll}
+                    disabled={clearingIds.size > 0}
+                  >
                     <Trash2 size={13} />
                     <span>Clear</span>
                   </button>
@@ -318,40 +416,45 @@ export const NotificationBell = ({ onOpenAddTrade }) => {
                 </div>
               ) : (
                 <div className="notif-feed-list">
-                  {notifications.map((item) => (
-                    <div
-                      key={item.id}
-                      className={`notif-feed-item ${item.read ? 'read' : 'unread'}`}
-                      onClick={() => {
-                        handleMarkOneRead(item.id);
-                        if (onOpenAddTrade) {
-                          setIsOpen(false);
-                          onOpenAddTrade();
-                        }
-                      }}
-                    >
-                      <div className="notif-item-top">
-                        <span className="notif-item-title">{item.title}</span>
-                        <span className="notif-item-time">{item.timeLabel}</span>
-                      </div>
-                      <p className="notif-item-msg">{item.message}</p>
-                      {onOpenAddTrade && (
-                        <button
-                          type="button"
-                          className="notif-journal-cta"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleMarkOneRead(item.id);
+                  {notifications.map((item, idx) => {
+                    const isItemClearing = clearingIds.has(item.id);
+                    return (
+                      <div
+                        key={item.id}
+                        className={`notif-feed-item ${item.read ? 'read' : 'unread'}${isItemClearing ? ' clearing' : ''}`}
+                        style={isItemClearing ? { transitionDelay: `${Math.min(idx, 5) * 45}ms` } : undefined}
+                        onClick={() => {
+                          if (isItemClearing) return;
+                          handleMarkOneRead(item.id);
+                          if (onOpenAddTrade) {
                             setIsOpen(false);
                             onOpenAddTrade();
-                          }}
-                        >
-                          <Plus size={13} />
-                          <span>Journal Today&apos;s Trade</span>
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                          }
+                        }}
+                      >
+                        <div className="notif-item-top">
+                          <span className="notif-item-title">{item.title}</span>
+                          <span className="notif-item-time">{item.timeLabel}</span>
+                        </div>
+                        <p className="notif-item-msg">{item.message}</p>
+                        {onOpenAddTrade && (
+                          <button
+                            type="button"
+                            className="notif-journal-cta"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleMarkOneRead(item.id);
+                              setIsOpen(false);
+                              onOpenAddTrade();
+                            }}
+                          >
+                            <Plus size={13} />
+                            <span>Journal Today&apos;s Trade</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -392,60 +495,76 @@ export const NotificationBell = ({ onOpenAddTrade }) => {
                 />
               </div>
 
-              {/* 3. Reminder Sound Selector + Preview */}
+              {/* 3. Reminder Sound Selector with Play/Stop buttons per option */}
               <div className="notif-setting-field">
                 <label className="notif-setting-label" htmlFor="tj-reminder-sound">
                   {settings.sound === 'none' ? <VolumeX size={14} /> : <Volume2 size={14} />}
                   <span>Reminder Sound</span>
                 </label>
-                <div className="notif-sound-row">
-                  <select
-                    id="tj-reminder-sound"
-                    className="notif-input"
-                    value={settings.sound}
-                    onChange={handleSoundChange}
-                    disabled={!settings.enabled}
-                  >
-                    {REMINDER_SOUND_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+                <div className="notif-sound-picker">
                   <button
                     type="button"
-                    className="notif-sound-test-btn"
-                    onClick={() => playReminderSound(settings.sound)}
-                    disabled={!settings.enabled || settings.sound === 'none'}
-                    title="Preview selected sound"
+                    id="tj-reminder-sound"
+                    className={`notif-sound-trigger${isSoundMenuOpen ? ' open' : ''}`}
+                    onClick={() => setIsSoundMenuOpen((prev) => !prev)}
+                    disabled={!settings.enabled}
+                    aria-expanded={isSoundMenuOpen}
+                    aria-haspopup="listbox"
                   >
-                    <Volume2 size={14} />
-                    <span>Test</span>
+                    <span className="notif-sound-trigger-label">{selectedSoundOption?.label}</span>
+                    <ChevronDown size={15} className="notif-sound-chevron" />
                   </button>
+
+                  {isSoundMenuOpen && settings.enabled && (
+                    <div className="notif-sound-menu" role="listbox" aria-label="Reminder Sound Options">
+                      {REMINDER_SOUND_OPTIONS.map((opt) => {
+                        const isSelected = settings.sound === opt.id;
+                        const isPlayingThis = playingSoundId === opt.id;
+                        return (
+                          <div
+                            key={opt.id}
+                            className={`notif-sound-option${isSelected ? ' selected' : ''}${isPlayingThis ? ' playing' : ''}`}
+                          >
+                            <button
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              className="notif-sound-option-select"
+                              onClick={() => handleSelectSound(opt.id)}
+                            >
+                              <Check
+                                size={13}
+                                className={`notif-sound-check${isSelected ? ' visible' : ''}`}
+                              />
+                              <span className="notif-sound-option-label">{opt.label}</span>
+                            </button>
+
+                            {opt.id !== 'none' && (
+                              <button
+                                type="button"
+                                className={`notif-sound-mini-btn ${isPlayingThis ? 'pause' : 'play'}`}
+                                onClick={() => handleToggleSoundPreview(opt.id)}
+                                title={isPlayingThis ? `Pause ${opt.label}` : `Play ${opt.label}`}
+                                aria-label={isPlayingThis ? `Pause ${opt.label}` : `Play ${opt.label}`}
+                              >
+                                {isPlayingThis ? <Pause size={11} /> : <Play size={11} />}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Device Notification Permission Status (Always active when device permits) */}
-              {deviceSupported && settings.enabled && devicePerm === 'granted' && (
-                <>
-                  <div className="notif-perm-inline-note ready">
-                    <span>OS / Device alerts active</span>
-                    <button
-                      type="button"
-                      className="notif-perm-allow-btn ready"
-                      onClick={() => fireReminderNotification(true)}
-                    >
-                      Test Alert
-                    </button>
-                  </div>
-                  {osDeliveryBlocked && (
-                    <div className="notif-perm-inline-note blocked">
-                      <span>
-                        Chrome allowed alerts, but Windows/Mac OS blocked display. Enable notifications for your browser in System Settings → Notifications.
-                      </span>
-                    </div>
-                  )}
-                </>
+              {/* Device Notification Permission Status */}
+              {deviceSupported && settings.enabled && devicePerm === 'granted' && osDeliveryBlocked && (
+                <div className="notif-perm-inline-note blocked">
+                  <span>
+                    Chrome allowed alerts, but Windows/Mac OS blocked display. Enable notifications for your browser in System Settings → Notifications.
+                  </span>
+                </div>
               )}
               {deviceSupported && settings.enabled && devicePerm === 'default' && (
                 <div className="notif-perm-inline-note">

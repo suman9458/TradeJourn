@@ -10,6 +10,8 @@ import {
   shouldTriggerDailyReminder,
   isDeviceNotificationsSupported,
   getDeviceNotificationPermission,
+  playReminderSound,
+  stopReminderSound,
   showDeviceNotification
 } from '../src/utils/reminderHelper.js';
 
@@ -105,13 +107,13 @@ test('showDeviceNotification handles desktop onshow, onerror fallback, and requi
       this.options = options;
       created.push(this);
     }
-    close() {}
+    close() { }
   }
 
   globalThis.window = {
     location: { origin: 'https://tradejourn.in' },
     Notification: MockNotification,
-    focus: () => {}
+    focus: () => { }
   };
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
@@ -135,5 +137,62 @@ test('showDeviceNotification handles desktop onshow, onerror fallback, and requi
     if (prevNavDesc) {
       Object.defineProperty(globalThis, 'navigator', prevNavDesc);
     }
+  }
+});
+
+test('playReminderSound and stopReminderSound manage active audio cleanly', () => {
+  assert.equal(stopReminderSound(), false);
+  const prevWindow = globalThis.window;
+  let closedCount = 0;
+
+  class MockAudioContext {
+    constructor() {
+      this.state = 'running';
+      this.currentTime = 0;
+      this.destination = {};
+    }
+    createGain() {
+      return {
+        gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {}, cancelScheduledValues() {} },
+        connect() {}
+      };
+    }
+    createOscillator() {
+      return {
+        type: 'sine',
+        frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+        connect() {},
+        start() {},
+        stop() {}
+      };
+    }
+    createDynamicsCompressor() {
+      return {
+        threshold: { setValueAtTime() {} },
+        knee: { setValueAtTime() {} },
+        ratio: { setValueAtTime() {} },
+        attack: { setValueAtTime() {} },
+        release: { setValueAtTime() {} },
+        connect() {}
+      };
+    }
+    close() {
+      this.state = 'closed';
+      closedCount += 1;
+      return Promise.resolve();
+    }
+  }
+
+  globalThis.window = { AudioContext: MockAudioContext };
+  try {
+    let endedCount = 0;
+    const started = playReminderSound('market_bell', { onEnded: () => { endedCount += 1; } });
+    assert.equal(started, true);
+    assert.equal(stopReminderSound(), true);
+    assert.equal(closedCount, 1);
+    assert.equal(endedCount, 1);
+    assert.equal(stopReminderSound(), false);
+  } finally {
+    globalThis.window = prevWindow;
   }
 });

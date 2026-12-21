@@ -126,19 +126,52 @@ export const saveNotifications = (scope, list) => {
   }
 };
 
+let activeSoundHandle = null;
+
+/**
+ * Stops any currently playing reminder sound preview cleanly.
+ */
+export const stopReminderSound = () => {
+  const handle = activeSoundHandle;
+  if (!handle) return false;
+  activeSoundHandle = null;
+
+  if (handle.timer) {
+    clearTimeout(handle.timer);
+  }
+  try {
+    if (handle.masterGain && handle.ctx && handle.ctx.state !== 'closed') {
+      handle.masterGain.gain.cancelScheduledValues(handle.ctx.currentTime);
+      handle.masterGain.gain.setValueAtTime(0, handle.ctx.currentTime);
+    }
+    if (handle.ctx && typeof handle.ctx.close === 'function' && handle.ctx.state !== 'closed') {
+      handle.ctx.close().catch(() => {});
+    }
+  } catch {
+    // Ignore AudioContext close failures
+  }
+  if (typeof handle.onEnded === 'function') {
+    handle.onEnded();
+  }
+  return true;
+};
+
 /**
  * Plays rich, loud Web Audio reminder tones normalized safely through a limiter/compressor
  * so alerts stay clear and audible on both laptop and phone speakers without clipping.
  */
-export const playReminderSound = (soundId = 'chime') => {
+export const playReminderSound = (soundId = 'chime', options = {}) => {
+  stopReminderSound();
   if (!soundId || soundId === 'none' || typeof window === 'undefined') return false;
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   if (!AudioCtx) return false;
 
+  const onEnded = typeof options?.onEnded === 'function' ? options.onEnded : null;
+
   try {
     const ctx = new AudioCtx();
     if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-      ctx.resume().catch(() => {});
+      ctx.resume().catch(() => { });
     }
 
     const masterGain = ctx.createGain();
@@ -243,11 +276,21 @@ export const playReminderSound = (soundId = 'chime') => {
       scheduleTone(1975.53, 0.13, 0.4, 'sine', 0.42);
     }
 
-    setTimeout(() => {
-      if (typeof ctx.close === 'function' && ctx.state !== 'closed') {
-        ctx.close().catch(() => {});
+    const finishDelayMs = Math.max(850, Math.round(maxDurationSec * 1000) + 200);
+    const handle = { ctx, masterGain, onEnded, timer: null };
+    activeSoundHandle = handle;
+
+    handle.timer = setTimeout(() => {
+      if (activeSoundHandle === handle) {
+        activeSoundHandle = null;
+        if (typeof ctx.close === 'function' && ctx.state !== 'closed') {
+          ctx.close().catch(() => {});
+        }
+        if (typeof onEnded === 'function') {
+          onEnded();
+        }
       }
-    }, Math.max(1500, Math.round(maxDurationSec * 1000) + 450));
+    }, finishDelayMs);
     return true;
   } catch {
     return false;

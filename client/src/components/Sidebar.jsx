@@ -24,7 +24,7 @@ export const Sidebar = ({ activeTab, setActiveTab, stats, onOpenAuth, onOpenSett
   const { user, logout } = useAuth();
 
   const navItems = [
-    { id: 'overview', label: 'Command Overview', icon: LayoutDashboard },
+    { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'charts', label: 'Pips and Profit Trajectory', icon: TrendingUp },
     { id: 'analytics', label: 'Deep Analytics', icon: BarChart3 },
     { id: 'ai-coach', label: 'AI Trading Coach', icon: Bot, badge: 'PRO' },

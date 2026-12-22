@@ -16,7 +16,9 @@ import {
   Eye,
   ChevronLeft,
   ChevronRight,
-  ChevronDown
+  ChevronDown,
+  Search,
+  Check
 } from 'lucide-react';
 import { api } from '../services/api';
 import { compressImageFile, processAndUploadChartImage, processAndUploadMultipleImages } from '../utils/imageHelper';
@@ -26,44 +28,20 @@ import {
   isValidTimeHHmm,
   normalizeDirection,
   normalizeTradeResult,
-  getLocalTodayDateString
+  getLocalTodayDateString,
+  getLocalCurrentTimeString,
+  INSTRUMENT_OPTIONS,
+  filterInstrumentSymbols
 } from '../utils/tradeClassification';
 
 const PENDING_SUBMIT_KEY = 'tradejourn_pending_trade_submit';
 
-export const PRESET_INSTRUMENTS = [
-  'XAUUSD',
-  'XAGUSD',
-  'CRUDEOIL',
-  'EURUSD',
-  'GBPUSD',
-  'USDJPY',
-  'AUDUSD',
-  'USDCAD',
-  'USDCHF',
-  'NZDUSD',
-  'GBPJPY',
-  'EURGBP',
-  'EURJPY',
-  'NAS100',
-  'US30',
-  'SPX500',
-  'DAX40',
-  'BTCUSD',
-  'ETHUSD',
-  'SOLUSD',
-  'NIFTY50',
-  'BANKNIFTY',
-  'SENSEX',
-  'MIDCAP',
-  'FINNIFTY'
-];
+export const PRESET_INSTRUMENTS = INSTRUMENT_OPTIONS.map((opt) => opt.value);
 
 const getInitialFormState = () => {
   const now = new Date();
   const todayStr = getLocalTodayDateString(now);
-  const roundedMinutes = (Math.round(now.getMinutes() / 15) * 15) % 60;
-  const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(roundedMinutes).padStart(2, '0')}`;
+  const timeStr = getLocalCurrentTimeString(now);
 
   return {
     tradeName: '',
@@ -99,6 +77,8 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
 
   const [isOtherInstrument, setIsOtherInstrument] = useState(false);
   const [customInstrument, setCustomInstrument] = useState('');
+  const [instrumentQuery, setInstrumentQuery] = useState('EURUSD');
+  const [isInstrumentDropdownOpen, setIsInstrumentDropdownOpen] = useState(false);
   const [imageMode, setImageMode] = useState('upload'); // 'upload' | 'url'
   const [urlInput, setUrlInput] = useState('');
   const [isDragging, setIsDragging] = useState(false);
@@ -107,8 +87,12 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
   const [previewZoomIndex, setPreviewZoomIndex] = useState(0);
   const fileInputRef = useRef(null);
   const mistakesDropdownRef = useRef(null);
+  const instrumentDropdownRef = useRef(null);
+  const instrumentInputRef = useRef(null);
   const submitLockRef = useRef(false);
   const draftRequestIdRef = useRef('');
+  const manualDateEditedRef = useRef(false);
+  const manualTimeEditedRef = useRef(false);
 
   const [isMistakesDropdownOpen, setIsMistakesDropdownOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -131,6 +115,8 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
     setForm(getInitialFormState());
     setIsOtherInstrument(false);
     setCustomInstrument('');
+    setInstrumentQuery('EURUSD');
+    setIsInstrumentDropdownOpen(false);
     setImageMode('upload');
     setUrlInput('');
     setIsDragging(false);
@@ -142,6 +128,8 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
     setRecoveredInterruptedDraft(false);
     draftRequestIdRef.current = createDraftRequestId();
     submitLockRef.current = false;
+    manualDateEditedRef.current = false;
+    manualTimeEditedRef.current = false;
     clearPendingSubmitStorage();
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -158,6 +146,8 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
           const isRecent = parsed?.ts && (Date.now() - parsed.ts < 15 * 60 * 1000);
           if (isRecent && parsed?.form && parsed?.clientRequestId) {
             setForm(parsed.form);
+            setInstrumentQuery(parsed.form.instrument || 'EURUSD');
+            setIsInstrumentDropdownOpen(false);
             if (parsed.form.instrument && !PRESET_INSTRUMENTS.includes(parsed.form.instrument)) {
               setIsOtherInstrument(true);
               setCustomInstrument(parsed.form.instrument);
@@ -166,6 +156,8 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
               setCustomInstrument('');
             }
             draftRequestIdRef.current = parsed.clientRequestId;
+            manualDateEditedRef.current = true;
+            manualTimeEditedRef.current = true;
             setRecoveredInterruptedDraft(true);
             setError('A previous save did not finish confirming before reload. Your entries and duplicate-protection ID have been restored — please check your journal before submitting again.');
             return;
@@ -175,8 +167,34 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
       resetModalState();
     } else {
       setIsMistakesDropdownOpen(false);
+      setIsInstrumentDropdownOpen(false);
       setIsPreviewZoomOpen(false);
     }
+  }, [isOpen]);
+
+  // Keep unedited Date/Time fields aligned with the current clock minute while modal is open
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const syncCurrentClock = () => {
+      if (manualDateEditedRef.current && manualTimeEditedRef.current) return;
+      const now = new Date();
+      const nextDate = getLocalTodayDateString(now);
+      const nextTime = getLocalCurrentTimeString(now);
+      setForm((prev) => {
+        const updateDate = !manualDateEditedRef.current && prev.date !== nextDate;
+        const updateTime = !manualTimeEditedRef.current && prev.time !== nextTime;
+        if (!updateDate && !updateTime) return prev;
+        return {
+          ...prev,
+          ...(updateDate ? { date: nextDate } : {}),
+          ...(updateTime ? { time: nextTime } : {})
+        };
+      });
+    };
+
+    const timer = setInterval(syncCurrentClock, 10000);
+    return () => clearInterval(timer);
   }, [isOpen]);
 
   useEffect(() => {
@@ -189,6 +207,17 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isMistakesDropdownOpen]);
+
+  useEffect(() => {
+    if (!isInstrumentDropdownOpen) return undefined;
+    const handleInstrumentOutside = (e) => {
+      if (instrumentDropdownRef.current && !instrumentDropdownRef.current.contains(e.target)) {
+        setIsInstrumentDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleInstrumentOutside);
+    return () => document.removeEventListener('mousedown', handleInstrumentOutside);
+  }, [isInstrumentDropdownOpen]);
 
   // Paste image directly from clipboard (e.g. TradingView copy screenshot / Snipping tool)
   useEffect(() => {
@@ -414,6 +443,13 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
       return;
     }
 
+    const typedSymbol = instrumentQuery.trim().toUpperCase();
+    const matchedPreset = PRESET_INSTRUMENTS.find((sym) => sym === typedSymbol);
+    if (!isOtherInstrument && !matchedPreset) {
+      setError('Please select a matching pair/symbol from the dropdown list or add it as a custom symbol.');
+      return;
+    }
+
     if (!form.date || !isValidCalendarDate(String(form.date).trim())) {
       setError('Please enter a valid calendar date in YYYY-MM-DD format (e.g. invalid dates like 2026-02-31 are not permitted).');
       return;
@@ -435,7 +471,7 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
 
     const resolvedInstrument = isOtherInstrument
       ? (customInstrument.trim().toUpperCase() || 'OTHER')
-      : (form.instrument || 'EURUSD');
+      : (matchedPreset || form.instrument || 'EURUSD');
 
     const normalizedDir = normalizeDirection(form.direction);
     const normalizedResult = normalizeTradeResult(form.result);
@@ -599,7 +635,10 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
                 type="date"
                 required
                 value={form.date}
-                onChange={e => setForm({ ...form, date: e.target.value })}
+                onChange={e => {
+                  manualDateEditedRef.current = true;
+                  setForm({ ...form, date: e.target.value });
+                }}
               />
             </label>
 
@@ -609,73 +648,141 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
                 type="time"
                 required
                 value={form.time}
-                onChange={e => setForm({ ...form, time: e.target.value })}
+                onChange={e => {
+                  manualTimeEditedRef.current = true;
+                  setForm({ ...form, time: e.target.value });
+                }}
               />
             </label>
 
-            <div>
+            <div className="instrument-combobox-field" ref={instrumentDropdownRef}>
               <label style={{ display: 'block', marginBottom: isOtherInstrument ? '6px' : '0' }}>
                 <span>Instrument / Market *</span>
-                <select
-                  value={isOtherInstrument ? 'Other' : form.instrument}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val === 'Other') {
-                      setIsOtherInstrument(true);
-                      setForm(prev => ({ ...prev, instrument: customInstrument.trim() || '' }));
-                    } else {
+                <div className="instrument-input-wrap">
+                  <Search size={14} className="instrument-search-icon" />
+                  <input
+                    ref={instrumentInputRef}
+                    type="text"
+                    required
+                    className="instrument-search-input"
+                    placeholder="Type symbol (e.g. EURUSD, XAUUSD, NIFTY50)"
+                    value={instrumentQuery}
+                    autoComplete="off"
+                    role="combobox"
+                    aria-expanded={isInstrumentDropdownOpen}
+                    aria-autocomplete="list"
+                    onFocus={(e) => {
+                      e.target.select();
+                    }}
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase();
+                      const hasTyped = val.trim().length > 0;
+                      setInstrumentQuery(val);
+                      setIsInstrumentDropdownOpen(hasTyped);
                       setIsOtherInstrument(false);
-                      setForm(prev => ({ ...prev, instrument: val }));
-                    }
-                  }}
-                >
-                  <optgroup label="Commodities & Precious Metals">
-                    <option value="XAUUSD">XAUUSD (Gold)</option>
-                    <option value="XAGUSD">XAGUSD (Silver)</option>
-                    <option value="CRUDEOIL">CRUDEOIL</option>
-                  </optgroup>
-                  <optgroup label="Forex Majors & Crosses">
-                    <option value="EURUSD">EURUSD</option>
-                    <option value="GBPUSD">GBPUSD</option>
-                    <option value="USDJPY">USDJPY</option>
-                    <option value="AUDUSD">AUDUSD</option>
-                    <option value="USDCAD">USDCAD</option>
-                    <option value="USDCHF">USDCHF</option>
-                    <option value="NZDUSD">NZDUSD</option>
-                    <option value="GBPJPY">GBPJPY</option>
-                    <option value="EURGBP">EURGBP</option>
-                    <option value="EURJPY">EURJPY</option>
-                  </optgroup>
-                  <optgroup label="Global Equity Indices">
-                    <option value="NAS100">NAS100 (Nasdaq)</option>
-                    <option value="US30">US30 (Dow Jones)</option>
-                    <option value="SPX500">SPX500 (S&P 500)</option>
-                    <option value="DAX40">DAX40 (Germany)</option>
-                  </optgroup>
-                  <optgroup label="Cryptocurrency">
-                    <option value="BTCUSD">BTCUSD (Bitcoin)</option>
-                    <option value="ETHUSD">ETHUSD (Ethereum)</option>
-                    <option value="SOLUSD">SOLUSD (Solana)</option>
-                  </optgroup>
-                  <optgroup label="🇮🇳 Indian Markets & Indices">
-                    <option value="NIFTY50">NIFTY50</option>
-                    <option value="BANKNIFTY">BANKNIFTY</option>
-                    <option value="SENSEX">SENSEX</option>
-                    <option value="MIDCAP">NIFTY MIDCAP</option>
-                    <option value="FINNIFTY">FINNIFTY</option>
-                  </optgroup>
-                  <optgroup label="Custom / Other">
-                    <option value="Other">Other (Enter Market Manually...)</option>
-                  </optgroup>
-                </select>
+                      setCustomInstrument('');
+                      const exact = PRESET_INSTRUMENTS.find((sym) => sym === val.trim());
+                      if (exact) {
+                        setForm(prev => ({ ...prev, instrument: exact }));
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setIsInstrumentDropdownOpen(false);
+                      } else if (e.key === 'Enter' && isInstrumentDropdownOpen) {
+                        const matches = filterInstrumentSymbols(instrumentQuery);
+                        const firstMatch = matches[0];
+                        if (firstMatch) {
+                          e.preventDefault();
+                          setIsOtherInstrument(false);
+                          setCustomInstrument('');
+                          setForm(prev => ({ ...prev, instrument: firstMatch.value }));
+                          setInstrumentQuery(firstMatch.value);
+                          setIsInstrumentDropdownOpen(false);
+                        }
+                      }
+                    }}
+                  />
+                  {instrumentQuery && (
+                    <button
+                      type="button"
+                      className="instrument-clear-btn"
+                      title="Clear symbol"
+                      aria-label="Clear instrument search"
+                      onClick={() => {
+                        setInstrumentQuery('');
+                        setIsInstrumentDropdownOpen(false);
+                        setIsOtherInstrument(false);
+                        setCustomInstrument('');
+                        if (instrumentInputRef.current) {
+                          instrumentInputRef.current.focus();
+                        }
+                      }}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
               </label>
 
-              {/* Manual Custom Market Input if 'Other' is selected */}
+              {isInstrumentDropdownOpen && instrumentQuery.trim().length > 0 && (() => {
+                const matches = filterInstrumentSymbols(instrumentQuery);
+                const customCandidate = instrumentQuery.trim().toUpperCase();
+                return (
+                  <div className="instrument-dropdown-menu" role="listbox" aria-label="Matching Symbols">
+                    {matches.length === 0 ? (
+                      <div className="instrument-dropdown-empty-wrap">
+                        <div className="instrument-dropdown-empty">No matching pair/symbol</div>
+                        {customCandidate && customCandidate !== 'OTHER' && (
+                          <button
+                            type="button"
+                            className="instrument-custom-btn"
+                            onClick={() => {
+                              setIsOtherInstrument(true);
+                              setCustomInstrument(customCandidate);
+                              setForm(prev => ({ ...prev, instrument: customCandidate }));
+                              setInstrumentQuery(customCandidate);
+                              setIsInstrumentDropdownOpen(false);
+                            }}
+                          >
+                            + Use &quot;{customCandidate}&quot; as custom symbol
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      matches.map((opt) => {
+                        const isSelected = !isOtherInstrument && form.instrument === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            className={`instrument-dropdown-option${isSelected ? ' selected' : ''}`}
+                            onClick={() => {
+                              setIsOtherInstrument(false);
+                              setCustomInstrument('');
+                              setForm(prev => ({ ...prev, instrument: opt.value }));
+                              setInstrumentQuery(opt.value);
+                              setIsInstrumentDropdownOpen(false);
+                            }}
+                          >
+                            <span>{opt.value}</span>
+                            {isSelected && <Check size={14} />}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Manual Custom Market Input if custom symbol is chosen */}
               {isOtherInstrument && (
                 <div style={{ marginTop: '6px' }}>
                   <label>
                     <span style={{ fontSize: '0.72rem', fontWeight: '700', color: 'var(--accent-cyan)', display: 'block', marginBottom: '4px' }}>
-                      Manual Market / Ticker *
+                      Custom Market / Ticker *
                     </span>
                     <input
                       type="text"
@@ -685,6 +792,7 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
                       onChange={(e) => {
                         const val = e.target.value.toUpperCase();
                         setCustomInstrument(val);
+                        setInstrumentQuery(val);
                         setForm(prev => ({ ...prev, instrument: val }));
                       }}
                       style={{
@@ -693,7 +801,6 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
                         color: 'var(--text-white)',
                         fontWeight: '600'
                       }}
-                      autoFocus
                     />
                   </label>
                 </div>
@@ -934,7 +1041,7 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
           {/* Section 3: Notes */}
           <div>
             <label>
-              <span>Execution Notes & Post-Trade Review</span>
+              <span>Notes</span>
               <textarea
                 rows="3"
                 placeholder="What was the technical setup? Did you follow your risk parameters? What was your mindset?"

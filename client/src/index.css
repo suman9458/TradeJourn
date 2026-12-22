@@ -1792,6 +1792,124 @@ label {
   border: 1px solid var(--border-bright);
 }
 
+.instrument-combobox-field {
+  position: relative;
+}
+
+.instrument-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.instrument-search-icon {
+  position: absolute;
+  left: 11px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.instrument-search-input {
+  width: 100%;
+  padding-left: 32px !important;
+  padding-right: 34px !important;
+}
+
+.instrument-clear-btn {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.instrument-clear-btn:hover {
+  color: var(--accent-cyan);
+  background: rgba(148, 163, 184, 0.14);
+}
+
+.instrument-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 50;
+  max-height: 220px;
+  overflow-y: auto;
+  border-radius: var(--radius-sm);
+  background: #0a1422;
+  border: 1px solid var(--border-bright);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+  padding: 6px;
+}
+
+.instrument-dropdown-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.instrument-dropdown-option:hover {
+  background: rgba(0, 210, 255, 0.12);
+}
+
+.instrument-dropdown-option.selected {
+  background: rgba(0, 210, 255, 0.18);
+  color: var(--accent-cyan);
+  font-weight: 700;
+}
+
+.instrument-dropdown-empty-wrap {
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.instrument-dropdown-empty {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.instrument-custom-btn {
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(0, 210, 255, 0.35);
+  background: rgba(0, 210, 255, 0.12);
+  color: var(--accent-cyan);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.instrument-custom-btn:hover {
+  background: rgba(0, 210, 255, 0.2);
+}
+
 /* ==========================================================================
    MOBILE & LAPTOP RESPONSIVE DESIGN SYSTEM
    ========================================================================== */
@@ -7440,6 +7558,35 @@ select option {
 [data-theme="light"] .mistakes-dropdown-menu .checkbox-grid {
   background: #ffffff;
   border: 1px solid #cbd5e1;
+}
+
+[data-theme="light"] .instrument-dropdown-menu {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
+}
+
+[data-theme="light"] .instrument-dropdown-option {
+  color: #0f172a;
+}
+
+[data-theme="light"] .instrument-dropdown-option:hover {
+  background: #f1f5f9;
+}
+
+[data-theme="light"] .instrument-dropdown-option.selected {
+  background: #e0f2fe;
+  color: #0284c7;
+}
+
+[data-theme="light"] .instrument-dropdown-empty {
+  color: #64748b;
+}
+
+[data-theme="light"] .instrument-custom-btn {
+  background: #e0f2fe;
+  border-color: #7dd3fc;
+  color: #0284c7;
 }
 
 /* Chart Screenshot & Setup Card */
@@ -13508,7 +13655,7 @@ select option {
   top: calc(100% + 10px);
   right: 0;
   width: 345px;
-  max-height: 490px;
+  max-height: min(490px, calc(100dvh - 86px));
   display: flex;
   flex-direction: column;
   background: #0e1422;
@@ -13521,6 +13668,7 @@ select option {
 }
 
 .notif-popover-header {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -13571,15 +13719,20 @@ select option {
 }
 
 .notif-popover-body {
-  padding: 12px 14px;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px 14px 16px;
   overflow-y: auto;
   overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
 .notif-status-strip {
+  flex-shrink: 0;
   width: 100%;
   display: flex;
   align-items: center;
@@ -13631,6 +13784,7 @@ select option {
 }
 
 .notif-feed-toolbar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -13692,13 +13846,16 @@ select option {
 }
 
 .notif-feed-list {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  overflow: hidden;
+  overflow-x: clip;
+  overflow-y: visible;
 }
 
 .notif-feed-item {
+  flex-shrink: 0;
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid rgba(148, 163, 184, 0.14);
@@ -13772,6 +13929,7 @@ select option {
 }
 
 .notif-setting-row {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -13789,9 +13947,11 @@ select option {
 }
 
 .notif-setting-label {
-  display: inline-flex;
+  display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 6px;
+  width: 100%;
   font-size: 0.79rem;
   font-weight: 700;
   color: #f8fafc;
@@ -13843,6 +14003,7 @@ select option {
 }
 
 .notif-setting-field {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;

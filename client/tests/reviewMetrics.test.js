@@ -6,6 +6,11 @@ import {
   formatProfitFactor,
   computeReviewMatrices
 } from '../src/utils/reviewMetrics.js';
+import {
+  getLocalTodayDateString,
+  getLocalCurrentTimeString,
+  filterInstrumentSymbols
+} from '../src/utils/tradeClassification.js';
 
 describe('reviewMetrics quantitative formulas', () => {
   it('handles empty audit list cleanly without NaN or false alerts', () => {
@@ -170,5 +175,29 @@ describe('reviewMetrics quantitative formulas', () => {
     assert.equal(res.avoidance.allDaysPositive, false);
     assert.equal(res.avoidance.allSetupsPositive, false);
     assert.equal(res.strengths.hasBestDay, false);
+  });
+
+  it('formats exact local date YYYY-MM-DD and current time HH:mm without minute wraparound', () => {
+    assert.equal(getLocalTodayDateString(new Date(2026, 11, 22, 10, 58, 45)), '2026-12-22');
+    assert.equal(getLocalCurrentTimeString(new Date(2026, 11, 22, 10, 58, 45)), '10:58');
+    assert.equal(getLocalCurrentTimeString(new Date(2026, 0, 5, 0, 7, 0)), '00:07');
+  });
+
+  it('filters instrument pairs by symbol/alias only when query is non-empty', () => {
+    assert.deepEqual(filterInstrumentSymbols(''), []);
+
+    const goldMatch = filterInstrumentSymbols('gold');
+    assert.equal(goldMatch.length, 1);
+    assert.equal(goldMatch[0].value, 'XAUUSD');
+
+    const slashMatch = filterInstrumentSymbols('eur/usd');
+    assert.equal(slashMatch.length, 1);
+    assert.equal(slashMatch[0].value, 'EURUSD');
+
+    const niftyMatch = filterInstrumentSymbols('nifty');
+    assert.ok(niftyMatch.some((o) => o.value === 'NIFTY50'));
+
+    const noMatch = filterInstrumentSymbols('ZZZUNKNOWN999');
+    assert.equal(noMatch.length, 0);
   });
 });

@@ -171,6 +171,12 @@ export const getLocalTodayDateString = (nowDate = new Date()) => {
   return `${y}-${m}-${d}`;
 };
 
+export const getLocalCurrentTimeString = (nowDate = new Date()) => {
+  const hh = String(nowDate.getHours()).padStart(2, '0');
+  const mm = String(nowDate.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+};
+
 export const getCalendarWeekStartDate = (todayStr = getLocalTodayDateString()) => {
   if (!isValidCalendarDate(todayStr)) return getLocalTodayDateString();
   const [y, m, d] = todayStr.split('-').map(Number);
@@ -184,4 +190,48 @@ export const getCalendarWeekStartDate = (todayStr = getLocalTodayDateString()) =
 export const getCalendarMonthStartDate = (todayStr = getLocalTodayDateString()) => {
   if (!isValidCalendarDate(todayStr)) return `${getLocalTodayDateString().slice(0, 7)}-01`;
   return `${todayStr.slice(0, 7)}-01`;
+};
+
+export const INSTRUMENT_OPTIONS = [
+  { value: 'XAUUSD', keywords: 'gold xau bullion' },
+  { value: 'XAGUSD', keywords: 'silver xag' },
+  { value: 'CRUDEOIL', keywords: 'crude oil wti brent' },
+  { value: 'EURUSD', keywords: 'euro dollar' },
+  { value: 'GBPUSD', keywords: 'pound cable sterling dollar' },
+  { value: 'USDJPY', keywords: 'yen dollar' },
+  { value: 'AUDUSD', keywords: 'aussie dollar' },
+  { value: 'USDCAD', keywords: 'loonie cad dollar' },
+  { value: 'USDCHF', keywords: 'swissie franc chf' },
+  { value: 'NZDUSD', keywords: 'kiwi dollar' },
+  { value: 'GBPJPY', keywords: 'gj pound yen' },
+  { value: 'EURGBP', keywords: 'euro pound' },
+  { value: 'EURJPY', keywords: 'ej euro yen' },
+  { value: 'NAS100', keywords: 'nasdaq ndx us100' },
+  { value: 'US30', keywords: 'dow jones djia ym' },
+  { value: 'SPX500', keywords: 'sp500 s&p es' },
+  { value: 'DAX40', keywords: 'dax ger40' },
+  { value: 'BTCUSD', keywords: 'bitcoin btc' },
+  { value: 'ETHUSD', keywords: 'ethereum eth' },
+  { value: 'SOLUSD', keywords: 'solana sol' },
+  { value: 'NIFTY50', keywords: 'nifty 50 nse' },
+  { value: 'BANKNIFTY', keywords: 'bank nifty nse' },
+  { value: 'SENSEX', keywords: 'bse sensex' },
+  { value: 'MIDCAP', keywords: 'nifty midcap midcpnifty' },
+  { value: 'FINNIFTY', keywords: 'fin nifty financial' }
+];
+
+export const filterInstrumentSymbols = (query = '') => {
+  const raw = String(query || '').trim().toLowerCase();
+  if (!raw) return [];
+
+  const compact = raw.replace(/[\s/_-]+/g, '');
+  return INSTRUMENT_OPTIONS.filter((opt) => {
+    const valLow = opt.value.toLowerCase();
+    const kwLow = (opt.keywords || '').toLowerCase();
+    return (
+      valLow.includes(raw) ||
+      valLow.includes(compact) ||
+      kwLow.includes(raw)
+    );
+  });
 };

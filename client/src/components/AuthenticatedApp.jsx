@@ -40,7 +40,7 @@ import {
 const VALID_TABS = ['overview', 'charts', 'analytics', 'ai-coach', 'reviews', 'goals', 'database', 'mt5', 'feedback-responses', 'user-details'];
 
 const TAB_TITLES = {
-  overview: 'TradeJourn - Command Overview',
+  overview: 'TradeJourn - Dashboard',
   charts: 'TradeJourn - Pips & Profit Trajectory',
   analytics: 'TradeJourn - Deep Analytics',
   'ai-coach': 'TradeJourn - AI Trading Coach',

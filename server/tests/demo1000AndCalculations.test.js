@@ -232,6 +232,7 @@ describe('@protrader 1,000-Trade Demo Seed & Full Calculation Verification', () 
 
     assert.equal(reviewRes.status, 200);
     const edge = reviewRes.data.reviews.matrices.strengths.edge;
+    const avoid = reviewRes.data.reviews.matrices.avoidance;
     assert.equal(edge.count, 1000);
     assert.equal(edge.wins, 550);
     assert.equal(edge.losses, 350);
@@ -239,6 +240,10 @@ describe('@protrader 1,000-Trade Demo Seed & Full Calculation Verification', () 
     assert.equal(Number(edge.winRate.toFixed(4)), 55);
     assert.equal(edge.netProfit, s.totalProfit);
     assert.ok(Math.abs(edge.profitFactor - s.profitFactor) < 0.0001);
+    assert.equal(avoid.edgeLeak.lossCount, 350);
+    assert.equal(avoid.edgeLeak.grossLoss, edge.grossLoss);
+    assert.equal(typeof avoid.disciplineLeak.mistakeRatePct, 'number');
+    assert.equal(typeof avoid.disciplineLeak.earlyExitPct, 'number');
     assert.equal(reviewRes.data.reviews.daily.tradeCount, 4);
 
     assert.equal(coachRes.status, 200);

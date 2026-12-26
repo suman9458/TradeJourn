@@ -235,3 +235,103 @@ export const filterInstrumentSymbols = (query = '') => {
     );
   });
 };
+
+export const normalizeTimeHHmm = (timeStr) => {
+  if (typeof timeStr !== 'string') return '00:00';
+  const trimmed = timeStr.trim();
+  const match = /^(\d{1,2}):(\d{2})/.exec(trimmed);
+  if (!match) return '00:00';
+  const hh = Number(match[1]);
+  const mm = Number(match[2]);
+  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return '00:00';
+  }
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+};
+
+const normalizePairForIdentifier = (instrument) => {
+  const cleaned = String(instrument || 'trade')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  return cleaned || 'trade';
+};
+
+const formatDateDDMMYYYY = (dateStr) => {
+  if (typeof dateStr === 'string') {
+    const trimmed = dateStr.trim();
+    const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
+    if (isoMatch) {
+      return `${isoMatch[3]}${isoMatch[2]}${isoMatch[1]}`;
+    }
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) {
+      const dd = String(parsed.getUTCDate()).padStart(2, '0');
+      const mm = String(parsed.getUTCMonth() + 1).padStart(2, '0');
+      const yyyy = String(parsed.getUTCFullYear()).padStart(4, '0');
+      return `${dd}${mm}${yyyy}`;
+    }
+  } else if (dateStr instanceof Date && !Number.isNaN(dateStr.getTime())) {
+    const dd = String(dateStr.getUTCDate()).padStart(2, '0');
+    const mm = String(dateStr.getUTCMonth() + 1).padStart(2, '0');
+    const yyyy = String(dateStr.getUTCFullYear()).padStart(4, '0');
+    return `${dd}${mm}${yyyy}`;
+  }
+  return '00000000';
+};
+
+/**
+ * Builds canonical base identifier: <pair><DD><MM><YYYY><HH><mm>
+ * Example: ("GOLD", "2026-12-26", "16:19") -> "gold261220261619"
+ */
+export const buildBaseTradeIdentifier = (instrument, dateStr, timeStr) => {
+  const pairPart = normalizePairForIdentifier(instrument);
+  const datePart = formatDateDDMMYYYY(dateStr);
+  const timePart = normalizeTimeHHmm(timeStr).replace(':', '');
+  return `${pairPart}${datePart}${timePart}`;
+};
+
+export const isCanonicalTradeIdentifier = (tradeName, instrument, dateStr, timeStr) => {
+  if (typeof tradeName !== 'string' || !tradeName.trim()) return false;
+  const base = buildBaseTradeIdentifier(instrument, dateStr, timeStr);
+  if (tradeName === base) return true;
+  if (!tradeName.startsWith(base)) return false;
+  const suffix = tradeName.slice(base.length);
+  return /^[1-9]\d*$/.test(suffix);
+};
+
+export const compareTradesChronologicalAsc = (a, b) => {
+  const dateA = String(a?.date || '');
+  const dateB = String(b?.date || '');
+  if (dateA !== dateB) return dateA.localeCompare(dateB);
+
+  const timeA = normalizeTimeHHmm(a?.time);
+  const timeB = normalizeTimeHHmm(b?.time);
+  if (timeA !== timeB) return timeA.localeCompare(timeB);
+
+  const createdA = a?.createdAt ? new Date(a.createdAt).getTime() : 0;
+  const createdB = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
+  const safeCA = Number.isFinite(createdA) ? createdA : 0;
+  const safeCB = Number.isFinite(createdB) ? createdB : 0;
+  if (safeCA !== safeCB) return safeCA - safeCB;
+
+  return String(a?._id || '').localeCompare(String(b?._id || ''));
+};
+
+export const compareTradesChronologicalDesc = (a, b) => compareTradesChronologicalAsc(b, a);
+
+export const hasNonCanonicalTradeIdentifiers = (tradesList = []) => {
+  if (!Array.isArray(tradesList) || tradesList.length === 0) return false;
+  const seenNames = new Set();
+  for (const t of tradesList) {
+    if (!t) continue;
+    if (!isCanonicalTradeIdentifier(t.tradeName, t.instrument, t.date, t.time)) {
+      return true;
+    }
+    if (seenNames.has(t.tradeName)) {
+      return true;
+    }
+    seenNames.add(t.tradeName);
+  }
+  return false;
+};

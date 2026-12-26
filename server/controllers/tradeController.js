@@ -1,9 +1,15 @@
 const mongoose = require('mongoose');
 const Trade = require('../models/Trade');
+const {
+  resequenceMinuteBuckets,
+  standardizeUserTradeIdentifiers
+} = require('../services/tradeIdentifierService');
 const { AppError } = require('../middleware/errorHandler');
 const {
   normalizeDirection,
   normalizeTradeResult,
+  normalizeTimeHHmm,
+  buildBaseTradeIdentifier,
   getEffectiveR,
   getEffectivePips,
   getEffectiveProfitUSD,
@@ -148,11 +154,11 @@ const getTrades = async (req, res, next) => {
       query.$and = andConditions;
     }
 
-    // Deterministic sorting across pagination
+    // Deterministic chronological sorting across pagination
     const sortDir = order === 'asc' ? 1 : -1;
     const sortOptions = { [sortBy]: sortDir };
-    if (sortBy !== 'date') sortOptions.date = -1;
-    if (sortBy !== 'time') sortOptions.time = -1;
+    if (sortBy !== 'date') sortOptions.date = sortDir;
+    if (sortBy !== 'time') sortOptions.time = sortDir;
     sortOptions._id = sortDir;
 
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
@@ -302,12 +308,19 @@ const createTrade = async (req, res, next) => {
       ? Number(req.body.takeProfit)
       : (req.body.takeProfitUSD !== undefined && req.body.takeProfitUSD !== null && req.body.takeProfitUSD !== '' ? Number(req.body.takeProfitUSD) : 0);
 
+    const shouldAutoIdentify = req.body.autoIdentifier === true || !String(req.body.tradeName || '').trim();
     const tradeData = {
       ...req.body,
       takeProfit: rawTp,
       takeProfitUSD: rawTp,
       userId: req.user._id
     };
+    delete tradeData.autoIdentifier;
+
+    if (shouldAutoIdentify) {
+      tradeData.time = normalizeTimeHHmm(tradeData.time || '00:00');
+      tradeData.tradeName = buildBaseTradeIdentifier(tradeData.instrument, tradeData.date, tradeData.time);
+    }
 
     if (clientRequestId) {
       tradeData.clientRequestId = clientRequestId;
@@ -323,6 +336,16 @@ const createTrade = async (req, res, next) => {
 
     const trade = new Trade(tradeData);
     await trade.save();
+
+    if (shouldAutoIdentify) {
+      const assignedMap = await resequenceMinuteBuckets(req.user._id, [
+        { instrument: trade.instrument, date: trade.date, time: trade.time }
+      ]);
+      const finalName = assignedMap.get(String(trade._id));
+      if (finalName && finalName !== trade.tradeName) {
+        trade.tradeName = finalName;
+      }
+    }
 
     res.status(201).json({ success: true, trade });
   } catch (error) {
@@ -403,13 +426,46 @@ const updateTrade = async (req, res, next) => {
       'images', 'screenshotUrl', 'imageUrl'
     ];
 
+    const prevBucket = {
+      instrument: trade.instrument,
+      date: trade.date,
+      time: trade.time
+    };
+    const didKeyFieldsChange =
+      (req.body.date !== undefined && req.body.date !== trade.date) ||
+      (req.body.time !== undefined && normalizeTimeHHmm(req.body.time) !== normalizeTimeHHmm(trade.time)) ||
+      (req.body.instrument !== undefined && String(req.body.instrument).trim().toLowerCase() !== String(trade.instrument || '').trim().toLowerCase());
+    const hasExplicitManualTradeName =
+      req.body.tradeName !== undefined &&
+      String(req.body.tradeName).trim() !== '' &&
+      req.body.autoIdentifier !== true;
+    const shouldAutoReidentify =
+      req.body.autoIdentifier === true ||
+      (!hasExplicitManualTradeName && (didKeyFieldsChange || !String(trade.tradeName || '').trim()));
+
     allowedUpdateFields.forEach((field) => {
       if (req.body[field] !== undefined) {
         trade[field] = req.body[field];
       }
     });
 
+    if (shouldAutoReidentify) {
+      trade.time = normalizeTimeHHmm(trade.time || '00:00');
+      trade.tradeName = buildBaseTradeIdentifier(trade.instrument, trade.date, trade.time);
+    }
+
     await trade.save();
+
+    if (shouldAutoReidentify) {
+      const assignedMap = await resequenceMinuteBuckets(req.user._id, [
+        prevBucket,
+        { instrument: trade.instrument, date: trade.date, time: trade.time }
+      ]);
+      const finalName = assignedMap.get(String(trade._id));
+      if (finalName && finalName !== trade.tradeName) {
+        trade.tradeName = finalName;
+      }
+    }
 
     res.json({ success: true, trade });
   } catch (error) {
@@ -434,6 +490,10 @@ const deleteTrade = async (req, res, next) => {
     if (!trade) {
       return res.status(404).json({ success: false, message: 'Trade not found' });
     }
+
+    await resequenceMinuteBuckets(req.user._id, [
+      { instrument: trade.instrument, date: trade.date, time: trade.time }
+    ]);
 
     res.json({ success: true, message: 'Trade removed successfully' });
   } catch (error) {
@@ -539,8 +599,7 @@ const checkSuspectedDuplicates = async (req, res, next) => {
             instrument: '$instrument',
             direction: '$direction',
             result: '$result',
-            takeProfitUSD: '$takeProfitUSD',
-            tradeName: '$tradeName'
+            takeProfitUSD: '$takeProfitUSD'
           },
           count: { $sum: 1 },
           ids: { $push: '$_id' },
@@ -601,6 +660,21 @@ const seedSampleTrades = async (req, res, next) => {
   }
 };
 
+// @desc    Standardize all trade identifiers for the logged in user
+// @route   POST /api/trades/standardize
+// @access  Private
+const standardizeTrades = async (req, res, next) => {
+  try {
+    const summary = await standardizeUserTradeIdentifiers(req.user._id);
+    res.json({
+      success: true,
+      ...summary
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getTrades,
   getTradeById,
@@ -611,5 +685,6 @@ module.exports = {
   exportTradesCSV,
   seedSampleTrades,
   seedTradesForUser,
-  checkSuspectedDuplicates
+  checkSuspectedDuplicates,
+  standardizeTrades
 };

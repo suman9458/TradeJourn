@@ -5899,31 +5899,85 @@ select option {
 }
 
 /* =========================================================================
-   ROW 3: RECENT TRADES | DAILY CALENDAR | KEY METRICS
+   ROW 3: RECENT TRADES | KEY METRICS (Same Row)
+   ROW 4: DAILY PROFIT CALENDAR (Full Row Below)
    ========================================================================= */
 .modern-charts-grid-row3 {
   display: grid;
-  grid-template-columns: 1.3fr 1.1fr 0.9fr;
+  grid-template-columns: minmax(0, 2.2fr) minmax(270px, 0.9fr);
   gap: 16px;
+  align-items: stretch;
 }
 
-@media (max-width: 1440px) {
-  .modern-charts-grid-row3 {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .recent-trades-panel {
-    grid-column: 1 / -1;
-  }
+.recent-trades-panel {
+  min-width: 0;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 960px) {
   .modern-charts-grid-row3 {
     grid-template-columns: 1fr;
   }
+}
 
-  .recent-trades-panel {
-    grid-column: auto;
+.modern-charts-grid-row4 {
+  display: grid;
+  grid-template-columns: 1fr;
+  width: 100%;
+  min-width: 0;
+}
+
+.daily-pips-panel-full {
+  width: 100%;
+  min-width: 0;
+}
+
+.daily-pips-panel-full .calendar-days-grid,
+.daily-pips-panel-full .calendar-weekdays-header {
+  gap: 8px;
+}
+
+.daily-pips-panel-full .calendar-day-cell {
+  aspect-ratio: auto;
+  min-height: 70px;
+  padding: 8px 6px;
+  gap: 5px;
+  border-radius: 10px;
+}
+
+.daily-pips-panel-full .calendar-day-cell .day-number {
+  font-size: 0.86rem;
+}
+
+.daily-pips-panel-full .calendar-day-cell .day-profit-text {
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.daily-pips-panel-full .calendar-day-summary {
+  justify-content: flex-start;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+}
+
+@media (max-width: 600px) {
+  .daily-pips-panel-full .calendar-days-grid,
+  .daily-pips-panel-full .calendar-weekdays-header {
+    gap: 4px !important;
+  }
+
+  .daily-pips-panel-full .calendar-day-cell {
+    min-height: 44px !important;
+    padding: 4px 2px !important;
+    border-radius: 6px !important;
+  }
+
+  .daily-pips-panel-full .calendar-day-cell .day-number {
+    font-size: 0.68rem !important;
+  }
+
+  .daily-pips-panel-full .calendar-day-cell .day-profit-text {
+    font-size: 0.54rem !important;
   }
 }
 
@@ -6323,11 +6377,15 @@ select option {
 /* Key Metrics Card */
 .key-metrics-panel {
   min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .metrics-list-stack {
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
+  flex: 1;
   gap: 12px;
   padding-top: 4px;
 }
@@ -10550,12 +10608,24 @@ select option {
   margin-top: 6px;
 }
 
-/* AI Avoidance Protocol Boxes (Part 2, Row 4) */
+/* AI Avoidance Protocol Boxes (Part 2, Row 4 - balanced grid) */
 .ai-avoidance-boxes-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
   gap: 12px;
   margin-top: 4px;
+}
+
+@media (max-width: 1024px) {
+  .ai-avoidance-boxes-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .ai-avoidance-boxes-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .ai-avoidance-pill {
@@ -10630,7 +10700,7 @@ select option {
 /* Proven Edge & Winning Strengths Matrix (ReviewsView) */
 .ai-strength-boxes-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
   gap: 12px;
   margin-top: 4px;
 }
@@ -12936,9 +13006,217 @@ select option {
   font-family: 'Poppins', sans-serif;
 }
 
+/* Normal non-heading typography scoped to Pips & Profit Trajectory page */
+.equity-trajectory-page .hud-stat-title {
+  font-weight: 400;
+}
+
+.equity-trajectory-page .hud-stat-value {
+  font-weight: 600;
+}
+
+.equity-trajectory-page .pips-tf-btn {
+  font-weight: 400;
+}
+
+.equity-trajectory-page .pips-tf-btn.active {
+  font-weight: 500;
+}
+
+.equity-trajectory-page .pips-tf-count,
+.equity-trajectory-page .pips-tf-btn.active .pips-tf-count {
+  font-weight: 400;
+}
+
+.equity-trajectory-page .chart-floating-tooltip {
+  font-weight: 400;
+}
+
 /* ==========================================================================
    PRODUCTION ERROR HANDLING, TOASTS, BANNERS & SKELETONS (DARK + LIGHT)
    ========================================================================== */
+
+/* Normal non-heading typography scoped to Deep Analytics page */
+.deep-analytics-page .panel-header h3 {
+  font-weight: 600;
+}
+
+.deep-analytics-page .analytics-table th {
+  font-weight: 500 !important;
+}
+
+.deep-analytics-page .analytics-table td,
+.deep-analytics-page .analytics-cat-name,
+.deep-analytics-page .pill-grade,
+.deep-analytics-page .badge {
+  font-weight: 400;
+}
+
+.deep-analytics-page .btn-sort {
+  font-weight: 400;
+}
+
+.deep-analytics-page .btn-sort.active {
+  font-weight: 500;
+}
+
+/* Normal non-heading typography scoped to Performance Reviews page */
+.reviews-page.poppins-page,
+.reviews-page.poppins-page * {
+  font-feature-settings: normal;
+  font-variant-numeric: normal;
+}
+
+.reviews-page.poppins-page {
+  letter-spacing: 0;
+  line-height: 1.5;
+}
+
+.reviews-page.poppins-page .reviews-timeframe-bar button {
+  font-size: 0.82rem;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.reviews-page.poppins-page .reviews-timeframe-bar .btn-primary {
+  font-weight: 500;
+}
+
+.reviews-page.poppins-page .reviews-kpi-grid .kpi-top {
+  font-size: 0.72rem;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+
+.reviews-page.poppins-page .reviews-kpi-grid .kpi-value {
+  font-size: 1.48rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.reviews-page.poppins-page .reviews-kpi-grid .kpi-sub {
+  font-size: 0.76rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.4;
+}
+
+.reviews-page.poppins-page .ai-box-title {
+  font-size: clamp(0.95rem, 1.5vw, 1.05rem);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  line-height: 1.35;
+}
+
+.reviews-page.poppins-page .review-highlight-header {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.reviews-page.poppins-page .ai-box-tag {
+  font-size: 0.72rem;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.reviews-page.poppins-page .ai-avoidance-pill .pill-badge,
+.reviews-page.poppins-page .ai-strength-pill .pill-badge {
+  font-size: 0.69rem;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+
+.reviews-page.poppins-page .ai-avoidance-pill-val,
+.reviews-page.poppins-page .ai-strength-pill-val {
+  font-size: 0.96rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.35;
+}
+
+.reviews-page.poppins-page .ai-avoidance-pill-stat,
+.reviews-page.poppins-page .ai-strength-pill-stat {
+  font-size: 0.79rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.45;
+}
+
+.reviews-page.poppins-page .ai-avoidance-pill-count,
+.reviews-page.poppins-page .ai-strength-pill-count {
+  font-size: 0.76rem;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.reviews-page.poppins-page .review-highlight-title {
+  font-size: 1.04rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.38;
+}
+
+.reviews-page.poppins-page .review-highlight-meta {
+  font-size: 0.82rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.45;
+}
+
+.reviews-page.poppins-page .review-highlight-pnl {
+  font-size: 1.36rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.reviews-page.poppins-page .review-highlight-pips,
+.reviews-page.poppins-page .review-zero-friction-badge {
+  font-size: 0.78rem;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+/* Normal non-heading typography scoped to Database Ledger page */
+.database-ledger-page .ledger-main-title,
+.database-ledger-page .detail-notes-title,
+.database-ledger-page .modal-header h3 {
+  font-weight: 600;
+}
+
+.database-ledger-page .ledger-view-switcher .btn-ghost,
+.database-ledger-page .ledger-pdf-btn,
+.database-ledger-page .ledger-filter-pill,
+.database-ledger-page .ledger-pill-count,
+.database-ledger-page .ledger-dup-chip,
+.database-ledger-page .gallery-metric-label,
+.database-ledger-page .gallery-badge-result .badge,
+.database-ledger-page .gallery-badge-grade .pill-grade,
+.database-ledger-page table td,
+.database-ledger-page .badge,
+.database-ledger-page .pill-grade,
+.database-ledger-page .ledger-mobile-r,
+.database-ledger-page .ledger-mobile-detail-grid span,
+.database-ledger-page .ledger-mobile-detail-grid strong,
+.database-ledger-page .detail-notes-badge,
+.database-ledger-page .detail-notes-action-btn {
+  font-weight: 400;
+}
+
+.database-ledger-page table th,
+.database-ledger-page .ledger-view-switcher .btn-primary,
+.database-ledger-page .ledger-filter-pill.active,
+.database-ledger-page .gallery-instrument,
+.database-ledger-page .gallery-trade-title,
+.database-ledger-page .gallery-metric-value,
+.database-ledger-page .ledger-mobile-ticker,
+.database-ledger-page .ledger-mobile-pnl,
+.database-ledger-page .ledger-mobile-name,
+.database-ledger-page .detail-breakdown-card strong,
+.database-ledger-page .chart-upload-dropzone strong {
+  font-weight: 500;
+}
 
 .tj-connectivity-banner {
   position: sticky;

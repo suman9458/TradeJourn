@@ -30,6 +30,7 @@ import {
   normalizeTradeResult,
   getLocalTodayDateString,
   getLocalCurrentTimeString,
+  buildBaseTradeIdentifier,
   INSTRUMENT_OPTIONS,
   filterInstrumentSymbols
 } from '../utils/tradeClassification';
@@ -66,7 +67,7 @@ const getInitialFormState = () => {
     notes: '',
     screenshotUrl: '',
     images: [],
-    isPropTrade: false
+    isPropTrade: true
   };
 };
 
@@ -433,11 +434,6 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
     e.preventDefault();
     if (submitLockRef.current || saving) return;
 
-    if (!form.tradeName.trim()) {
-      setError('Please provide a Trade Identifier / Rationale (e.g. EURUSD London Liquidity Sweep)');
-      return;
-    }
-
     if (isOtherInstrument && (!customInstrument.trim() || customInstrument.trim().toUpperCase() === 'OTHER')) {
       setError('Please enter your custom market name (e.g. RELIANCE, NIFTY 25000 CE, MIDCAP)');
       return;
@@ -487,8 +483,12 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
     const normalizedDate = String(form.date).trim();
     const normalizedTime = String(form.time || '00:00').trim();
 
+    const autoTradeName = buildBaseTradeIdentifier(resolvedInstrument, normalizedDate, normalizedTime);
+
     const payload = {
       ...form,
+      tradeName: autoTradeName,
+      autoIdentifier: true,
       date: normalizedDate,
       time: normalizedTime,
       direction: normalizedDir,
@@ -498,7 +498,7 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
       images: finalImages,
       screenshotUrl: finalImages[0] || form.screenshotUrl || '',
       imageUrl: finalImages[0] || form.screenshotUrl || '',
-      isPropTrade: Boolean(form.isPropTrade),
+      isPropTrade: form.isPropTrade !== false,
       rr: rrNum,
       pips: normalizedResult === 'BE' || normalizedResult === 'PENDING' || normalizedResult === 'DRAFT' ? 0 : pipsNum,
       takeProfit: normalizedResult === 'BE' || normalizedResult === 'PENDING' || normalizedResult === 'DRAFT' ? 0 : baseUsdVal,
@@ -618,16 +618,39 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
         <form onSubmit={handleSubmit} style={{ display: 'grid', gap: '20px' }}>
           {/* Section 1: Identification & Market */}
           <div className="form-grid-4">
-            <label className="span-full">
-              <span>Trade Identifier / Rationale *</span>
-              <input
-                type="text"
-                required
-                placeholder="e.g. EURUSD London Liquidity Sweep + 5m MSS"
-                value={form.tradeName}
-                onChange={e => setForm({ ...form, tradeName: e.target.value })}
-              />
-            </label>
+            <div
+              className="span-full"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '8px',
+                padding: '9px 12px',
+                borderRadius: '10px',
+                background: 'var(--bg-secondary)',
+                border: '1px solid var(--border-color)',
+                fontSize: '0.82rem',
+                color: 'var(--text-secondary)'
+              }}
+            >
+              <span>Auto Trade ID (Pair + DDMMYYYY + HHmm)</span>
+              <code
+                style={{
+                  fontWeight: 500,
+                  color: 'var(--text-primary)',
+                  letterSpacing: '0.02em'
+                }}
+              >
+                {buildBaseTradeIdentifier(
+                  isOtherInstrument
+                    ? (customInstrument.trim() || 'TRADE')
+                    : (instrumentQuery.trim() || form.instrument || 'EURUSD'),
+                  form.date,
+                  form.time
+                )}
+              </code>
+            </div>
 
             <label>
               <span>Date *</span>

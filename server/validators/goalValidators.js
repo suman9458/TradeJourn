@@ -4,6 +4,8 @@ const updateGoalSchema = z.object({
   // Prop firm challenge configuration fields matching Goal schema
   isChallengeActive: z.boolean().optional(),
   challengeStartedAt: z.union([z.string().trim(), z.date(), z.null()]).optional(),
+  startNow: z.boolean().optional(),
+  resetChallenge: z.boolean().optional(),
   accountSize: z.coerce.number().min(100).max(100000000).optional(),
   profitTarget: z.coerce.number().min(0).max(100000000).optional(),
   maxLoss: z.coerce.number().min(0).max(100000000).optional(),

@@ -126,6 +126,38 @@ export const saveNotifications = (scope, list) => {
   }
 };
 
+export const pushAppNotification = (scope, entry = {}) => {
+  if (!scope || !entry?.message || typeof localStorage === 'undefined') return null;
+  const now = new Date();
+  const existing = loadNotifications(scope);
+  if (entry.dedupeKey && existing.some((item) => item.dedupeKey === entry.dedupeKey)) {
+    return null;
+  }
+
+  const item = {
+    id: entry.id || `ntf_${now.getTime()}_${Math.random().toString(36).slice(2, 6)}`,
+    type: entry.type || 'info',
+    title: entry.title || 'TradeJourn Notification',
+    message: entry.message,
+    createdAt: now.toISOString(),
+    timeLabel: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }),
+    read: false,
+    actionTab: entry.actionTab || null,
+    ctaLabel: entry.ctaLabel || null,
+    dedupeKey: entry.dedupeKey || undefined
+  };
+
+  const nextList = [item, ...existing].slice(0, 25);
+  saveNotifications(scope, nextList);
+
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('tradejourn:notifications-updated', {
+      detail: { scopeKey: scope, notifications: nextList, latest: item }
+    }));
+  }
+  return item;
+};
+
 let activeSoundHandle = null;
 
 /**
@@ -417,7 +449,14 @@ export const requestDeviceNotificationPermission = async () => {
   return 'unsupported';
 };
 
-export const showDeviceNotification = async ({ title = 'TradeJourn Reminder', body, tag = 'tradejourn-daily-reminder', onClick = null }) => {
+export const showDeviceNotification = async ({
+  title = 'TradeJourn Reminder',
+  body,
+  tag = 'tradejourn-daily-reminder',
+  url = '/dashboard?action=add-trade',
+  messageType = 'OPEN_ADD_TRADE',
+  onClick = null
+}) => {
   if (typeof window === 'undefined' || !body) {
     return { shown: false, via: 'none', osBlocked: false };
   }
@@ -444,7 +483,7 @@ export const showDeviceNotification = async ({ title = 'TradeJourn Reminder', bo
           body,
           smallIcon: 'ic_stat_icon_config_sample',
           sound: 'default',
-          extra: { action: 'add-trade' }
+          extra: { action: messageType === 'OPEN_GOALS' ? 'open-goals' : 'add-trade' }
         }]
       });
       return { shown: true, via: 'capacitor', osBlocked: false };
@@ -480,7 +519,7 @@ export const showDeviceNotification = async ({ title = 'TradeJourn Reminder', bo
           renotify: true,
           requireInteraction: true,
           vibrate: [200, 100, 200],
-          data: { url: '/dashboard?action=add-trade' }
+          data: { url, messageType }
         });
         return true;
       }

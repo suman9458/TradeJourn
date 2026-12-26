@@ -77,6 +77,7 @@ const computeServerReviewMatrices = (completedList) => {
   const badSession = sessions.filter(isDragging).sort(sortWorst)[0] || null;
   const badDay = days.filter(isDragging).sort(sortWorst)[0] || null;
   const badSetup = setups.filter(isDragging).sort(sortWorst)[0] || null;
+  const badInstrument = instruments.filter(isDragging).sort(sortWorst)[0] || null;
   const bestSession = sessions.filter(isWinning).sort(sortBest)[0] || null;
   const bestDay = days.filter(isWinning).sort(sortBest)[0] || null;
   const bestSetup = setups.filter(isWinning).sort(sortBest)[0] || null;
@@ -89,46 +90,128 @@ const computeServerReviewMatrices = (completedList) => {
   let winCount = 0;
   let lossCount = 0;
   let beCount = 0;
+  let profitWinCount = 0;
+  let profitLossCount = 0;
   let disciplineSum = 0;
   let mistakeFreeCount = 0;
   let planHoldCount = 0;
+  let earlyExitCount = 0;
+  let lowDisciplineCount = 0;
+  const mistakeStatsMap = {};
 
   for (const t of completedList) {
     const p = getEffectiveProfitUSD(t);
     const res = normalizeTradeResult(t);
     netProfit += p;
     totalR += getEffectiveR(t);
-    if (p > 0) grossProfit += p;
-    else if (p < 0) grossLoss += Math.abs(p);
+    if (p > 0) {
+      grossProfit += p;
+      profitWinCount += 1;
+    } else if (p < 0) {
+      grossLoss += Math.abs(p);
+      profitLossCount += 1;
+    }
 
     if (res === 'WIN') winCount += 1;
     else if (res === 'LOSS') lossCount += 1;
     else if (res === 'BE') beCount += 1;
 
     const dScore = t.disciplineScore !== undefined && t.disciplineScore !== null ? Number(t.disciplineScore) : 100;
-    disciplineSum += Number.isNaN(dScore) ? 100 : dScore;
-    if (isMistakeFree(t)) mistakeFreeCount += 1;
-    if (!isEarlyExit(t)) planHoldCount += 1;
+    const cleanScore = Number.isNaN(dScore) ? 100 : dScore;
+    disciplineSum += cleanScore;
+    if (cleanScore < 75) lowDisciplineCount += 1;
+
+    if (isMistakeFree(t)) {
+      mistakeFreeCount += 1;
+    } else {
+      const uniqueMistakes = new Set(
+        (t.mistakes || []).map((m) => String(m || '').trim()).filter((m) => m && m !== 'None')
+      );
+      uniqueMistakes.forEach((m) => {
+        if (!mistakeStatsMap[m]) {
+          mistakeStatsMap[m] = { name: m, count: 0, profit: 0, losses: 0 };
+        }
+        mistakeStatsMap[m].count += 1;
+        mistakeStatsMap[m].profit += p;
+        if (res === 'LOSS') mistakeStatsMap[m].losses += 1;
+      });
+    }
+
+    if (isEarlyExit(t)) earlyExitCount += 1;
+    else planHoldCount += 1;
   }
 
   const count = completedList.length;
-  const avgWin = winCount > 0 ? grossProfit / winCount : 0;
-  const avgLoss = lossCount > 0 ? grossLoss / lossCount : 0;
+  const avgWin = profitWinCount > 0 ? grossProfit / profitWinCount : 0;
+  const avgLoss = profitLossCount > 0 ? grossLoss / profitLossCount : 0;
+  const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : (grossProfit > 0 ? 999999 : 0);
+  const payoffRatio = avgLoss > 0 ? avgWin / avgLoss : (avgWin > 0 ? 999999 : 0);
+  const expectancyUSD = netProfit / count;
+  const avgR = totalR / count;
+  const winRate = (winCount / count) * 100;
+  const lossRate = (lossCount / count) * 100;
+  const mistakeFreePct = (mistakeFreeCount / count) * 100;
+  const mistakeRatePct = ((count - mistakeFreeCount) / count) * 100;
+  const planHoldPct = (planHoldCount / count) * 100;
+  const earlyExitPct = (earlyExitCount / count) * 100;
+  const lowDisciplinePct = (lowDisciplineCount / count) * 100;
+
+  const topMistake = Object.values(mistakeStatsMap)
+    .map((m) => ({
+      ...m,
+      lossRate: m.count > 0 ? (m.losses / m.count) * 100 : 0
+    }))
+    .sort((a, b) => a.profit - b.profit || b.count - a.count)[0] || null;
 
   return {
     hasAudits: true,
     totalCount: count,
     avoidance: {
-      hasAnyRisk: Boolean(badSession || badDay || badSetup),
+      hasAnyRisk: Boolean(
+        badSession ||
+        badDay ||
+        badSetup ||
+        badInstrument ||
+        (grossLoss > 0 && (profitFactor < 1 || (avgWin > 0 && avgLoss > avgWin))) ||
+        topMistake ||
+        earlyExitCount > 0
+      ),
       hasSessionToAvoid: Boolean(badSession),
       hasDayToAvoid: Boolean(badDay),
       hasSetupToAvoid: Boolean(badSetup),
+      hasInstrumentToAvoid: Boolean(badInstrument),
       allSessionsPositive: !badSession && sessions.some(isWinning),
       allDaysPositive: !badDay && days.some(isWinning),
       allSetupsPositive: !badSetup && setups.some(isWinning),
+      allInstrumentsPositive: !badInstrument && instruments.some(isWinning),
       session: badSession,
       day: badDay,
-      setup: badSetup
+      setup: badSetup,
+      instrument: badInstrument,
+      edgeLeak: {
+        grossLoss,
+        avgLoss,
+        avgWin,
+        lossCount,
+        lossRate,
+        profitFactor,
+        payoffRatio,
+        expectancyUSD,
+        avgR,
+        hasNegativeEdge: Boolean((grossLoss > 0 && profitFactor < 1) || expectancyUSD < 0),
+        hasInvertedPayoff: Boolean(grossLoss > 0 && avgWin > 0 && avgLoss > avgWin)
+      },
+      disciplineLeak: {
+        topMistake,
+        hasTopMistake: Boolean(topMistake),
+        mistakeCount: count - mistakeFreeCount,
+        mistakeRatePct,
+        earlyExitCount,
+        earlyExitPct,
+        lowDisciplineCount,
+        lowDisciplinePct,
+        hasDisciplineLeak: Boolean(topMistake) || earlyExitCount > 0 || lowDisciplineCount > 0
+      }
     },
     strengths: {
       hasBestSession: Boolean(bestSession),
@@ -144,21 +227,21 @@ const computeServerReviewMatrices = (completedList) => {
         wins: winCount,
         losses: lossCount,
         be: beCount,
-        winRate: (winCount / count) * 100,
+        winRate,
         netProfit,
         grossProfit,
         grossLoss,
-        expectancyUSD: netProfit / count,
-        avgR: totalR / count,
-        profitFactor: grossLoss > 0 ? grossProfit / grossLoss : (grossProfit > 0 ? 999999 : 0),
+        expectancyUSD,
+        avgR,
+        profitFactor,
         avgWin,
         avgLoss,
-        payoffRatio: avgLoss > 0 ? avgWin / avgLoss : (avgWin > 0 ? 999999 : 0)
+        payoffRatio
       },
       habits: {
         avgDiscipline: disciplineSum / count,
-        mistakeFreePct: (mistakeFreeCount / count) * 100,
-        planHoldPct: (planHoldCount / count) * 100
+        mistakeFreePct,
+        planHoldPct
       }
     }
   };

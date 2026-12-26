@@ -9,9 +9,12 @@ const {
 
 const computePropChallengeSummary = (trades, goal, todayDateParam = null) => {
   const isActive = Boolean(goal?.isChallengeActive);
-  const startIso = goal?.challengeStartedAt ? String(goal.challengeStartedAt) : null;
-  const startDate = startIso ? new Date(startIso) : null;
+  const rawStart = goal?.challengeStartedAt;
+  const startDate = rawStart instanceof Date
+    ? rawStart
+    : (rawStart ? new Date(String(rawStart)) : null);
   const hasValidStart = startDate && !Number.isNaN(startDate.getTime());
+  const startMs = hasValidStart ? startDate.getTime() : 0;
 
   const { todayStr } = getReferenceDateWindow(todayDateParam);
 
@@ -23,12 +26,15 @@ const computePropChallengeSummary = (trades, goal, todayDateParam = null) => {
 
       if (hasValidStart) {
         if (t.createdAt) {
-          return new Date(t.createdAt) >= startDate;
+          const createdMs = t.createdAt instanceof Date
+            ? t.createdAt.getTime()
+            : new Date(t.createdAt).getTime();
+          if (!Number.isNaN(createdMs)) return createdMs >= startMs;
         }
         const dtStr = `${String(t.date || '').slice(0, 10)}T${t.time || '00:00'}:00`;
         const tradeDt = new Date(dtStr);
         if (!Number.isNaN(tradeDt.getTime())) {
-          return tradeDt >= startDate;
+          return tradeDt.getTime() >= startMs;
         }
       }
       return true;
@@ -97,7 +103,21 @@ const getGoals = async (req, res, next) => {
       .select('date time createdAt result rr rResult pips takeProfit takeProfitUSD isPropTrade')
       .lean();
 
-    const challengeSummary = computePropChallengeSummary(trades, goal, req.query.todayDate);
+    const effectiveGoal = goal.toObject ? goal.toObject() : { ...goal };
+    if (req.query.previewActive === 'true' || req.query.previewActive === 'false') {
+      effectiveGoal.isChallengeActive = req.query.previewActive === 'true';
+    }
+    if (req.query.previewStartedAt !== undefined) {
+      effectiveGoal.challengeStartedAt = (
+        req.query.previewStartedAt &&
+        req.query.previewStartedAt !== 'null' &&
+        req.query.previewStartedAt !== 'undefined'
+      )
+        ? req.query.previewStartedAt
+        : null;
+    }
+
+    const challengeSummary = computePropChallengeSummary(trades, effectiveGoal, req.query.todayDate);
 
     res.json({
       success: true,
@@ -114,10 +134,24 @@ const getGoals = async (req, res, next) => {
 // @access  Private
 const updateGoals = async (req, res, next) => {
   try {
+    const existingGoal = await Goal.findOne({ userId: req.user._id }).lean();
+
     // SEC-11: Whitelist and protect userId/id from mass-assignment tampering
-    const cleanUpdates = { ...req.body };
+    const { startNow, resetChallenge, ...restUpdates } = req.body;
+    const cleanUpdates = { ...restUpdates };
     delete cleanUpdates._id;
     delete cleanUpdates.userId;
+
+    if (cleanUpdates.challengeStartedAt === '') {
+      cleanUpdates.challengeStartedAt = null;
+    }
+
+    // Stamp authoritative server UTC time on OFF->ON transition or explicit Reset so Trade.createdAt compares on the exact same clock
+    if (resetChallenge === true || (startNow === true && !existingGoal?.isChallengeActive)) {
+      cleanUpdates.challengeStartedAt = new Date();
+    } else if (cleanUpdates.isChallengeActive === false) {
+      cleanUpdates.challengeStartedAt = null;
+    }
 
     const goal = await Goal.findOneAndUpdate(
       { userId: req.user._id },
@@ -132,7 +166,21 @@ const updateGoals = async (req, res, next) => {
       .select('date time createdAt result rr rResult pips takeProfit takeProfitUSD isPropTrade')
       .lean();
 
-    const challengeSummary = computePropChallengeSummary(trades, goal, req.query.todayDate);
+    const effectiveGoal = goal.toObject ? goal.toObject() : { ...goal };
+    if (req.query.previewActive === 'true' || req.query.previewActive === 'false') {
+      effectiveGoal.isChallengeActive = req.query.previewActive === 'true';
+    }
+    if (req.query.previewStartedAt !== undefined) {
+      effectiveGoal.challengeStartedAt = (
+        req.query.previewStartedAt &&
+        req.query.previewStartedAt !== 'null' &&
+        req.query.previewStartedAt !== 'undefined'
+      )
+        ? req.query.previewStartedAt
+        : null;
+    }
+
+    const challengeSummary = computePropChallengeSummary(trades, effectiveGoal, req.query.todayDate);
 
     res.json({ success: true, goal, challengeSummary });
   } catch (error) {

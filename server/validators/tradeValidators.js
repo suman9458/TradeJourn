@@ -55,7 +55,8 @@ const timeSchema = z
   });
 
 const baseTradeFields = {
-  tradeName: z.string().trim().min(1, 'Trade Name is required').max(160),
+  tradeName: z.string().trim().max(160).optional(),
+  autoIdentifier: z.boolean().optional(),
   date: dateSchema,
   time: timeSchema.optional(),
   instrument: z.string().trim().min(1, 'Instrument is required').max(60),

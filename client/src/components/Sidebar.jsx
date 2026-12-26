@@ -11,7 +11,6 @@ import {
   LogOut,
   Settings,
   ShieldCheck,
-  Zap,
   Cpu,
   X,
   Camera,
@@ -49,10 +48,6 @@ export const Sidebar = ({ activeTab, setActiveTab, stats, onOpenAuth, onOpenSett
             <img src="/logo.png" alt="TradeJourn Logo" className="brand-badge-img" />
           </div>
           <div className="brand-info">
-            <div className="brand-tag">
-              <Zap size={11} />
-              <span>INSTITUTIONAL TIER</span>
-            </div>
             <h1>TradeJourn</h1>
           </div>
           <button className="mobile-sidebar-close" onClick={onClose} aria-label="Close menu">

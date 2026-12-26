@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { AlertTriangle, Bell, RefreshCw, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useCurrency } from '../context/CurrencyContext';
 import { useToast } from '../context/ToastContext';
 import { Sidebar } from './Sidebar';
 import { Navbar } from './Navbar';
@@ -25,6 +26,13 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { api } from '../services/api';
 import { exportTradeHistoryPDF } from '../utils/exportPDF';
 import { getLocalTodayDateString } from '../utils/tradeClassification';
+import {
+  isDemoAccount,
+  loadCachedPropGoal,
+  saveCachedPropGoal,
+  evaluatePropChallengeState,
+  maybeNotifyPropChallengeCompleted
+} from '../utils/propChallenge';
 import {
   getReminderScopeKey,
   loadReminderSettings,
@@ -78,6 +86,7 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
 
   // Data state
   const { showToast, isOnline } = useToast();
+  const { format: formatCurrency } = useCurrency();
   const [stats, setStats] = useState(null);
   const [breakdowns, setBreakdowns] = useState(null);
   const [earlyExits, setEarlyExits] = useState(null);
@@ -215,6 +224,8 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
     const onSwMessage = (event) => {
       if (event?.data?.type === 'OPEN_ADD_TRADE') {
         setIsAddTradeOpen(true);
+      } else if (event?.data?.type === 'OPEN_GOALS') {
+        handleTabChange('goals');
       }
     };
     const swContainer = navigator?.serviceWorker;
@@ -225,8 +236,13 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
     let capListenerPromise = null;
     const localNotifs = window.Capacitor?.Plugins?.LocalNotifications;
     if (localNotifs && typeof localNotifs.addListener === 'function') {
-      capListenerPromise = localNotifs.addListener('localNotificationActionPerformed', () => {
-        setIsAddTradeOpen(true);
+      capListenerPromise = localNotifs.addListener('localNotificationActionPerformed', (actionEvent) => {
+        const extra = actionEvent?.notification?.extra;
+        if (extra?.action === 'open-goals') {
+          handleTabChange('goals');
+        } else {
+          setIsAddTradeOpen(true);
+        }
       });
     }
 
@@ -311,6 +327,42 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
         setRecentTrades(Array.isArray(recentRes.value.trades) ? recentRes.value.trades : []);
         successCount += 1;
       }
+
+      // Background Prop Firm Challenge evaluation so challenge completion notifies from any tab
+      const loadedRecentTrades = recentRes.status === 'fulfilled' && recentRes.value?.success
+        ? (Array.isArray(recentRes.value.trades) ? recentRes.value.trades : [])
+        : recentTrades;
+      const cachedDemoGoal = isDemoAccount(user) ? loadCachedPropGoal(user) : null;
+      const goalQuery = isDemoAccount(user) && cachedDemoGoal
+        ? {
+            todayDate,
+            previewActive: cachedDemoGoal.isChallengeActive ? 'true' : 'false',
+            previewStartedAt: cachedDemoGoal.challengeStartedAt || 'null'
+          }
+        : { todayDate };
+
+      api.getGoals(goalQuery).then((goalRes) => {
+        if (seq !== fetchSeqRef.current || !localStorage.getItem('tradejourn_token')) return;
+        if (!goalRes?.success || !goalRes.goal) return;
+        const effectiveGoal = isDemoAccount(user) && cachedDemoGoal ? cachedDemoGoal : goalRes.goal;
+        if (!isDemoAccount(user)) {
+          saveCachedPropGoal(user, goalRes.goal);
+        }
+        const challengeMetrics = evaluatePropChallengeState(
+          effectiveGoal,
+          goalRes.challengeSummary,
+          loadedRecentTrades
+        );
+        if (challengeMetrics.isChallengeActive && challengeMetrics.isPassed && !challengeMetrics.isFailed) {
+          maybeNotifyPropChallengeCompleted({
+            user,
+            metrics: challengeMetrics,
+            formatCurrency,
+            showToast,
+            onOpenGoals: () => handleTabChange('goals')
+          });
+        }
+      }).catch(() => {});
 
       if (successCount === results.length) {
         setDashboardError(null);
@@ -525,6 +577,7 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
           onToggleSidebar={() => setIsMobileNavOpen(prev => !prev)}
           onOpenSettings={() => setIsSettingsOpen(true)}
           onOpenAuth={() => setIsAuthOpen(true)}
+          onNavigateTab={handleTabChange}
           theme={theme}
           onToggleTheme={toggleTheme}
         />
@@ -608,7 +661,7 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
           )}
 
           {activeTab === 'goals' && (
-            <GoalsView stats={stats} trades={recentTrades} />
+            <GoalsView stats={stats} trades={recentTrades} onNavigateTab={handleTabChange} />
           )}
 
           {activeTab === 'database' && (

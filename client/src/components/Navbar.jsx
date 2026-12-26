@@ -33,6 +33,7 @@ export const Navbar = ({
   onToggleSidebar,
   onOpenSettings,
   onOpenAuth,
+  onNavigateTab,
   theme = 'dark',
   onToggleTheme
 }) => {
@@ -62,6 +63,7 @@ export const Navbar = ({
           <NotificationBell
             key={user?._id || user?.id || user?.userId || 'guest'}
             onOpenAddTrade={onOpenAddTrade}
+            onNavigateTab={onNavigateTab}
           />
 
           {onToggleTheme && (

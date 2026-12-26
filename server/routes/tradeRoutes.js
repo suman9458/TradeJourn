@@ -9,7 +9,8 @@ const {
   clearAllTrades,
   exportTradesCSV,
   seedSampleTrades,
-  checkSuspectedDuplicates
+  checkSuspectedDuplicates,
+  standardizeTrades
 } = require('../controllers/tradeController');
 const { protect, preventDemoModification } = require('../middleware/auth');
 const { validateBody, validateQuery } = require('../middleware/validate');
@@ -22,6 +23,7 @@ const {
 router.use(protect);
 
 router.post('/seed', preventDemoModification, seedSampleTrades);
+router.post('/standardize', preventDemoModification, standardizeTrades);
 
 router.route('/')
   .get(validateQuery(queryTradeSchema), getTrades)

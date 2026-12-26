@@ -522,6 +522,7 @@ export const api = {
   deleteTrade: (id) => request(`/trades/${id}`, { method: 'DELETE' }),
   clearAllTrades: () => request('/trades', { method: 'DELETE' }),
   seedSampleTrades: () => request('/trades/seed', { method: 'POST' }),
+  standardizeTrades: () => request('/trades/standardize', { method: 'POST' }),
   exportTradesCSV: () => request('/trades/export/csv', { responseType: 'text', timeoutMs: 30000 }),
 
   // Analytics
@@ -567,7 +568,12 @@ export const api = {
     ).toString();
     return request(`/goals${qs ? `?${qs}` : ''}`, reqOpts);
   },
-  updateGoals: (data) => request('/goals', { method: 'PUT', body: JSON.stringify(data) }),
+  updateGoals: (data, params = {}) => {
+    const qs = new URLSearchParams(
+      Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== null && v !== '')
+    ).toString();
+    return request(`/goals${qs ? `?${qs}` : ''}`, { method: 'PUT', body: JSON.stringify(data) });
+  },
 
   // AI Coach
   getRuleBasedCoach: (options = {}) => request('/ai/coach', options),

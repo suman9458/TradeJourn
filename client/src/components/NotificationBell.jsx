@@ -38,7 +38,7 @@ import {
   syncNativeApkDailySchedule
 } from '../utils/reminderHelper';
 
-export const NotificationBell = ({ onOpenAddTrade }) => {
+export const NotificationBell = ({ onOpenAddTrade, onNavigateTab }) => {
   const { user } = useAuth();
   const { showToast } = useToast();
   const scopeKey = getReminderScopeKey(user);
@@ -85,10 +85,19 @@ export const NotificationBell = ({ onOpenAddTrade }) => {
     };
   }, []);
 
-  // Persist notifications list whenever changed
+  // Persist notifications list whenever changed & listen for cross-component pushes
   useEffect(() => {
     saveNotifications(scopeKey, notifications);
   }, [scopeKey, notifications]);
+
+  useEffect(() => {
+    const handleExternalNotifications = (event) => {
+      if (event?.detail?.scopeKey && event.detail.scopeKey !== scopeKey) return;
+      setNotifications(loadNotifications(scopeKey));
+    };
+    window.addEventListener('tradejourn:notifications-updated', handleExternalNotifications);
+    return () => window.removeEventListener('tradejourn:notifications-updated', handleExternalNotifications);
+  }, [scopeKey]);
 
   // Close popover on outside click or Escape
   useEffect(() => {
@@ -431,8 +440,10 @@ export const NotificationBell = ({ onOpenAddTrade }) => {
                         onClick={() => {
                           if (isItemClearing) return;
                           handleMarkOneRead(item.id);
-                          if (onOpenAddTrade) {
-                            setIsOpen(false);
+                          setIsOpen(false);
+                          if (item.actionTab && onNavigateTab) {
+                            onNavigateTab(item.actionTab);
+                          } else if (onOpenAddTrade) {
                             onOpenAddTrade();
                           }
                         }}
@@ -442,7 +453,7 @@ export const NotificationBell = ({ onOpenAddTrade }) => {
                           <span className="notif-item-time">{item.timeLabel}</span>
                         </div>
                         <p className="notif-item-msg">{item.message}</p>
-                        {onOpenAddTrade && (
+                        {(item.actionTab ? onNavigateTab : onOpenAddTrade) && (
                           <button
                             type="button"
                             className="notif-journal-cta"
@@ -450,11 +461,15 @@ export const NotificationBell = ({ onOpenAddTrade }) => {
                               e.stopPropagation();
                               handleMarkOneRead(item.id);
                               setIsOpen(false);
-                              onOpenAddTrade();
+                              if (item.actionTab && onNavigateTab) {
+                                onNavigateTab(item.actionTab);
+                              } else if (onOpenAddTrade) {
+                                onOpenAddTrade();
+                              }
                             }}
                           >
                             <Plus size={13} />
-                            <span>Journal Today&apos;s Trade</span>
+                            <span>{item.ctaLabel || "Journal Today's Trade"}</span>
                           </button>
                         )}
                       </div>

@@ -3,6 +3,8 @@ const MT5Deal = require('../models/MT5Deal');
 const MT5Position = require('../models/MT5Position');
 const MT5AuditLog = require('../models/MT5AuditLog');
 const Trade = require('../models/Trade');
+const { buildBaseTradeIdentifier, normalizeTimeHHmm } = require('../utils/tradeClassification');
+const { resequenceMinuteBuckets } = require('./tradeIdentifierService');
 
 /**
  * Normalizes broker symbols with special suffixes (e.g., EURUSD.raw, BTCUSD.m, XAUUSD_pro)
@@ -315,7 +317,7 @@ async function ensurePendingJournalForPosition(account, userId, position) {
   // Format date and time
   const closeDate = position.closeTimeUTC || new Date();
   const dateStr = closeDate.toISOString().split('T')[0];
-  const timeStr = closeDate.toISOString().split('T')[1].substring(0, 5);
+  const timeStr = normalizeTimeHHmm(closeDate.toISOString().split('T')[1].substring(0, 5));
 
   const pips = calculatePips(position.symbol, position.direction, position.openPrice, position.closePrice);
   const result = position.netProfit > 0.01 ? 'WIN' : position.netProfit < -0.01 ? 'LOSS' : 'BE';
@@ -325,7 +327,7 @@ async function ensurePendingJournalForPosition(account, userId, position) {
 
   const newTrade = new Trade({
     userId,
-    tradeName: `MT5 #${position.positionId} (${position.normalizedSymbol})`,
+    tradeName: buildBaseTradeIdentifier(position.normalizedSymbol, dateStr, timeStr),
     date: dateStr,
     time: timeStr,
     instrument: position.normalizedSymbol,
@@ -364,6 +366,14 @@ async function ensurePendingJournalForPosition(account, userId, position) {
   });
 
   await newTrade.save();
+
+  const assignedMap = await resequenceMinuteBuckets(userId, [
+    { instrument: newTrade.instrument, date: newTrade.date, time: newTrade.time }
+  ]);
+  const canonicalName = assignedMap.get(String(newTrade._id));
+  if (canonicalName && canonicalName !== newTrade.tradeName) {
+    newTrade.tradeName = canonicalName;
+  }
 
   // Link back to position
   position.journalId = newTrade._id;

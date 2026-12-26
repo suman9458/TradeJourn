@@ -9,8 +9,14 @@ import {
 import {
   getLocalTodayDateString,
   getLocalCurrentTimeString,
-  filterInstrumentSymbols
+  filterInstrumentSymbols,
+  buildBaseTradeIdentifier,
+  isCanonicalTradeIdentifier,
+  hasNonCanonicalTradeIdentifiers,
+  compareTradesChronologicalAsc,
+  compareTradesChronologicalDesc
 } from '../src/utils/tradeClassification.js';
+import { createSmoothPathD } from '../src/utils/smoothPath.js';
 
 describe('reviewMetrics quantitative formulas', () => {
   it('handles empty audit list cleanly without NaN or false alerts', () => {
@@ -65,6 +71,12 @@ describe('reviewMetrics quantitative formulas', () => {
     // Avoidance: Only Saturday (-$150) should be flagged; London (+$80) and A+ (+$80) are net positive
     assert.equal(res.avoidance.hasSessionToAvoid, false);
     assert.equal(res.avoidance.hasSetupToAvoid, false);
+    assert.equal(res.avoidance.hasInstrumentToAvoid, true);
+    assert.equal(res.avoidance.instrument.name, 'BTCUSD');
+    assert.equal(res.avoidance.instrument.profit, -150);
+    assert.equal(res.avoidance.edgeLeak.grossLoss, 150);
+    assert.equal(res.avoidance.edgeLeak.avgLoss, 150);
+    assert.equal(res.avoidance.disciplineLeak.hasTopMistake, false);
     assert.equal(res.avoidance.hasDayToAvoid, true);
     assert.equal(res.avoidance.day.name, 'Saturday');
     assert.equal(res.avoidance.day.profit, -150);
@@ -110,6 +122,9 @@ describe('reviewMetrics quantitative formulas', () => {
     const res = computeReviewMatrices(trades);
     assert.equal(res.avoidance.hasSessionToAvoid, false);
     assert.equal(res.avoidance.hasSetupToAvoid, false);
+    assert.equal(res.avoidance.hasInstrumentToAvoid, false);
+    assert.equal(res.avoidance.edgeLeak.grossLoss, 200);
+    assert.equal(res.avoidance.edgeLeak.avgLoss, 100);
     assert.equal(res.strengths.edge.netProfit, 200);
     assert.equal(res.strengths.edge.profitFactor, 2);
     assert.equal(res.strengths.edge.payoffRatio, 4);
@@ -199,5 +214,55 @@ describe('reviewMetrics quantitative formulas', () => {
 
     const noMatch = filterInstrumentSymbols('ZZZUNKNOWN999');
     assert.equal(noMatch.length, 0);
+  });
+
+  it('generates monotone smooth SVG curve without overshooting peak/valley control points', () => {
+    const d = createSmoothPathD([
+      { x: 0, y: 200 },
+      { x: 50, y: 100 },
+      { x: 100, y: 160 },
+      { x: 150, y: 40 }
+    ]);
+    const yValues = Array.from(d.matchAll(/(-?\d+\.\d+),(-?\d+\.\d+)/g)).map((m) => Number(m[2]));
+    const minY = Math.min(...yValues);
+    const maxY = Math.max(...yValues);
+    assert.ok(minY >= 40, `Expected smooth path control points >= peak y=40, got ${minY}`);
+    assert.ok(maxY <= 200, `Expected smooth path control points <= base y=200, got ${maxY}`);
+
+    const linear = createSmoothPathD([{ x: 0, y: 0 }, { x: 10, y: 10 }, { x: 20, y: 5 }], 0);
+    assert.ok(linear.includes('L 10.0,10.0 L 20.0,5.0'));
+  });
+
+  it('builds canonical <pair><DD><MM><YYYY><HH><mm> trade identifiers and detects non-canonical or colliding entries', () => {
+    assert.equal(buildBaseTradeIdentifier('GOLD', '2026-12-26', '16:19'), 'gold261220261619');
+    assert.equal(buildBaseTradeIdentifier('EUR/USD', '2026-12-05', '9:05'), 'eurusd051220260905');
+    assert.equal(isCanonicalTradeIdentifier('gold261220261619', 'GOLD', '2026-12-26', '16:19'), true);
+    assert.equal(isCanonicalTradeIdentifier('gold2612202616112', 'GOLD', '2026-12-26', '16:11'), true);
+    assert.equal(isCanonicalTradeIdentifier('us30261220261619', 'US30', '2026-12-26', '16:19'), true);
+    assert.equal(isCanonicalTradeIdentifier('us302612202616192', 'US30', '2026-12-26', '16:19'), true);
+    assert.equal(isCanonicalTradeIdentifier('EURUSD London Sweep', 'EURUSD', '2026-12-26', '16:19'), false);
+
+    assert.equal(
+      hasNonCanonicalTradeIdentifiers([
+        { tradeName: 'gold261220261611', instrument: 'GOLD', date: '2026-12-26', time: '16:11' },
+        { tradeName: 'gold261220261611', instrument: 'GOLD', date: '2026-12-26', time: '16:11' }
+      ]),
+      true
+    );
+    assert.equal(
+      hasNonCanonicalTradeIdentifiers([
+        { tradeName: 'gold2612202616111', instrument: 'GOLD', date: '2026-12-26', time: '16:11' },
+        { tradeName: 'gold2612202616112', instrument: 'GOLD', date: '2026-12-26', time: '16:11' }
+      ]),
+      false
+    );
+
+    const unsorted = [
+      { _id: 'a', date: '2026-12-25', time: '21:00' },
+      { _id: 'b', date: '2026-12-26', time: '16:19' },
+      { _id: 'c', date: '2026-12-26', time: '08:05' }
+    ];
+    assert.deepEqual([...unsorted].sort(compareTradesChronologicalAsc).map((t) => t._id), ['a', 'c', 'b']);
+    assert.deepEqual([...unsorted].sort(compareTradesChronologicalDesc).map((t) => t._id), ['b', 'c', 'a']);
   });
 });

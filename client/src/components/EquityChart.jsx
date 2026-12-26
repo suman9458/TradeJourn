@@ -20,6 +20,38 @@ import {
 import { createSmoothPathD, createSmoothAreaPathD } from '../utils/smoothPath';
 import { useCurrency } from '../context/CurrencyContext';
 
+const CHART_WIDTH = 880;
+const CHART_HEIGHT = 340;
+const CHART_PADDING_X = 68;
+const CHART_PADDING_Y = 38;
+const CHART_GRAPH_WIDTH = CHART_WIDTH - CHART_PADDING_X * 2;
+const CHART_GRAPH_HEIGHT = CHART_HEIGHT - CHART_PADDING_Y * 2;
+
+const getSpacedDateLabelIndices = (points, getX) => {
+  const n = points.length;
+  if (n === 0) return [];
+  if (n === 1) return [0];
+
+  const minGapX = 62;
+  const indices = [0];
+  let lastX = getX(0);
+
+  for (let i = 1; i < n - 1; i++) {
+    const cx = getX(i);
+    if (cx - lastX >= minGapX) {
+      indices.push(i);
+      lastX = cx;
+    }
+  }
+
+  const endX = getX(n - 1);
+  if (indices.length > 1 && endX - lastX < minGapX) {
+    indices.pop();
+  }
+  indices.push(n - 1);
+  return indices;
+};
+
 const formatUSDMetric = (num, forceSign = true, symbol = '$') => {
   if (num === null || num === undefined || isNaN(num)) return `${symbol}0`;
   const n = Number(num);
@@ -401,15 +433,19 @@ export const EquityChart = ({ curve = [] }) => {
 
   const handlePipsPointerMove = useCallback((e) => {
     if (!isPipsDragging || !pipsDragRef.current) {
-      if (visiblePipsDataPoints.length > 80 && pipsSvgRef.current) {
+      if (visiblePipsDataPoints.length > 1 && pipsSvgRef.current) {
         const clientX = e.touches ? e.touches[0].clientX : e.clientX;
         const rect = pipsSvgRef.current.getBoundingClientRect();
         if (rect.width > 0) {
-          const svgX = ((clientX - rect.left) / rect.width) * 880;
-          const rel = Math.max(0, Math.min(1, (svgX - 64) / (880 - 128)));
+          const svgX = ((clientX - rect.left) / rect.width) * CHART_WIDTH;
+          const rel = Math.max(0, Math.min(1, (svgX - CHART_PADDING_X) / CHART_GRAPH_WIDTH));
           const idx = Math.round(rel * (visiblePipsDataPoints.length - 1));
           const pt = visiblePipsDataPoints[idx];
-          if (pt && pt.tradeIndex > 0) setHoveredPipsPoint(pt);
+          if (pt && pt.tradeIndex > 0) {
+            setHoveredPipsPoint(pt);
+          } else {
+            setHoveredPipsPoint(null);
+          }
         }
       }
       return;
@@ -417,11 +453,10 @@ export const EquityChart = ({ curve = [] }) => {
     const clientX = e.touches ? e.touches[0].clientX : e.clientX;
     const dx = clientX - pipsDragRef.current.startX;
 
-    const graphW = 880 - 64 * 2;
     const winSize = pipsDragRef.current.startZoom.end - pipsDragRef.current.startZoom.start;
     if (winSize <= 0) return;
 
-    const pixelsPerTrade = graphW / winSize;
+    const pixelsPerTrade = CHART_GRAPH_WIDTH / winSize;
     const tradeOffset = Math.round(-dx / pixelsPerTrade);
 
     const maxIndex = pipsDataPoints.length - 1;
@@ -458,15 +493,19 @@ export const EquityChart = ({ curve = [] }) => {
 
   const handleProfitPointerMove = useCallback((e) => {
     if (!isProfitDragging || !profitDragRef.current) {
-      if (visibleProfitDataPoints.length > 80 && profitSvgRef.current) {
+      if (visibleProfitDataPoints.length > 1 && profitSvgRef.current) {
         const clientX = e.touches ? e.touches[0].clientX : e.clientX;
         const rect = profitSvgRef.current.getBoundingClientRect();
         if (rect.width > 0) {
-          const svgX = ((clientX - rect.left) / rect.width) * 880;
-          const rel = Math.max(0, Math.min(1, (svgX - 64) / (880 - 128)));
+          const svgX = ((clientX - rect.left) / rect.width) * CHART_WIDTH;
+          const rel = Math.max(0, Math.min(1, (svgX - CHART_PADDING_X) / CHART_GRAPH_WIDTH));
           const idx = Math.round(rel * (visibleProfitDataPoints.length - 1));
           const pt = visibleProfitDataPoints[idx];
-          if (pt && pt.tradeIndex > 0) setHoveredProfitPoint(pt);
+          if (pt && pt.tradeIndex > 0) {
+            setHoveredProfitPoint(pt);
+          } else {
+            setHoveredProfitPoint(null);
+          }
         }
       }
       return;
@@ -474,11 +513,10 @@ export const EquityChart = ({ curve = [] }) => {
     const clientX = e.touches ? e.touches[0].clientX : e.clientX;
     const dx = clientX - profitDragRef.current.startX;
 
-    const graphW = 880 - 64 * 2;
     const winSize = profitDragRef.current.startZoom.end - profitDragRef.current.startZoom.start;
     if (winSize <= 0) return;
 
-    const pixelsPerTrade = graphW / winSize;
+    const pixelsPerTrade = CHART_GRAPH_WIDTH / winSize;
     const tradeOffset = Math.round(-dx / pixelsPerTrade);
 
     const maxIndex = profitDataPoints.length - 1;
@@ -609,25 +647,27 @@ export const EquityChart = ({ curve = [] }) => {
   }
 
   // Chart Canvas Dimensions
-  const width = 880;
-  const height = 340;
-  const paddingX = 64;
-  const paddingY = 44;
-  const graphWidth = width - paddingX * 2;
-  const graphHeight = height - paddingY * 2;
+  const width = CHART_WIDTH;
+  const height = CHART_HEIGHT;
+  const paddingX = CHART_PADDING_X;
+  const paddingY = CHART_PADDING_Y;
+  const graphWidth = CHART_GRAPH_WIDTH;
+  const graphHeight = CHART_GRAPH_HEIGHT;
 
   // Dynamic X-Scales based on visible dataset
   const getXPips = (index) => paddingX + (index / (visiblePipsDataPoints.length - 1 || 1)) * graphWidth;
   const getXProfit = (index) => paddingX + (index / (visibleProfitDataPoints.length - 1 || 1)) * graphWidth;
 
-  // Pips Y-Scale Math (Autoscaled over visible points)
+  // Pips Y-Scale Math (scaled cleanly on cumulative trajectory, never pulled negative by delta bars)
   const validCumPipsVals = visiblePipsDataPoints.map(p => Number(p.cumulativePips) || 0);
-  const allPipsVals = [...validCumPipsVals, ...visiblePipsDataPoints.map(p => Number(p.pips) || 0)];
-  const minPipsVal = Math.min(0, ...allPipsVals);
-  const maxPipsVal = Math.max(10, ...allPipsVals);
-  const pipsPadding = Math.max(10, (maxPipsVal - minPipsVal) * 0.12);
-  const chartMinPips = minPipsVal - pipsPadding;
-  const chartMaxPips = maxPipsVal + pipsPadding;
+  const minPipsVal = Math.min(0, ...validCumPipsVals);
+  const maxPipsVal = Math.max(10, ...validCumPipsVals);
+  const pipsTopPad = Math.max(8, (maxPipsVal - minPipsVal) * 0.1);
+  const pipsBottomPad = minPipsVal < 0
+    ? Math.max(8, (maxPipsVal - minPipsVal) * 0.1)
+    : Math.max(4, (maxPipsVal - minPipsVal) * 0.06);
+  const chartMinPips = minPipsVal - pipsBottomPad;
+  const chartMaxPips = maxPipsVal + pipsTopPad;
   const rangePips = (chartMaxPips - chartMinPips) || 1;
 
   const getPipsY = (val) => {
@@ -636,6 +676,10 @@ export const EquityChart = ({ curve = [] }) => {
   };
 
   const pipsZeroY = getPipsY(0);
+  const pipsTopY = getPipsY(maxPipsVal);
+  const pipsBotY = getPipsY(minPipsVal);
+  const showPipsTopRef = maxPipsVal > 0 && Math.abs(pipsTopY - pipsZeroY) >= 20;
+  const showPipsBotRef = minPipsVal < 0 && Math.abs(pipsBotY - pipsZeroY) >= 20 && (!showPipsTopRef || Math.abs(pipsBotY - pipsTopY) >= 20);
   const pipsCoordPoints = useMemo(() => {
     return visiblePipsDataPoints.map((p, i) => ({
       x: getXPips(i),
@@ -653,14 +697,16 @@ export const EquityChart = ({ curve = [] }) => {
     return Array.from({ length: count + 1 }, (_, i) => chartMinPips + i * step);
   }, [chartMinPips, chartMaxPips]);
 
-  // Profit USD Y-Scale Math (Autoscaled over visible points)
+  // Profit USD Y-Scale Math (scaled cleanly on cumulative trajectory)
   const validCumProfitVals = visibleProfitDataPoints.map(p => Number(p.cumulativeProfitUSD) || 0);
-  const allProfitVals = [...validCumProfitVals, ...visibleProfitDataPoints.map(p => Number(p.profitUSD) || 0)];
-  const minProfitVal = Math.min(0, ...allProfitVals);
-  const maxProfitVal = Math.max(100, ...allProfitVals);
-  const profitPadding = Math.max(50, (maxProfitVal - minProfitVal) * 0.12);
-  const chartMinProfit = minProfitVal - profitPadding;
-  const chartMaxProfit = maxProfitVal + profitPadding;
+  const minProfitVal = Math.min(0, ...validCumProfitVals);
+  const maxProfitVal = Math.max(100, ...validCumProfitVals);
+  const profitTopPad = Math.max(25, (maxProfitVal - minProfitVal) * 0.1);
+  const profitBottomPad = minProfitVal < 0
+    ? Math.max(25, (maxProfitVal - minProfitVal) * 0.1)
+    : Math.max(10, (maxProfitVal - minProfitVal) * 0.06);
+  const chartMinProfit = minProfitVal - profitBottomPad;
+  const chartMaxProfit = maxProfitVal + profitTopPad;
   const rangeProfit = (chartMaxProfit - chartMinProfit) || 1;
 
   const getProfitY = (val) => {
@@ -669,6 +715,10 @@ export const EquityChart = ({ curve = [] }) => {
   };
 
   const profitZeroY = getProfitY(0);
+  const profitTopY = getProfitY(maxProfitVal);
+  const profitBotY = getProfitY(minProfitVal);
+  const showProfitTopRef = maxProfitVal > 0 && Math.abs(profitTopY - profitZeroY) >= 20;
+  const showProfitBotRef = minProfitVal < 0 && Math.abs(profitBotY - profitZeroY) >= 20 && (!showProfitTopRef || Math.abs(profitBotY - profitTopY) >= 20);
   const profitCoordPoints = useMemo(() => {
     return visibleProfitDataPoints.map((p, i) => ({
       x: getXProfit(i),
@@ -695,14 +745,14 @@ export const EquityChart = ({ curve = [] }) => {
 
   if (!curve || curve.length === 0) {
     return (
-      <div className="dashboard-panel poppins-page">
+      <div className="dashboard-panel poppins-page equity-trajectory-page">
         <div className="panel-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Activity size={20} color="var(--profit)" />
-            <h3>Pips and Profit Trajectory</h3>
+            <h3 style={{ fontWeight: '600' }}>Pips and Profit Trajectory</h3>
           </div>
         </div>
-        <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '50px 0' }}>
+        <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '50px 0', fontWeight: '400' }}>
           No closed trades yet to generate trajectory curves. Add trades to track cumulative pips and USD profit performance.
         </p>
       </div>
@@ -717,7 +767,7 @@ export const EquityChart = ({ curve = [] }) => {
       {/* Top Header & Metrics HUD */}
       <div className="panel-header" style={{ flexWrap: 'wrap', gap: '16px' }}>
         <div>
-          <h3 style={{ fontSize: '1.25rem', fontWeight: '800' }}>
+          <h3 style={{ fontSize: '1.25rem', fontWeight: '600' }}>
             Pips Growth & Trajectory Curve
           </h3>
         </div>
@@ -769,7 +819,7 @@ export const EquityChart = ({ curve = [] }) => {
               Net Pips
             </span>
             <p className={`hud-stat-value ${isPipsProfitable ? 'profit' : 'loss'}`}>
-              {netPips >= 0 ? '+' : ''}{netPips.toFixed(1)} <span style={{ fontSize: '0.74rem', fontWeight: '600' }}>PIPS</span>
+              {netPips >= 0 ? '+' : ''}{netPips.toFixed(1)} <span style={{ fontSize: '0.74rem', fontWeight: '400' }}>PIPS</span>
             </p>
           </div>
 
@@ -822,18 +872,18 @@ export const EquityChart = ({ curve = [] }) => {
       </div>
 
       {/* Visual Legend Bar */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '20px', marginTop: '10px', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '20px', marginTop: '10px', fontSize: '0.78rem', fontWeight: '400', color: 'var(--text-secondary)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
           <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'var(--profit)', boxShadow: '0 0 8px rgba(0,245,155,0.4)' }} />
-          <span><strong>Pips Gain</strong> (Winning Trades)</span>
+          <span>Pips Gain (Winning Trades)</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
           <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'var(--loss)', boxShadow: '0 0 8px rgba(255,51,102,0.4)' }} />
-          <span><strong>Loose Pips</strong> (Losing Trades)</span>
+          <span>Loose Pips (Losing Trades)</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
           <span style={{ width: '18px', height: '2px', background: isPipsProfitable ? 'var(--profit)' : 'var(--loss)', borderRadius: '1px' }} />
-          <span><strong>Cumulative Net Pips</strong> Trajectory</span>
+          <span>Cumulative Net Pips Trajectory</span>
         </div>
       </div>
 
@@ -842,11 +892,11 @@ export const EquityChart = ({ curve = [] }) => {
         {processedPipsData.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-muted)' }}>
             <Calendar size={32} style={{ margin: '0 auto 10px', opacity: 0.5, display: 'block' }} color="var(--accent-cyan)" />
-            <p style={{ fontSize: '0.95rem', fontWeight: '700', color: 'var(--text-white)', margin: '0 0 6px' }}>
+            <p style={{ fontSize: '0.95rem', fontWeight: '600', color: 'var(--text-white)', margin: '0 0 6px' }}>
               No trades recorded for {pipsTimeframe} timeframe
             </p>
-            <p style={{ fontSize: '0.82rem', margin: 0 }}>
-              Select another timeframe (7D, 30D, ALL) or click <strong>+ Quick Add Trade</strong> to record execution.
+            <p style={{ fontSize: '0.82rem', fontWeight: '400', margin: 0 }}>
+              Select another timeframe (7D, 30D, ALL) or click + Quick Add Trade to record execution.
             </p>
           </div>
         ) : (
@@ -896,12 +946,9 @@ export const EquityChart = ({ curve = [] }) => {
                 const y = getPipsY(val);
                 if (y < paddingY - 5 || y > height - paddingY + 5) return null;
 
-                const topY = maxPipsVal > 0 ? getPipsY(maxPipsVal) : -999;
-                const botY = minPipsVal < 0 ? getPipsY(minPipsVal) : -999;
-
-                const isTooCloseToZero = Math.abs(y - pipsZeroY) < 16;
-                const isTooCloseToTop = Math.abs(y - topY) < 16;
-                const isTooCloseToBot = Math.abs(y - botY) < 16;
+                const isTooCloseToZero = Math.abs(y - pipsZeroY) < 19;
+                const isTooCloseToTop = showPipsTopRef && Math.abs(y - pipsTopY) < 19;
+                const isTooCloseToBot = showPipsBotRef && Math.abs(y - pipsBotY) < 19;
                 const hideText = isTooCloseToZero || isTooCloseToTop || isTooCloseToBot;
 
                 return (
@@ -967,7 +1014,7 @@ export const EquityChart = ({ curve = [] }) => {
                 fontSize="11"
                 textAnchor="end"
                 fontFamily="var(--font-mono)"
-                fontWeight="800"
+                fontWeight="400"
               >
                 0 Pips
               </text>
@@ -977,24 +1024,26 @@ export const EquityChart = ({ curve = [] }) => {
                 <>
                   <line
                     x1={paddingX}
-                    y1={getPipsY(maxPipsVal)}
+                    y1={pipsTopY}
                     x2={width - paddingX}
-                    y2={getPipsY(maxPipsVal)}
+                    y2={pipsTopY}
                     stroke="rgba(0, 245, 155, 0.25)"
                     strokeWidth="1"
                     strokeDasharray="2 3"
                   />
-                  <text
-                    x={paddingX - 10}
-                    y={getPipsY(maxPipsVal) + 4}
-                    fill="var(--profit)"
-                    fontSize="11"
-                    textAnchor="end"
-                    fontFamily="var(--font-mono)"
-                    fontWeight="800"
-                  >
-                    +{Math.round(maxPipsVal)}
-                  </text>
+                  {showPipsTopRef && (
+                    <text
+                      x={paddingX - 10}
+                      y={pipsTopY + 4}
+                      fill="var(--profit)"
+                      fontSize="11"
+                      textAnchor="end"
+                      fontFamily="var(--font-mono)"
+                      fontWeight="400"
+                    >
+                      +{Math.round(maxPipsVal)}
+                    </text>
+                  )}
                 </>
               )}
 
@@ -1003,24 +1052,26 @@ export const EquityChart = ({ curve = [] }) => {
                 <>
                   <line
                     x1={paddingX}
-                    y1={getPipsY(minPipsVal)}
+                    y1={pipsBotY}
                     x2={width - paddingX}
-                    y2={getPipsY(minPipsVal)}
+                    y2={pipsBotY}
                     stroke="rgba(255, 51, 102, 0.25)"
                     strokeWidth="1"
                     strokeDasharray="2 3"
                   />
-                  <text
-                    x={paddingX - 10}
-                    y={getPipsY(minPipsVal) + 4}
-                    fill="var(--loss)"
-                    fontSize="11"
-                    textAnchor="end"
-                    fontFamily="var(--font-mono)"
-                    fontWeight="800"
-                  >
-                    {Math.round(minPipsVal)}
-                  </text>
+                  {showPipsBotRef && (
+                    <text
+                      x={paddingX - 10}
+                      y={pipsBotY + 4}
+                      fill="var(--loss)"
+                      fontSize="11"
+                      textAnchor="end"
+                      fontFamily="var(--font-mono)"
+                      fontWeight="400"
+                    >
+                      {Math.round(minPipsVal)}
+                    </text>
+                  )}
                 </>
               )}
 
@@ -1028,13 +1079,18 @@ export const EquityChart = ({ curve = [] }) => {
               {visiblePipsDataPoints.map((p, i) => {
                 const cx = getXPips(i);
                 const isGain = p.pips > 0;
-                const barHeight = Math.min(graphHeight * 0.45, (Math.abs(p.pips) / rangePips) * graphHeight);
-                const pillarW = Math.max(1.2, Math.min(10, (graphWidth / Math.max(1, visiblePipsDataPoints.length)) * 0.58));
+                const maxUpH = Math.max(4, pipsZeroY - paddingY);
+                const maxDownH = Math.max(4, height - paddingY - pipsZeroY);
+                const rawBarH = (Math.abs(p.pips) / rangePips) * graphHeight;
+                const barHeight = isGain
+                  ? Math.min(maxUpH * 0.35, rawBarH)
+                  : Math.min(maxDownH * 0.72, rawBarH);
+                const pillarW = Math.max(1.2, Math.min(10, (graphWidth / Math.max(1, visiblePipsDataPoints.length)) * 0.56));
 
                 if (p.pips === 0) return null;
 
                 return (
-                  <g key={`pips-pillar-${i}`} opacity={hoveredPipsPoint === p ? 0.9 : 0.45}>
+                  <g key={`pips-pillar-${i}`} opacity={hoveredPipsPoint === p ? 0.85 : 0.36}>
                     {isGain ? (
                       <rect
                         x={cx - pillarW / 2}
@@ -1067,14 +1123,14 @@ export const EquityChart = ({ curve = [] }) => {
                 d={pipsPathD}
                 fill="none"
                 stroke="var(--accent-cyan)"
-                strokeWidth="1.8"
+                strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
 
               {/* Data Point Dots & Hover Interactivity */}
               {visiblePipsDataPoints.map((p, i) => {
-                const dotStep = visiblePipsDataPoints.length > 80 ? Math.ceil(visiblePipsDataPoints.length / 60) : 1;
+                const dotStep = visiblePipsDataPoints.length > 120 ? Math.ceil(visiblePipsDataPoints.length / 80) : 1;
                 const isHovered = hoveredPipsPoint === p;
                 const isBaseline = p.tradeIndex === 0;
                 const isLast = i === visiblePipsDataPoints.length - 1;
@@ -1094,7 +1150,7 @@ export const EquityChart = ({ curve = [] }) => {
                       className="chart-data-dot"
                       cx={cx}
                       cy={cy}
-                      r={isHovered ? 6.5 : isBaseline ? 3 : (visiblePipsDataPoints.length > 80 ? 2.6 : 4)}
+                      r={isHovered ? 6 : isBaseline ? 3 : (visiblePipsDataPoints.length > 60 ? 2.6 : 3.8)}
                       fill={isBaseline ? 'var(--accent-cyan)' : isWin ? 'var(--profit)' : isLoss ? 'var(--loss)' : 'var(--warning)'}
                       strokeWidth={isHovered ? 2 : 1.2}
                       style={{ transition: 'all 0.15s ease' }}
@@ -1104,10 +1160,8 @@ export const EquityChart = ({ curve = [] }) => {
               })}
 
               {/* Dynamic Date X-Axis Labels */}
-              {visiblePipsDataPoints.map((p, i) => {
-                if (visiblePipsDataPoints.length > 15 && i % Math.ceil(visiblePipsDataPoints.length / 10) !== 0 && i !== visiblePipsDataPoints.length - 1) {
-                  return null;
-                }
+              {getSpacedDateLabelIndices(visiblePipsDataPoints, getXPips).map((i) => {
+                const p = visiblePipsDataPoints[i];
                 const cx = getXPips(i);
                 return (
                   <text
@@ -1119,7 +1173,7 @@ export const EquityChart = ({ curve = [] }) => {
                     textAnchor="middle"
                     fontFamily="var(--font-mono)"
                   >
-                    {p.date ? (p.date.length > 5 ? p.date.slice(5).replace('-', '/') : p.date) : ''}
+                    {p?.date ? (p.date.length > 5 ? p.date.slice(5).replace('-', '/') : p.date) : ''}
                   </text>
                 );
               })}
@@ -1135,11 +1189,11 @@ export const EquityChart = ({ curve = [] }) => {
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                  <span style={{ fontWeight: '800', color: 'var(--text-white)' }}>{hoveredPipsPoint.tradeName}</span>
+                  <span style={{ fontWeight: '600', color: 'var(--text-white)' }}>{hoveredPipsPoint.tradeName}</span>
                   <span
                     style={{
                       fontSize: '0.68rem',
-                      fontWeight: '800',
+                      fontWeight: '500',
                       padding: '1px 6px',
                       borderRadius: '4px',
                       background: hoveredPipsPoint.result === 'WIN' ? 'rgba(0,245,155,0.18)' : hoveredPipsPoint.result === 'LOSS' ? 'rgba(255,51,102,0.18)' : 'rgba(245,158,11,0.18)',
@@ -1149,14 +1203,14 @@ export const EquityChart = ({ curve = [] }) => {
                     {hoveredPipsPoint.result}
                   </span>
                 </div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                <div style={{ fontSize: '0.75rem', fontWeight: '400', color: 'var(--text-secondary)' }}>
                   {hoveredPipsPoint.date} • {hoveredPipsPoint.instrument}
                 </div>
-                <div style={{ marginTop: '4px', fontSize: '0.78rem', fontWeight: '700', fontFamily: 'var(--font-mono)' }}>
-                  Outcome Pips: <span style={{ color: hoveredPipsPoint.pips >= 0 ? 'var(--profit)' : 'var(--loss)' }}>{hoveredPipsPoint.pips >= 0 ? '+' : ''}{hoveredPipsPoint.pips}</span>
+                <div style={{ marginTop: '4px', fontSize: '0.78rem', fontWeight: '400', fontFamily: 'var(--font-mono)' }}>
+                  Outcome Pips: <span style={{ fontWeight: '500', color: hoveredPipsPoint.pips >= 0 ? 'var(--profit)' : 'var(--loss)' }}>{hoveredPipsPoint.pips >= 0 ? '+' : ''}{hoveredPipsPoint.pips}</span>
                 </div>
-                <div style={{ fontSize: '0.78rem', fontWeight: '700', fontFamily: 'var(--font-mono)', color: 'var(--accent-cyan)' }}>
-                  Cumulative Pips: {hoveredPipsPoint.cumulativePips >= 0 ? '+' : ''}{hoveredPipsPoint.cumulativePips}
+                <div style={{ fontSize: '0.78rem', fontWeight: '400', fontFamily: 'var(--font-mono)', color: 'var(--accent-cyan)' }}>
+                  Cumulative Pips: <span style={{ fontWeight: '500' }}>{hoveredPipsPoint.cumulativePips >= 0 ? '+' : ''}{hoveredPipsPoint.cumulativePips}</span>
                 </div>
               </div>
             )}
@@ -1176,7 +1230,7 @@ export const EquityChart = ({ curve = [] }) => {
       {/* Top Header & USD Metrics HUD */}
       <div className="panel-header" style={{ flexWrap: 'wrap', gap: '16px' }}>
         <div>
-          <h3 style={{ fontSize: '1.25rem', fontWeight: '800' }}>
+          <h3 style={{ fontSize: '1.25rem', fontWeight: '600' }}>
             Profit Growth & Trajectory Curve (USD)
           </h3>
         </div>
@@ -1283,18 +1337,18 @@ export const EquityChart = ({ curve = [] }) => {
       </div>
 
       {/* Visual Legend Bar for Profit Curve */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '20px', marginTop: '10px', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '20px', marginTop: '10px', fontSize: '0.78rem', fontWeight: '400', color: 'var(--text-secondary)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
           <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'var(--profit)', boxShadow: '0 0 8px rgba(0,245,155,0.4)' }} />
-          <span><strong>Profit Gain ({symbol})</strong> (Winning Trades)</span>
+          <span>Profit Gain ({symbol}) (Winning Trades)</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
           <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'var(--loss)', boxShadow: '0 0 8px rgba(255,51,102,0.4)' }} />
-          <span><strong>Loss Drag ({symbol})</strong> (Losing Trades)</span>
+          <span>Loss Drag ({symbol}) (Losing Trades)</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
           <span style={{ width: '18px', height: '2px', background: isProfitUSDProfitable ? 'var(--profit)' : 'var(--loss)', borderRadius: '1px' }} />
-          <span><strong>Cumulative Net Profit ({currency})</strong> Trajectory</span>
+          <span>Cumulative Net Profit ({currency}) Trajectory</span>
         </div>
       </div>
 
@@ -1345,12 +1399,9 @@ export const EquityChart = ({ curve = [] }) => {
             const y = getProfitY(val);
             if (y < paddingY - 5 || y > height - paddingY + 5) return null;
 
-            const topY = maxProfitVal > 0 ? getProfitY(maxProfitVal) : -999;
-            const botY = minProfitVal < 0 ? getProfitY(minProfitVal) : -999;
-
-            const isTooCloseToZero = Math.abs(y - profitZeroY) < 16;
-            const isTooCloseToTop = Math.abs(y - topY) < 16;
-            const isTooCloseToBot = Math.abs(y - botY) < 16;
+            const isTooCloseToZero = Math.abs(y - profitZeroY) < 19;
+            const isTooCloseToTop = showProfitTopRef && Math.abs(y - profitTopY) < 19;
+            const isTooCloseToBot = showProfitBotRef && Math.abs(y - profitBotY) < 19;
             const hideText = isTooCloseToZero || isTooCloseToTop || isTooCloseToBot;
 
             return (
@@ -1416,7 +1467,7 @@ export const EquityChart = ({ curve = [] }) => {
             fontSize="11"
             textAnchor="end"
             fontFamily="var(--font-mono)"
-            fontWeight="800"
+            fontWeight="400"
           >
             {symbol}0
           </text>
@@ -1426,24 +1477,26 @@ export const EquityChart = ({ curve = [] }) => {
             <>
               <line
                 x1={paddingX}
-                y1={getProfitY(maxProfitVal)}
+                y1={profitTopY}
                 x2={width - paddingX}
-                y2={getProfitY(maxProfitVal)}
+                y2={profitTopY}
                 stroke="rgba(0, 245, 155, 0.25)"
                 strokeWidth="1"
                 strokeDasharray="2 3"
               />
-              <text
-                x={paddingX - 10}
-                y={getProfitY(maxProfitVal) + 4}
-                fill="var(--profit)"
-                fontSize="11"
-                textAnchor="end"
-                fontFamily="var(--font-mono)"
-                fontWeight="800"
-              >
-                +{formatUSDMetric(maxProfitVal, false, symbol)}
-              </text>
+              {showProfitTopRef && (
+                <text
+                  x={paddingX - 10}
+                  y={profitTopY + 4}
+                  fill="var(--profit)"
+                  fontSize="11"
+                  textAnchor="end"
+                  fontFamily="var(--font-mono)"
+                  fontWeight="400"
+                >
+                  +{formatUSDMetric(maxProfitVal, false, symbol)}
+                </text>
+              )}
             </>
           )}
 
@@ -1452,24 +1505,26 @@ export const EquityChart = ({ curve = [] }) => {
             <>
               <line
                 x1={paddingX}
-                y1={getProfitY(minProfitVal)}
+                y1={profitBotY}
                 x2={width - paddingX}
-                y2={getProfitY(minProfitVal)}
+                y2={profitBotY}
                 stroke="rgba(255, 51, 102, 0.25)"
                 strokeWidth="1"
                 strokeDasharray="2 3"
               />
-              <text
-                x={paddingX - 10}
-                y={getProfitY(minProfitVal) + 4}
-                fill="var(--loss)"
-                fontSize="11"
-                textAnchor="end"
-                fontFamily="var(--font-mono)"
-                fontWeight="800"
-              >
-                -{formatUSDMetric(Math.abs(minProfitVal), false, symbol)}
-              </text>
+              {showProfitBotRef && (
+                <text
+                  x={paddingX - 10}
+                  y={profitBotY + 4}
+                  fill="var(--loss)"
+                  fontSize="11"
+                  textAnchor="end"
+                  fontFamily="var(--font-mono)"
+                  fontWeight="400"
+                >
+                  -{formatUSDMetric(Math.abs(minProfitVal), false, symbol)}
+                </text>
+              )}
             </>
           )}
 
@@ -1477,13 +1532,18 @@ export const EquityChart = ({ curve = [] }) => {
           {visibleProfitDataPoints.map((p, i) => {
             const cx = getXProfit(i);
             const isGain = p.profitUSD > 0;
-            const barHeight = Math.min(graphHeight * 0.45, (Math.abs(p.profitUSD) / rangeProfit) * graphHeight);
-            const pillarW = Math.max(1.2, Math.min(10, (graphWidth / Math.max(1, visibleProfitDataPoints.length)) * 0.58));
+            const maxUpH = Math.max(4, profitZeroY - paddingY);
+            const maxDownH = Math.max(4, height - paddingY - profitZeroY);
+            const rawBarH = (Math.abs(p.profitUSD) / rangeProfit) * graphHeight;
+            const barHeight = isGain
+              ? Math.min(maxUpH * 0.35, rawBarH)
+              : Math.min(maxDownH * 0.72, rawBarH);
+            const pillarW = Math.max(1.2, Math.min(10, (graphWidth / Math.max(1, visibleProfitDataPoints.length)) * 0.56));
 
             if (p.profitUSD === 0) return null;
 
             return (
-              <g key={`profit-pillar-${i}`} opacity={hoveredProfitPoint === p ? 0.9 : 0.45}>
+              <g key={`profit-pillar-${i}`} opacity={hoveredProfitPoint === p ? 0.85 : 0.36}>
                 {isGain ? (
                   <rect
                     x={cx - pillarW / 2}
@@ -1516,14 +1576,14 @@ export const EquityChart = ({ curve = [] }) => {
             d={profitPathD}
             fill="none"
             stroke="var(--accent-cyan)"
-            strokeWidth="1.8"
+            strokeWidth="2"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
 
           {/* Data Point Dots & Hover Interactivity */}
           {visibleProfitDataPoints.map((p, i) => {
-            const dotStep = visibleProfitDataPoints.length > 80 ? Math.ceil(visibleProfitDataPoints.length / 60) : 1;
+            const dotStep = visibleProfitDataPoints.length > 120 ? Math.ceil(visibleProfitDataPoints.length / 80) : 1;
             const isHovered = hoveredProfitPoint === p;
             const isBaseline = p.tradeIndex === 0;
             const isLast = i === visibleProfitDataPoints.length - 1;
@@ -1543,7 +1603,7 @@ export const EquityChart = ({ curve = [] }) => {
                   className="chart-data-dot"
                   cx={cx}
                   cy={cy}
-                  r={isHovered ? 6.5 : isBaseline ? 3 : (visibleProfitDataPoints.length > 80 ? 2.6 : 4)}
+                  r={isHovered ? 6 : isBaseline ? 3 : (visibleProfitDataPoints.length > 60 ? 2.6 : 3.8)}
                   fill={isBaseline ? 'var(--accent-cyan)' : isWin ? 'var(--profit)' : isLoss ? 'var(--loss)' : 'var(--warning)'}
                   strokeWidth={isHovered ? 2 : 1.2}
                   style={{ transition: 'all 0.15s ease' }}
@@ -1553,10 +1613,8 @@ export const EquityChart = ({ curve = [] }) => {
           })}
 
           {/* Dynamic Date X-Axis Labels */}
-          {visibleProfitDataPoints.map((p, i) => {
-            if (visibleProfitDataPoints.length > 15 && i % Math.ceil(visibleProfitDataPoints.length / 10) !== 0 && i !== visibleProfitDataPoints.length - 1) {
-              return null;
-            }
+          {getSpacedDateLabelIndices(visibleProfitDataPoints, getXProfit).map((i) => {
+            const p = visibleProfitDataPoints[i];
             const cx = getXProfit(i);
             return (
               <text
@@ -1568,7 +1626,7 @@ export const EquityChart = ({ curve = [] }) => {
                 textAnchor="middle"
                 fontFamily="var(--font-mono)"
               >
-                {p.date ? (p.date.length > 5 ? p.date.slice(5).replace('-', '/') : p.date) : ''}
+                {p?.date ? (p.date.length > 5 ? p.date.slice(5).replace('-', '/') : p.date) : ''}
               </text>
             );
           })}
@@ -1584,11 +1642,11 @@ export const EquityChart = ({ curve = [] }) => {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-              <span style={{ fontWeight: '800', color: 'var(--text-white)' }}>{hoveredProfitPoint.tradeName}</span>
+              <span style={{ fontWeight: '600', color: 'var(--text-white)' }}>{hoveredProfitPoint.tradeName}</span>
               <span
                 style={{
                   fontSize: '0.68rem',
-                  fontWeight: '800',
+                  fontWeight: '500',
                   padding: '1px 6px',
                   borderRadius: '4px',
                   background: hoveredProfitPoint.result === 'WIN' ? 'rgba(0,245,155,0.18)' : hoveredProfitPoint.result === 'LOSS' ? 'rgba(255,51,102,0.18)' : 'rgba(245,158,11,0.18)',
@@ -1598,14 +1656,14 @@ export const EquityChart = ({ curve = [] }) => {
                 {hoveredProfitPoint.result}
               </span>
             </div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+            <div style={{ fontSize: '0.75rem', fontWeight: '400', color: 'var(--text-secondary)' }}>
               {hoveredProfitPoint.date} • {hoveredProfitPoint.instrument}
             </div>
-            <div style={{ marginTop: '4px', fontSize: '0.78rem', fontWeight: '700', fontFamily: 'var(--font-mono)' }}>
-              Trade Profit: <span style={{ color: hoveredProfitPoint.profitUSD >= 0 ? 'var(--profit)' : 'var(--loss)' }}>{formatUSDMetric(hoveredProfitPoint.profitUSD, true, symbol)}</span>
+            <div style={{ marginTop: '4px', fontSize: '0.78rem', fontWeight: '400', fontFamily: 'var(--font-mono)' }}>
+              Trade Profit: <span style={{ fontWeight: '500', color: hoveredProfitPoint.profitUSD >= 0 ? 'var(--profit)' : 'var(--loss)' }}>{formatUSDMetric(hoveredProfitPoint.profitUSD, true, symbol)}</span>
             </div>
-            <div style={{ fontSize: '0.78rem', fontWeight: '700', fontFamily: 'var(--font-mono)', color: 'var(--accent-cyan)' }}>
-              Cumulative Profit: {formatUSDMetric(hoveredProfitPoint.cumulativeProfitUSD, true, symbol)}
+            <div style={{ fontSize: '0.78rem', fontWeight: '400', fontFamily: 'var(--font-mono)', color: 'var(--accent-cyan)' }}>
+              Cumulative Profit: <span style={{ fontWeight: '500' }}>{formatUSDMetric(hoveredProfitPoint.cumulativeProfitUSD, true, symbol)}</span>
             </div>
           </div>
         )}
@@ -1616,7 +1674,7 @@ export const EquityChart = ({ curve = [] }) => {
   );
 
   return (
-    <div className="poppins-page" style={{ display: 'grid', gap: '24px' }}>
+    <div className="poppins-page equity-trajectory-page" style={{ display: 'grid', gap: '24px' }}>
       {renderProfitChart()}
       {renderPipsChart()}
     </div>

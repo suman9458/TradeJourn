@@ -6,6 +6,12 @@ const MT5Position = require('../models/MT5Position');
 const MT5AuditLog = require('../models/MT5AuditLog');
 const Trade = require('../models/Trade');
 const { processDealsBatch } = require('../services/mt5SyncService');
+const { resequenceMinuteBuckets } = require('../services/tradeIdentifierService');
+const {
+  buildBaseTradeIdentifier,
+  isCanonicalTradeIdentifier,
+  normalizeTimeHHmm
+} = require('../utils/tradeClassification');
 const { AppError, errorHandler } = require('../middleware/errorHandler');
 const {
   connectCloudAccount,
@@ -362,7 +368,9 @@ exports.updateJournal = async (req, res, next) => {
     }
 
     const {
-      strategy,
+      instrument,
+      date,
+      time,
       setupRating,
       session,
       entryType,
@@ -376,6 +384,33 @@ exports.updateJournal = async (req, res, next) => {
       images,
       journalStatus
     } = req.body;
+
+    const prevBucket = {
+      instrument: trade.instrument,
+      date: trade.date,
+      time: trade.time
+    };
+    const nextInstrument = instrument !== undefined && String(instrument).trim()
+      ? String(instrument).trim().toUpperCase()
+      : trade.instrument;
+    const nextDate = date !== undefined && String(date).trim() ? String(date).trim() : trade.date;
+    const nextTime = time !== undefined && String(time).trim()
+      ? normalizeTimeHHmm(String(time).trim())
+      : normalizeTimeHHmm(trade.time || '00:00');
+
+    trade.instrument = nextInstrument;
+    trade.date = nextDate;
+    trade.time = nextTime;
+
+    const shouldConvertIdentifier = !isCanonicalTradeIdentifier(
+      trade.tradeName,
+      trade.instrument,
+      trade.date,
+      trade.time
+    );
+    if (shouldConvertIdentifier) {
+      trade.tradeName = buildBaseTradeIdentifier(trade.instrument, trade.date, trade.time);
+    }
 
     if (setupRating) trade.setupRating = setupRating;
     if (session) trade.session = session;
@@ -402,6 +437,17 @@ exports.updateJournal = async (req, res, next) => {
     if (journalStatus) trade.journalStatus = journalStatus;
 
     await trade.save();
+
+    if (shouldConvertIdentifier) {
+      const assignedMap = await resequenceMinuteBuckets(userId, [
+        prevBucket,
+        { instrument: trade.instrument, date: trade.date, time: trade.time }
+      ]);
+      const finalName = assignedMap.get(String(trade._id));
+      if (finalName && finalName !== trade.tradeName) {
+        trade.tradeName = finalName;
+      }
+    }
 
     // If trade completed, sync position record
     if (trade.mt5PositionId && trade.mt5AccountId) {

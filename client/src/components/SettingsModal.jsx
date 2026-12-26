@@ -225,7 +225,18 @@ export const SettingsModal = ({ isOpen, onClose }) => {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content settings-modal-slate" onClick={e => e.stopPropagation()} style={{ maxWidth: '580px', maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}>
+      <div
+        className="modal-content settings-modal-slate"
+        onClick={e => e.stopPropagation()}
+        style={{
+          maxWidth: '580px',
+          width: '100%',
+          height: 'min(740px, calc(100dvh - 32px))',
+          maxHeight: '90vh',
+          display: 'flex',
+          flexDirection: 'column'
+        }}
+      >
         <div className="modal-header" style={{ paddingBottom: '14px', borderBottom: '1px solid var(--border-subtle)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <div className="settings-header-badge">
@@ -274,7 +285,8 @@ export const SettingsModal = ({ isOpen, onClose }) => {
           </div>
         )}
 
-        <form onSubmit={handleSave} style={{ display: 'grid', gap: '16px', overflowY: 'auto', padding: '16px 2px 4px 2px' }}>
+        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px', padding: '16px 2px 4px 2px' }}>
           {/* TAB 1: Profile & Personal Details */}
           {activeTab === 'profile' && (
             <div style={{ display: 'grid', gap: '16px' }}>
@@ -699,7 +711,9 @@ export const SettingsModal = ({ isOpen, onClose }) => {
             </div>
           )}
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--border-subtle)' }}>
+          </div>
+
+          <div style={{ flexShrink: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--border-subtle)' }}>
             <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
               Logged in as <strong style={{ color: 'var(--text-white)' }}>{user?.userId || user?.name}</strong>
             </div>

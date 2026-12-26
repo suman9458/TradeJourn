@@ -164,18 +164,19 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
   );
 
   const { avoidance, strengths } = matrices;
-  const edge = strengths.edge;
   const habits = strengths.habits;
+  const fallbackLocalMatrices = useMemo(() => computeReviewMatrices(trades), [trades]);
+  const disciplineLeak = avoidance?.disciplineLeak || fallbackLocalMatrices.avoidance.disciplineLeak;
 
-  const strengthEdgeHeading = !matrices.hasAudits
+  const avoidanceDisciplineHeading = !matrices.hasAudits
     ? 'No Audit Data'
-    : edge.profitFactor === Infinity
-      ? '∞ PF (100% Unbeaten)'
-      : edge.profitFactor >= 1
-        ? `Profit Factor ${edge.profitFactor.toFixed(2)}`
-        : edge.payoffRatio >= 1.25
-          ? `${edge.payoffRatio.toFixed(2)}:1 Win/Loss Payoff`
-          : `PF ${edge.profitFactor.toFixed(2)} (Building Edge)`;
+    : disciplineLeak.hasTopMistake
+      ? `Top Mistake: ${disciplineLeak.topMistake.name}`
+      : disciplineLeak.earlyExitCount > 0
+        ? `${disciplineLeak.earlyExitPct.toFixed(0)}% Early Exits`
+        : disciplineLeak.lowDisciplineCount > 0
+          ? `${disciplineLeak.lowDisciplinePct.toFixed(0)}% Low Discipline (<75)`
+          : 'Zero Execution Leaks';
 
   const strengthHabitHeading = !matrices.hasAudits
     ? 'No Audit Data'
@@ -282,7 +283,7 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
             <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: 'rgba(100, 116, 139, 0.12)', display: 'grid', placeItems: 'center', margin: '0 auto 14px auto', color: 'var(--text-secondary)' }}>
               <BarChart3 size={22} />
             </div>
-            <h4 style={{ margin: 0, fontSize: '1.08rem', fontWeight: '800' }}>No Trade Audits Logged Yet</h4>
+            <h4 style={{ margin: 0, fontSize: '1.08rem', fontWeight: '600' }}>No Trade Audits Logged Yet</h4>
           </div>
         ) : (
           <div style={{ display: 'grid', gap: '18px' }}>
@@ -315,7 +316,7 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
                     <div className="ai-avoidance-pill-stat">
                       {avoidance.hasSessionToAvoid ? (
                         <>
-                          <span style={{ color: 'var(--loss)', fontWeight: '600' }}>
+                          <span style={{ color: 'var(--loss)' }}>
                             {avoidance.session.lossRate.toFixed(1)}% loss rate • {formatUSD(avoidance.session.profit)}
                           </span>
                           <span>
@@ -326,7 +327,7 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
                           </span>
                         </>
                       ) : (
-                        <span style={{ color: 'var(--profit)', fontWeight: '600' }}>
+                        <span style={{ color: 'var(--profit)' }}>
                           {avoidance.allSessionsPositive ? 'All sessions profitable' : 'No losing sessions'}
                         </span>
                       )}
@@ -346,7 +347,7 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
                     <div className="ai-avoidance-pill-stat">
                       {avoidance.hasDayToAvoid ? (
                         <>
-                          <span style={{ color: 'var(--loss)', fontWeight: '600' }}>
+                          <span style={{ color: 'var(--loss)' }}>
                             {avoidance.day.lossRate.toFixed(1)}% loss rate • {formatUSD(avoidance.day.profit)}
                           </span>
                           <span>
@@ -357,7 +358,7 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
                           </span>
                         </>
                       ) : (
-                        <span style={{ color: 'var(--profit)', fontWeight: '600' }}>
+                        <span style={{ color: 'var(--profit)' }}>
                           {avoidance.allDaysPositive ? 'All days profitable' : 'No losing days'}
                         </span>
                       )}
@@ -377,7 +378,7 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
                     <div className="ai-avoidance-pill-stat">
                       {avoidance.hasSetupToAvoid ? (
                         <>
-                          <span style={{ color: 'var(--loss)', fontWeight: '600' }}>
+                          <span style={{ color: 'var(--loss)' }}>
                             {avoidance.setup.lossRate.toFixed(1)}% loss rate • {formatUSD(avoidance.setup.profit)}
                           </span>
                           <span>
@@ -388,8 +389,78 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
                           </span>
                         </>
                       ) : (
-                        <span style={{ color: 'var(--profit)', fontWeight: '600' }}>
+                        <span style={{ color: 'var(--profit)' }}>
                           {avoidance.allSetupsPositive ? 'All setups profitable' : 'No losing setups'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="ai-avoidance-pill pair">
+                    <div className="ai-avoidance-pill-header">
+                      <span className="pill-badge">
+                        <Ban size={11} />
+                        PAIRS TO AVOID
+                      </span>
+                    </div>
+                    <div className="ai-avoidance-pill-val">
+                      {avoidance.hasInstrumentToAvoid ? avoidance.instrument.name : 'None Detected'}
+                    </div>
+                    <div className="ai-avoidance-pill-stat">
+                      {avoidance.hasInstrumentToAvoid ? (
+                        <>
+                          <span style={{ color: 'var(--loss)' }}>
+                            {avoidance.instrument.lossRate.toFixed(1)}% loss rate • {formatUSD(avoidance.instrument.profit)}
+                          </span>
+                          <span>
+                            {' '}• {avoidance.instrument.avgR >= 0 ? '+' : ''}{avoidance.instrument.avgR.toFixed(2)}R avg
+                          </span>
+                          <span className="ai-avoidance-pill-count">
+                            ({avoidance.instrument.count} Trade{avoidance.instrument.count === 1 ? '' : 's'})
+                          </span>
+                        </>
+                      ) : (
+                        <span style={{ color: 'var(--profit)' }}>
+                          {avoidance.allInstrumentsPositive ? 'All pairs profitable' : 'No losing pairs'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="ai-avoidance-pill discipline">
+                    <div className="ai-avoidance-pill-header">
+                      <span className="pill-badge">
+                        <Ban size={11} />
+                        DISCIPLINE &amp; MISTAKE LEAKS
+                      </span>
+                    </div>
+                    <div className="ai-avoidance-pill-val">
+                      {avoidanceDisciplineHeading}
+                    </div>
+                    <div className="ai-avoidance-pill-stat">
+                      {disciplineLeak.hasTopMistake ? (
+                        <>
+                          <span style={{ color: disciplineLeak.topMistake.profit < 0 ? 'var(--loss)' : 'var(--warning)' }}>
+                            {disciplineLeak.topMistake.profit < 0
+                              ? `${formatUSD(disciplineLeak.topMistake.profit)} impact`
+                              : `${disciplineLeak.topMistake.count}× logged`}
+                          </span>
+                          <span>
+                            {' '}• {disciplineLeak.mistakeRatePct.toFixed(0)}% mistake rate • {disciplineLeak.earlyExitPct.toFixed(0)}% early exits
+                          </span>
+                        </>
+                      ) : (disciplineLeak.earlyExitCount > 0 || disciplineLeak.lowDisciplineCount > 0) ? (
+                        <>
+                          <span style={{ color: 'var(--warning)' }}>
+                            {disciplineLeak.earlyExitPct.toFixed(0)}% early exits
+                          </span>
+                          <span>
+                            {' '}• {disciplineLeak.lowDisciplinePct.toFixed(0)}% low discipline
+                          </span>
+                        </>
+                      ) : (
+                        <span style={{ color: 'var(--profit)' }}>
+                          100% clean plan execution • 0% early exits
                         </span>
                       )}
                     </div>
@@ -427,7 +498,7 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
                     <div className="ai-strength-pill-stat">
                       {strengths.hasBestSession ? (
                         <>
-                          <span style={{ color: 'var(--profit)', fontWeight: '600' }}>
+                          <span style={{ color: 'var(--profit)' }}>
                             {formatUSD(strengths.session.profit)}
                           </span>
                           <span>
@@ -456,7 +527,7 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
                     <div className="ai-strength-pill-stat">
                       {strengths.hasBestDay ? (
                         <>
-                          <span style={{ color: 'var(--profit)', fontWeight: '600' }}>
+                          <span style={{ color: 'var(--profit)' }}>
                             {formatUSD(strengths.day.profit)}
                           </span>
                           <span>
@@ -487,7 +558,7 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
                     <div className="ai-strength-pill-stat">
                       {strengths.hasBestSetup ? (
                         <>
-                          <span style={{ color: 'var(--profit)', fontWeight: '600' }}>
+                          <span style={{ color: 'var(--profit)' }}>
                             {formatUSD(strengths.setup.profit)}
                           </span>
                           <span>
@@ -516,7 +587,7 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
                     <div className="ai-strength-pill-stat">
                       {strengths.hasBestInstrument ? (
                         <>
-                          <span style={{ color: 'var(--profit)', fontWeight: '600' }}>
+                          <span style={{ color: 'var(--profit)' }}>
                             {formatUSD(strengths.instrument.profit)}
                           </span>
                           <span>
@@ -532,27 +603,6 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
                     </div>
                   </div>
 
-                  <div className="ai-strength-pill expectancy">
-                    <div className="ai-strength-pill-header">
-                      <span className="pill-badge">
-                        <BarChart3 size={11} />
-                        EDGE PAYOFF &amp; PROFIT FACTOR
-                      </span>
-                    </div>
-                    <div className="ai-strength-pill-val">
-                      {strengthEdgeHeading}
-                    </div>
-                    <div className="ai-strength-pill-stat">
-                      <span style={{ color: edge.expectancyUSD >= 0 ? 'var(--profit)' : 'var(--loss)', fontWeight: '600' }}>
-                        {formatUSD(edge.expectancyUSD)}/trade
-                      </span>
-                      <span>
-                        {' '}• {edge.avgR >= 0 ? '+' : ''}{edge.avgR.toFixed(2)}R avg
-                        {edge.payoffRatio > 0 && edge.payoffRatio !== Infinity ? ` • ${edge.payoffRatio.toFixed(2)}:1 R:R` : ''}
-                      </span>
-                    </div>
-                  </div>
-
                   <div className="ai-strength-pill discipline">
                     <div className="ai-strength-pill-header">
                       <span className="pill-badge">
@@ -564,7 +614,7 @@ export const ReviewsView = ({ reviews, trades = [] }) => {
                       {strengthHabitHeading}
                     </div>
                     <div className="ai-strength-pill-stat">
-                      <span style={{ color: habits.hasStrongHabits ? 'var(--profit)' : 'var(--text-secondary)', fontWeight: '600' }}>
+                      <span style={{ color: habits.hasStrongHabits ? 'var(--profit)' : 'var(--text-secondary)' }}>
                         {habits.mistakeFreePct.toFixed(0)}% mistake-free
                       </span>
                       <span>

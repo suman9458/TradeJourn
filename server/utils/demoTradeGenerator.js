@@ -4,7 +4,10 @@ const {
   normalizeTradeResult,
   getEffectivePips,
   getEffectiveProfitUSD,
-  isValidCalendarDate
+  isValidCalendarDate,
+  buildBaseTradeIdentifier,
+  isCanonicalTradeIdentifier,
+  assignSequentialTradeIdentifiers
 } = require('./tradeClassification');
 
 const DEMO_TRADE_COUNT = 1000;
@@ -189,8 +192,7 @@ function generateDemoTrades(count = DEMO_TRADE_COUNT, referenceTodayStr = null) 
       const levelList = LEVELS_BY_INSTRUMENT[rotateInstrument] || LEVELS_BY_INSTRUMENT.EURUSD;
       const levelTraded = levelList[(idx + slot) % levelList.length];
 
-      const resLabel = tpl.result === 'WIN' ? 'Expansion' : tpl.result === 'LOSS' ? 'Stop-Out' : 'Break-Even';
-      const tradeName = `${rotateInstrument} ${tpl.session.split(' ')[0]} ${tpl.entryType} (${resLabel} #${idx + 1})`;
+      const tradeName = buildBaseTradeIdentifier(rotateInstrument, dateStr, tpl.time);
       const takeProfitUSD = tpl.result === 'WIN'
         ? Math.round(tpl.rr * 100)
         : (tpl.result === 'LOSS' ? -100 : 0);
@@ -225,7 +227,7 @@ function generateDemoTrades(count = DEMO_TRADE_COUNT, referenceTodayStr = null) 
     dayIdx += 1;
   }
 
-  return trades;
+  return assignSequentialTradeIdentifiers(trades);
 }
 
 /**
@@ -341,10 +343,14 @@ async function ensureDemoAccount1000Trades(userId, count = DEMO_TRADE_COUNT) {
         userId,
         date: todayStr,
         clientRequestId: 'demo_seed_v1_0001'
-      }).select('_id').lean()
+      }).select('_id tradeName instrument date time').lean()
     ]);
 
-    if (existingCount === count && todayV1) {
+    if (
+      existingCount === count &&
+      todayV1 &&
+      isCanonicalTradeIdentifier(todayV1.tradeName, todayV1.instrument, todayV1.date, todayV1.time)
+    ) {
       return null; // Already up to date with full 1,000-trade dataset
     }
 

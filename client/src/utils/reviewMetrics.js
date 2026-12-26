@@ -119,7 +119,7 @@ const sortBestFirst = (a, b) =>
   b.profit - a.profit || b.winRate - a.winRate || b.avgR - a.avgR || b.count - a.count;
 
 export const formatProfitFactor = (pf) => {
-  if (pf === Infinity) return '∞';
+  if (pf === Infinity || pf >= 999999) return '∞';
   if (!Number.isFinite(pf) || pf <= 0) return '0.00';
   return pf.toFixed(2);
 };
@@ -163,7 +163,7 @@ export const computeReviewMatrices = (allTradesList = []) => {
   const setup = pickAvoidAndStrength(setupBuckets, sortSetupAvoid);
   const instrument = pickAvoidAndStrength(instrumentBuckets);
 
-  // Portfolio-wide quantitative edge & execution discipline
+  // Portfolio-wide quantitative edge & execution discipline + behavioral/mistake leaks
   let grossProfit = 0;
   let grossLoss = 0;
   let winTradeCount = 0;
@@ -174,6 +174,9 @@ export const computeReviewMatrices = (allTradesList = []) => {
   let disciplineSum = 0;
   let mistakeFreeCount = 0;
   let planHoldCount = 0;
+  let earlyExitCount = 0;
+  let lowDisciplineCount = 0;
+  const mistakeStatsMap = {};
 
   for (const t of trades) {
     const profit = getTradeProfitUSD(t);
@@ -190,9 +193,28 @@ export const computeReviewMatrices = (allTradesList = []) => {
     else if (result === 'LOSS') lossTradeCount += 1;
 
     totalR += getTradeR(t);
-    disciplineSum += getTradeDisciplineScore(t);
-    if (isMistakeFreeTrade(t)) mistakeFreeCount += 1;
-    if (!isEarlyExitTrade(t)) planHoldCount += 1;
+    const dScore = getTradeDisciplineScore(t);
+    disciplineSum += dScore;
+    if (dScore < 75) lowDisciplineCount += 1;
+
+    if (isMistakeFreeTrade(t)) {
+      mistakeFreeCount += 1;
+    } else {
+      const uniqueTradeMistakes = new Set(
+        (t.mistakes || []).map((m) => String(m || '').trim()).filter((m) => m && m !== 'None')
+      );
+      uniqueTradeMistakes.forEach((m) => {
+        if (!mistakeStatsMap[m]) {
+          mistakeStatsMap[m] = { name: m, count: 0, profit: 0, losses: 0 };
+        }
+        mistakeStatsMap[m].count += 1;
+        mistakeStatsMap[m].profit += profit;
+        if (result === 'LOSS') mistakeStatsMap[m].losses += 1;
+      });
+    }
+
+    if (isEarlyExitTrade(t)) earlyExitCount += 1;
+    else planHoldCount += 1;
   }
 
   const netProfit = grossProfit - grossLoss;
@@ -203,10 +225,22 @@ export const computeReviewMatrices = (allTradesList = []) => {
   const expectancyUSD = totalCount > 0 ? netProfit / totalCount : 0;
   const avgR = totalCount > 0 ? totalR / totalCount : 0;
   const winRate = totalCount > 0 ? (winTradeCount / totalCount) * 100 : 0;
+  const lossRate = totalCount > 0 ? (lossTradeCount / totalCount) * 100 : 0;
 
   const avgDiscipline = totalCount > 0 ? Math.round(disciplineSum / totalCount) : 0;
   const mistakeFreePct = totalCount > 0 ? (mistakeFreeCount / totalCount) * 100 : 0;
+  const mistakeRatePct = totalCount > 0 ? ((totalCount - mistakeFreeCount) / totalCount) * 100 : 0;
   const planHoldPct = totalCount > 0 ? (planHoldCount / totalCount) * 100 : 0;
+  const earlyExitPct = totalCount > 0 ? (earlyExitCount / totalCount) * 100 : 0;
+  const lowDisciplinePct = totalCount > 0 ? (lowDisciplineCount / totalCount) * 100 : 0;
+
+  const rankedMistakes = Object.values(mistakeStatsMap)
+    .map((m) => ({
+      ...m,
+      lossRate: m.count > 0 ? (m.losses / m.count) * 100 : 0
+    }))
+    .sort((a, b) => a.profit - b.profit || b.count - a.count);
+  const topMistake = rankedMistakes[0] || null;
 
   return {
     totalCount,
@@ -221,7 +255,42 @@ export const computeReviewMatrices = (allTradesList = []) => {
       setup: setup.avoid,
       hasSetupToAvoid: setup.hasAvoid,
       allSetupsPositive: setupBuckets.length > 0 && setupBuckets.every(b => b.profit > 0),
-      hasAnyRisk: session.hasAvoid || day.hasAvoid || setup.hasAvoid
+      instrument: instrument.avoid,
+      hasInstrumentToAvoid: instrument.hasAvoid,
+      allInstrumentsPositive: instrumentBuckets.length > 0 && instrumentBuckets.every(b => b.profit > 0),
+      edgeLeak: {
+        grossLoss,
+        avgLoss,
+        avgWin,
+        lossCount: lossTradeCount,
+        lossRate,
+        profitFactor,
+        payoffRatio,
+        expectancyUSD,
+        avgR,
+        hasNegativeEdge: totalCount > 0 && ((grossLoss > 0 && profitFactor < 1) || expectancyUSD < 0),
+        hasInvertedPayoff: grossLoss > 0 && avgWin > 0 && avgLoss > avgWin
+      },
+      disciplineLeak: {
+        topMistake,
+        hasTopMistake: Boolean(topMistake),
+        mistakeCount: totalCount - mistakeFreeCount,
+        mistakeRatePct,
+        earlyExitCount,
+        earlyExitPct,
+        lowDisciplineCount,
+        lowDisciplinePct,
+        hasDisciplineLeak: Boolean(topMistake) || earlyExitCount > 0 || lowDisciplineCount > 0
+      },
+      hasAnyRisk: Boolean(
+        session.hasAvoid ||
+        day.hasAvoid ||
+        setup.hasAvoid ||
+        instrument.hasAvoid ||
+        (grossLoss > 0 && (profitFactor < 1 || (avgWin > 0 && avgLoss > avgWin))) ||
+        topMistake ||
+        earlyExitCount > 0
+      )
     },
     strengths: {
       session: session.best,

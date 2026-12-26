@@ -41,7 +41,11 @@ import {
   getTradeR,
   getLocalTodayDateString,
   getCalendarWeekStartDate,
-  getCalendarMonthStartDate
+  getCalendarMonthStartDate,
+  isValidCalendarDate,
+  isValidTimeHHmm,
+  normalizeTimeHHmm,
+  hasNonCanonicalTradeIdentifiers
 } from '../utils/tradeClassification';
 
 const formatR = (val) => {
@@ -147,6 +151,12 @@ export const TradesTableView = ({
   const [checkingDuplicates, setCheckingDuplicates] = useState(false);
   const fetchAbortRef = useRef(null);
   const fetchSeqRef = useRef(0);
+  const standardizedOnceRef = useRef(false);
+  const [isEditingMeta, setIsEditingMeta] = useState(false);
+  const [editedInstrument, setEditedInstrument] = useState('');
+  const [editedDate, setEditedDate] = useState('');
+  const [editedTime, setEditedTime] = useState('');
+  const [savingMeta, setSavingMeta] = useState(false);
   const [selectedTrade, setSelectedTrade] = useState(() => {
     if (typeof window !== 'undefined' && window.location.search.includes('openDetail=true')) {
       return (Array.isArray(initialTrades) && initialTrades[0]) ? initialTrades[0] : null;
@@ -361,6 +371,54 @@ export const TradesTableView = ({
     setSelectedTrade(trade);
     setIsEditingNotes(false);
     setEditedNotes(trade?.notes || '');
+    setIsEditingMeta(false);
+    setEditedInstrument(trade?.instrument || '');
+    setEditedDate(trade?.date || '');
+    setEditedTime(trade?.time || '00:00');
+  };
+
+  const handleSaveTradeMeta = async () => {
+    if (!selectedTrade) return;
+    const nextPair = String(editedInstrument || '').trim().toUpperCase();
+    const nextDate = String(editedDate || '').trim();
+    const nextTime = normalizeTimeHHmm(String(editedTime || '00:00').trim());
+
+    if (!nextPair) {
+      showToast('Please enter a valid pair / instrument.', 'warning');
+      return;
+    }
+    if (!isValidCalendarDate(nextDate)) {
+      showToast('Please enter a valid date (YYYY-MM-DD).', 'warning');
+      return;
+    }
+    if (!isValidTimeHHmm(nextTime)) {
+      showToast('Please enter a valid time (HH:mm).', 'warning');
+      return;
+    }
+
+    try {
+      setSavingMeta(true);
+      const res = await api.updateTrade(selectedTrade._id, {
+        instrument: nextPair,
+        date: nextDate,
+        time: nextTime,
+        autoIdentifier: true
+      });
+      const updated = res?.trade || {
+        ...selectedTrade,
+        instrument: nextPair,
+        date: nextDate,
+        time: nextTime
+      };
+      setSelectedTrade(updated);
+      setIsEditingMeta(false);
+      fetchTrades();
+      if (onTradeUpdated) onTradeUpdated(updated);
+    } catch (err) {
+      showToast(err.message || 'Failed to update trade pair, date, or time.', 'error', { dedupeKey: 'trade-meta-err' });
+    } finally {
+      setSavingMeta(false);
+    }
   };
 
   const handleSaveNotes = async () => {
@@ -451,6 +509,30 @@ export const TradesTableView = ({
       if (fetchAbortRef.current) fetchAbortRef.current.abort();
     };
   }, [page, viewFilter, debouncedSearch, sortBy, order]);
+
+  useEffect(() => {
+    if (!user || user.isDemo) return;
+    if (standardizedOnceRef.current) return;
+    if (!Array.isArray(trades) || trades.length === 0) return;
+    if (!hasNonCanonicalTradeIdentifiers(trades)) return;
+
+    standardizedOnceRef.current = true;
+    let cancelled = false;
+    api.standardizeTrades()
+      .then((res) => {
+        if (!cancelled && res?.success && res.updatedCount > 0) {
+          fetchTrades();
+          if (onTradeUpdated) onTradeUpdated();
+        }
+      })
+      .catch(() => {
+        standardizedOnceRef.current = false;
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [trades, user]);
 
   const fetchTrades = async () => {
     if (fetchAbortRef.current) {
@@ -637,7 +719,7 @@ export const TradesTableView = ({
   };
 
   return (
-    <div className={`dashboard-panel ${isFullScreen ? 'fullscreen-ledger-panel' : ''}`}>
+    <div className={`dashboard-panel poppins-page database-ledger-page ${isFullScreen ? 'fullscreen-ledger-panel' : ''}`}>
       {fetchError && (
         <div className="tj-data-banner tj-data-banner-error" role="alert">
           <div className="tj-data-banner-left">
@@ -744,7 +826,7 @@ export const TradesTableView = ({
       {Array.isArray(suspectedDuplicates) && suspectedDuplicates.length > 0 && (
         <div className="tj-data-banner ledger-duplicate-banner" role="region" aria-label="Suspected Duplicates Review" style={{ marginBottom: '14px', flexDirection: 'column', alignItems: 'stretch', gap: '8px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <span style={{ fontWeight: '700', fontSize: '0.84rem' }}>
+            <span style={{ fontWeight: '500', fontSize: '0.84rem' }}>
               Suspected Duplicate Groups Detected ({suspectedDuplicates.length}) — No trades were auto-deleted. Please review before making any changes.
             </span>
             <button
@@ -830,7 +912,7 @@ export const TradesTableView = ({
                               border: '1px solid var(--border-bright)',
                               color: 'var(--accent-cyan)',
                               fontSize: '0.68rem',
-                              fontWeight: '800',
+                              fontWeight: '500',
                               padding: '2px 8px',
                               borderRadius: 'var(--radius-pill)',
                               backdropFilter: 'blur(6px)',
@@ -1170,13 +1252,13 @@ export const TradesTableView = ({
                           })()}
                         </td>
 
-                        <td style={{ fontWeight: '700', color: 'var(--text-white)' }}>
+                        <td style={{ color: 'var(--text-white)' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
                             <span>{trade.tradeName}</span>
                             {trade.isFromMT5 && (
                               <span style={{
                                 fontSize: '0.62rem',
-                                fontWeight: '800',
+                                fontWeight: '500',
                                 padding: '1px 5px',
                                 borderRadius: '4px',
                                 background: 'rgba(14, 165, 233, 0.15)',
@@ -1189,7 +1271,7 @@ export const TradesTableView = ({
                             {trade.mt5DataChanged && (
                               <span style={{
                                 fontSize: '0.60rem',
-                                fontWeight: '800',
+                                fontWeight: '500',
                                 padding: '1px 4px',
                                 borderRadius: '4px',
                                 background: 'rgba(245, 158, 11, 0.15)',
@@ -1203,7 +1285,7 @@ export const TradesTableView = ({
                         </td>
                         <td style={{ color: 'var(--text-secondary)', fontSize: '0.82rem' }}>{trade.date} {trade.time}</td>
                         <td>
-                          <span style={{ fontWeight: '800', fontFamily: 'var(--font-mono)', color: 'var(--accent-cyan)' }}>
+                          <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent-cyan)' }}>
                             {trade.instrument}
                           </span>
                         </td>
@@ -1214,7 +1296,7 @@ export const TradesTableView = ({
                             onClick={(e) => handleToggleDirection(trade, e)}
                             disabled={isSwitching}
                             title="Click to toggle BUY / SELL"
-                            style={{ fontSize: '0.72rem', padding: '2px 7px', fontWeight: '800', letterSpacing: '0.02em', cursor: 'pointer', border: 'none' }}
+                            style={{ fontSize: '0.72rem', padding: '2px 7px', fontWeight: '400', letterSpacing: '0.02em', cursor: 'pointer', border: 'none' }}
                           >
                             {isSwitching ? '...' : (side === 'Sell' ? '▼ SELL' : '▲ BUY')}
                           </button>
@@ -1230,15 +1312,15 @@ export const TradesTableView = ({
                             {normRes}
                           </span>
                         </td>
-                        <td style={{ fontFamily: 'var(--font-mono)', fontWeight: '800', color: effR >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
+                        <td style={{ fontFamily: 'var(--font-mono)', color: effR >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
                           {formatR(effR)}
                         </td>
                         <td style={{ fontFamily: 'var(--font-mono)' }}>{effPips}</td>
-                        <td style={{ fontFamily: 'var(--font-mono)', fontWeight: '800', color: normRes === 'WIN' ? 'var(--profit)' : normRes === 'LOSS' ? 'var(--loss)' : 'var(--text-muted)' }}>
+                        <td style={{ fontFamily: 'var(--font-mono)', fontWeight: '500', color: normRes === 'WIN' ? 'var(--profit)' : normRes === 'LOSS' ? 'var(--loss)' : 'var(--text-muted)' }}>
                           {formatPnL(trade)}
                         </td>
                         <td>
-                          <span style={{ fontSize: '0.82rem', fontWeight: '800', fontFamily: 'var(--font-mono)', color: trade.disciplineScore >= 75 ? 'var(--profit)' : 'var(--warning)' }}>
+                          <span style={{ fontSize: '0.82rem', fontFamily: 'var(--font-mono)', color: trade.disciplineScore >= 75 ? 'var(--profit)' : 'var(--warning)' }}>
                             {trade.disciplineScore}/100
                           </span>
                         </td>
@@ -1292,11 +1374,103 @@ export const TradesTableView = ({
         <div className="modal-overlay" onClick={() => setSelectedTrade(null)}>
           <div className="modal-content" onClick={e => e.stopPropagation()} style={{ maxWidth: '680px' }}>
             <div className="modal-header">
-              <div>
+              <div style={{ flex: 1 }}>
                 <h3 style={{ fontSize: '1.25rem' }}>{selectedTrade.tradeName}</h3>
-                <p style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', marginTop: '3px' }}>
-                  {selectedTrade.date} at {selectedTrade.time} • {selectedTrade.instrument} ({selectedTrade.session})
-                </p>
+                {isEditingMeta ? (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', marginTop: '8px' }}>
+                    <input
+                      type="text"
+                      aria-label="Pair"
+                      value={editedInstrument}
+                      onChange={e => setEditedInstrument(e.target.value)}
+                      placeholder="Pair (e.g. GOLD)"
+                      style={{
+                        width: '120px',
+                        padding: '5px 8px',
+                        borderRadius: '6px',
+                        border: '1px solid var(--border-color)',
+                        background: 'var(--bg-secondary)',
+                        color: 'var(--text-primary)',
+                        fontSize: '0.8rem'
+                      }}
+                    />
+                    <input
+                      type="date"
+                      aria-label="Trade Date"
+                      value={editedDate}
+                      onChange={e => setEditedDate(e.target.value)}
+                      style={{
+                        padding: '5px 8px',
+                        borderRadius: '6px',
+                        border: '1px solid var(--border-color)',
+                        background: 'var(--bg-secondary)',
+                        color: 'var(--text-primary)',
+                        fontSize: '0.8rem'
+                      }}
+                    />
+                    <input
+                      type="time"
+                      aria-label="Trade Time"
+                      value={editedTime}
+                      onChange={e => setEditedTime(e.target.value)}
+                      style={{
+                        padding: '5px 8px',
+                        borderRadius: '6px',
+                        border: '1px solid var(--border-color)',
+                        background: 'var(--bg-secondary)',
+                        color: 'var(--text-primary)',
+                        fontSize: '0.8rem'
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={savingMeta}
+                      onClick={handleSaveTradeMeta}
+                      style={{ padding: '5px 10px', fontSize: '0.76rem' }}
+                    >
+                      {savingMeta ? 'Saving...' : 'Save'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={savingMeta}
+                      onClick={() => setIsEditingMeta(false)}
+                      style={{ padding: '5px 10px', fontSize: '0.76rem' }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <p style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', marginTop: '3px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <span>{selectedTrade.date} at {selectedTrade.time} • {selectedTrade.instrument} ({selectedTrade.session})</span>
+                    {!user?.isDemo && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditedInstrument(selectedTrade.instrument || '');
+                          setEditedDate(selectedTrade.date || '');
+                          setEditedTime(selectedTrade.time || '00:00');
+                          setIsEditingMeta(true);
+                        }}
+                        style={{
+                          background: 'transparent',
+                          border: '1px solid var(--border-color)',
+                          borderRadius: '6px',
+                          padding: '2px 7px',
+                          fontSize: '0.72rem',
+                          color: 'var(--text-secondary)',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px'
+                        }}
+                      >
+                        <Edit3 size={11} /> Edit Pair / Date / Time
+                      </button>
+                    )}
+                  </p>
+                )}
               </div>
               <button className="btn-close" onClick={() => setSelectedTrade(null)}>
                 <X size={20} />
@@ -1313,22 +1487,22 @@ export const TradesTableView = ({
                 <>
                   <div className="detail-stat-grid">
                     <div className="detail-stat-card">
-                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: '700' }}>PnL Return</span>
-                      <p style={{ fontSize: '1.15rem', fontWeight: '800', color: normModalRes === 'WIN' ? 'var(--profit)' : normModalRes === 'LOSS' ? 'var(--loss)' : 'var(--text-muted)' }}>
+                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: '400' }}>PnL Return</span>
+                      <p style={{ fontSize: '1.15rem', fontWeight: '500', color: normModalRes === 'WIN' ? 'var(--profit)' : normModalRes === 'LOSS' ? 'var(--loss)' : 'var(--text-muted)' }}>
                         {normModalRes} ({formatR(effModalR)}) • {formatPnL(selectedTrade)}
                       </p>
                     </div>
 
                     <div className="detail-stat-card">
-                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: '700' }}>Discipline Audit</span>
-                      <p style={{ fontSize: '1.3rem', fontWeight: '800', color: selectedTrade.disciplineScore >= 75 ? 'var(--profit)' : 'var(--warning)' }}>
+                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: '400' }}>Discipline Audit</span>
+                      <p style={{ fontSize: '1.3rem', fontWeight: '500', color: selectedTrade.disciplineScore >= 75 ? 'var(--profit)' : 'var(--warning)' }}>
                         {selectedTrade.disciplineScore}/100 ({selectedTrade.tradeGrade})
                       </p>
                     </div>
 
                     <div className="detail-stat-card">
-                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: '700' }}>Setup & Emotion</span>
-                      <p className="detail-stat-white-text" style={{ fontSize: '1.15rem', fontWeight: '800', color: 'var(--text-white)' }}>
+                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: '400' }}>Setup & Emotion</span>
+                      <p className="detail-stat-white-text" style={{ fontSize: '1.15rem', fontWeight: '500', color: 'var(--text-white)' }}>
                         {selectedTrade.setupRating} • {selectedTrade.emotion}
                       </p>
                     </div>
@@ -1362,7 +1536,7 @@ export const TradesTableView = ({
               <p><strong>Session:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.session}</span></p>
               <p><strong>Technical Level:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.levelTraded || '-'}</span></p>
               <p><strong>Entry Trigger:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.entryType}</span></p>
-              <p><strong>Take Profit ({currency}):</strong> <span style={{ color: 'var(--profit)', fontFamily: 'var(--font-mono)', fontWeight: '700' }}>
+              <p><strong>Take Profit ({currency}):</strong> <span style={{ color: 'var(--profit)', fontFamily: 'var(--font-mono)', fontWeight: '500' }}>
                 {(() => {
                   let tp = selectedTrade.takeProfit ?? selectedTrade.takeProfitUSD;
                   if (!tp) {
@@ -1375,7 +1549,7 @@ export const TradesTableView = ({
                 })()}
               </span></p>
               <p><strong>Market Regime:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.marketCondition}</span></p>
-              <p><strong>Prop Firm Challenge:</strong> <span style={{ color: selectedTrade.isPropTrade === true ? 'var(--profit)' : 'var(--text-muted)', fontWeight: '700' }}>{selectedTrade.isPropTrade === true ? 'Yes (Counted)' : 'No (Excluded)'}</span></p>
+              <p><strong>Prop Firm Challenge:</strong> <span style={{ color: selectedTrade.isPropTrade !== false ? 'var(--profit)' : 'var(--text-muted)', fontWeight: '500' }}>{selectedTrade.isPropTrade !== false ? 'Yes (Counted)' : 'No (Excluded)'}</span></p>
               <p><strong>Early Exit Catalyst:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.reasonEarlyExit}</span></p>
                     <p><strong>Mistakes Recorded:</strong> <span style={{ color: '#ff6685' }}>{(selectedTrade.mistakes || []).join(', ') || 'None (Clean Execution)'}</span></p>
                   </div>
@@ -1471,7 +1645,7 @@ export const TradesTableView = ({
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Camera size={16} className="detail-chart-icon" style={{ color: 'var(--accent-cyan)' }} />
-                  <span className="detail-chart-title" style={{ fontSize: '0.78rem', color: 'var(--accent-cyan)', textTransform: 'uppercase', fontWeight: '800' }}>
+                  <span className="detail-chart-title" style={{ fontSize: '0.78rem', color: 'var(--accent-cyan)', textTransform: 'uppercase', fontWeight: '600' }}>
                     Technical Charts & Screenshots
                   </span>
                   <span style={{
@@ -1480,7 +1654,7 @@ export const TradesTableView = ({
                     color: getTradeImages(selectedTrade).length === 3 ? 'var(--profit)' : 'var(--accent-cyan)',
                     padding: '2px 8px',
                     borderRadius: 'var(--radius-pill)',
-                    fontWeight: '700'
+                    fontWeight: '500'
                   }}>
                     {getTradeImages(selectedTrade).length}/3 IMAGES
                   </span>
@@ -1535,7 +1709,7 @@ export const TradesTableView = ({
                             borderBottom: '1px solid var(--border-subtle)',
                             fontSize: '0.7rem',
                             color: 'var(--accent-cyan)',
-                            fontWeight: '700'
+                            fontWeight: '500'
                           }}>
                             <span>Chart {idx + 1}</span>
                             <button
@@ -1670,7 +1844,7 @@ export const TradesTableView = ({
               >
                 <div style={{ flex: '0 0 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', minHeight: '32px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '0.85rem', fontWeight: '700', color: 'var(--text-white)' }}>
+                    <span style={{ fontSize: '0.85rem', fontWeight: '500', color: 'var(--text-white)' }}>
                       Chart {detailZoomIndex + 1} of {zoomImages.length}
                     </span>
                     {zoomImages.length > 1 && (
@@ -1692,7 +1866,7 @@ export const TradesTableView = ({
                               background: detailZoomIndex === idx ? 'var(--accent-cyan-soft)' : 'rgba(255,255,255,0.05)',
                               color: detailZoomIndex === idx ? 'var(--accent-cyan)' : 'var(--text-muted)',
                               fontSize: '0.72rem',
-                              fontWeight: '700',
+                              fontWeight: '500',
                               cursor: 'pointer'
                             }}
                           >
@@ -1742,7 +1916,7 @@ export const TradesTableView = ({
                           background: detailZoomScale === 1 ? 'transparent' : 'var(--accent-cyan-soft)',
                           border: 'none',
                           color: detailZoomScale === 1 ? 'var(--text-muted)' : 'var(--accent-cyan)',
-                          fontWeight: '700',
+                          fontWeight: '500',
                           fontSize: '0.72rem',
                           cursor: 'pointer',
                           padding: '2px 6px',
@@ -1963,7 +2137,7 @@ export const TradesTableView = ({
                                 background: activeChartImageIndex === idx ? 'var(--accent-cyan-soft)' : 'rgba(255, 255, 255, 0.04)',
                                 color: activeChartImageIndex === idx ? 'var(--accent-cyan)' : 'var(--text-secondary)',
                                 fontSize: '0.75rem',
-                                fontWeight: '700',
+                                fontWeight: '500',
                                 padding: '4px 10px',
                                 borderRadius: '6px',
                                 cursor: 'pointer',
@@ -2033,7 +2207,7 @@ export const TradesTableView = ({
                               background: chartZoomScale === 1 ? 'transparent' : 'var(--accent-cyan-soft)',
                               border: 'none',
                               color: chartZoomScale === 1 ? 'var(--text-muted)' : 'var(--accent-cyan)',
-                              fontWeight: '700',
+                              fontWeight: '500',
                               fontSize: '0.72rem',
                               cursor: 'pointer',
                               padding: '2px 6px',
@@ -2273,7 +2447,7 @@ export const TradesTableView = ({
                         >
                           <Camera size={16} />
                         </div>
-                        <h4 style={{ margin: 0, fontSize: '1rem', color: 'var(--text-white)', fontWeight: '700' }}>
+                        <h4 style={{ margin: 0, fontSize: '1rem', color: 'var(--text-white)', fontWeight: '600' }}>
                           Add Chart Images (Up to 3)
                         </h4>
                       </div>

@@ -1,67 +1,102 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { Target, Edit3, Check, Trophy, ShieldCheck, DollarSign, Calendar, ShieldAlert, CheckCircle2, AlertTriangle, RotateCcw, Clock } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { Target, Edit3, Check, Trophy, ShieldCheck, ShieldAlert, CheckCircle2, AlertTriangle, RotateCcw } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useToast } from '../context/ToastContext';
 import { api } from '../services/api';
+import { getLocalTodayDateString } from '../utils/tradeClassification';
 import {
-  getTradeProfitUSD,
-  isCompletedTrade,
-  getLocalTodayDateString
-} from '../utils/tradeClassification';
+  DEFAULT_PROP_GOAL,
+  isDemoAccount,
+  sanitizePropGoalState,
+  loadCachedPropGoal,
+  saveCachedPropGoal,
+  clearPropChallengeNotificationLock,
+  evaluatePropChallengeState,
+  maybeNotifyPropChallengeCompleted
+} from '../utils/propChallenge';
 
-export const GoalsView = ({ stats, trades = [] }) => {
-  const { currency, symbol, convert, format } = useCurrency();
+export const GoalsView = ({ stats, trades = [], onNavigateTab }) => {
+  const { user } = useAuth();
+  const { symbol, format } = useCurrency();
   const { showToast } = useToast();
-  const [goals, setGoals] = useState(null);
+  const isDemo = isDemoAccount(user);
+
+  const [goals, setGoals] = useState(() => loadCachedPropGoal(user));
   const [serverChallengeSummary, setServerChallengeSummary] = useState(null);
   const [goalsLoading, setGoalsLoading] = useState(true);
+  const [goalsLoaded, setGoalsLoaded] = useState(false);
   const [goalsError, setGoalsError] = useState('');
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [editForm, setEditForm] = useState({
-    isChallengeActive: false,
-    challengeStartedAt: null,
-    accountSize: 50000,
-    profitTarget: 5000,
-    maxLoss: 5000,
-    maxDailyLoss: 2500,
-    hasConsistencyRule: true,
-    consistencyPct: 50,
-    minTradingDays: 5
-  });
+  const [isToggling, setIsToggling] = useState(false);
+  const [editForm, setEditForm] = useState(() => loadCachedPropGoal(user) || { ...DEFAULT_PROP_GOAL });
+
+  const fetchSeqRef = useRef(0);
+  const mutationSeqRef = useRef(0);
+  const toggleLockRef = useRef(false);
+
+  const buildPayloadFromForm = useCallback((source, overrides = {}) => {
+    const merged = sanitizePropGoalState({ ...source, ...overrides });
+    return {
+      isChallengeActive: Boolean(merged.isChallengeActive),
+      challengeStartedAt: merged.challengeStartedAt || null,
+      accountSize: merged.accountSize,
+      profitTarget: merged.profitTarget,
+      maxLoss: merged.maxLoss,
+      maxDailyLoss: merged.maxDailyLoss,
+      hasConsistencyRule: Boolean(merged.hasConsistencyRule),
+      consistencyPct: merged.hasConsistencyRule ? merged.consistencyPct : 0,
+      minTradingDays: merged.minTradingDays
+    };
+  }, []);
 
   const loadGoals = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
+    const mutationAtStart = mutationSeqRef.current;
+    const todayDate = getLocalTodayDateString();
+    const cached = loadCachedPropGoal(user);
+
     try {
       setGoalsLoading(true);
       setGoalsError('');
-      const res = await api.getGoals({ todayDate: getLocalTodayDateString() });
+
+      const queryParams = { todayDate };
+      if (isDemo && cached) {
+        queryParams.previewActive = cached.isChallengeActive ? 'true' : 'false';
+        queryParams.previewStartedAt = cached.challengeStartedAt || 'null';
+      }
+
+      const res = await api.getGoals(queryParams);
+      if (seq !== fetchSeqRef.current || mutationAtStart !== mutationSeqRef.current) return;
+
       if (res.success && res.goal) {
-        setGoals(res.goal);
+        const effectiveGoal = isDemo && cached
+          ? sanitizePropGoalState(cached)
+          : sanitizePropGoalState(res.goal);
+
+        setGoals(effectiveGoal);
+        saveCachedPropGoal(user, effectiveGoal);
         if (res.challengeSummary) {
           setServerChallengeSummary(res.challengeSummary);
         }
-        const hasRule = res.goal.hasConsistencyRule !== undefined
-          ? Boolean(res.goal.hasConsistencyRule)
-          : (res.goal.consistencyPct > 0);
-        const storedStartTime = res.goal.challengeStartedAt || localStorage.getItem('tradejourn_challenge_started_at');
-        setEditForm({
-          isChallengeActive: res.goal.isChallengeActive !== undefined ? Boolean(res.goal.isChallengeActive) : false,
-          challengeStartedAt: storedStartTime || null,
-          accountSize: res.goal.accountSize || 50000,
-          profitTarget: res.goal.profitTarget || 5000,
-          maxLoss: res.goal.maxLoss || 5000,
-          maxDailyLoss: res.goal.maxDailyLoss || 2500,
-          hasConsistencyRule: hasRule,
-          consistencyPct: res.goal.consistencyPct !== undefined ? res.goal.consistencyPct : 50,
-          minTradingDays: res.goal.minTradingDays || 5
-        });
+        setEditForm(effectiveGoal);
+        setGoalsLoaded(true);
       }
     } catch (err) {
-      setGoalsError(err.message || 'Unable to load prop firm challenge goals. Please try again.');
+      if (seq !== fetchSeqRef.current) return;
+      if (cached) {
+        setGoals((prev) => prev || cached);
+        setGoalsLoaded(true);
+      } else {
+        setGoalsError(err.message || 'Unable to load prop firm challenge goals. Please try again.');
+      }
     } finally {
-      setGoalsLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setGoalsLoading(false);
+      }
     }
-  }, []);
+  }, [user, isDemo]);
 
   useEffect(() => {
     loadGoals();
@@ -75,46 +110,90 @@ export const GoalsView = ({ stats, trades = [] }) => {
     setEditForm(prev => ({ ...prev, [field]: cleanVal }));
   };
 
-  const toggleChallengeActive = async () => {
-    const currentActive = Boolean(goals?.isChallengeActive ?? editForm.isChallengeActive);
-    const nextState = !currentActive;
+  const applyDemoOrServerUpdate = useCallback(async (nextGoalPayload) => {
+    const todayDate = getLocalTodayDateString();
+    const sanitized = sanitizePropGoalState(nextGoalPayload);
 
-    // When turning ON, record timestamp so only trades added AFTER turning ON are tracked
-    let nextStartTime = goals?.challengeStartedAt || editForm.challengeStartedAt;
-    if (nextState) {
-      nextStartTime = new Date().toISOString();
-      try {
-        localStorage.setItem('tradejourn_challenge_started_at', nextStartTime);
-      } catch (e) {}
+    if (isDemo) {
+      saveCachedPropGoal(user, sanitized);
+      setGoals(sanitized);
+      setEditForm(sanitized);
+      setGoalsLoaded(true);
+
+      const previewRes = await api.getGoals({
+        todayDate,
+        previewActive: sanitized.isChallengeActive ? 'true' : 'false',
+        previewStartedAt: sanitized.challengeStartedAt || 'null'
+      });
+      if (previewRes?.success && previewRes.challengeSummary) {
+        setServerChallengeSummary(previewRes.challengeSummary);
+      }
+      return { goal: sanitized, challengeSummary: previewRes?.challengeSummary || null };
     }
 
-    setGoals(prev => prev ? { ...prev, isChallengeActive: nextState, challengeStartedAt: nextStartTime } : { isChallengeActive: nextState, challengeStartedAt: nextStartTime });
-    setEditForm(prev => ({ ...prev, isChallengeActive: nextState, challengeStartedAt: nextStartTime }));
+    const res = await api.updateGoals(nextGoalPayload, { todayDate });
+    if (res?.success && res.goal) {
+      const confirmed = sanitizePropGoalState(res.goal);
+      saveCachedPropGoal(user, confirmed);
+      setGoals(confirmed);
+      setEditForm(confirmed);
+      if (res.challengeSummary) {
+        setServerChallengeSummary(res.challengeSummary);
+      }
+      setGoalsLoaded(true);
+    }
+    return res;
+  }, [isDemo, user]);
+
+  const toggleChallengeActive = async () => {
+    if (toggleLockRef.current) return;
+    toggleLockRef.current = true;
+    setIsToggling(true);
+
+    const currentActive = Boolean(goals?.isChallengeActive ?? editForm.isChallengeActive);
+    const nextState = !currentActive;
+    // Start a fresh cycle from right now when enabling ON so previous pre-enable trades are NOT counted
+    const nextStartTime = nextState ? new Date().toISOString() : null;
+    const prevSnapshot = sanitizePropGoalState(goals || editForm);
+
+    if (!nextState) {
+      clearPropChallengeNotificationLock(user);
+    }
+
+    const optimisticGoal = sanitizePropGoalState({
+      ...prevSnapshot,
+      isChallengeActive: nextState,
+      challengeStartedAt: nextStartTime
+    });
+    mutationSeqRef.current += 1;
+    setGoals(optimisticGoal);
+    setEditForm(optimisticGoal);
+    saveCachedPropGoal(user, optimisticGoal);
+
     try {
       const payload = {
-        accountSize: Number(editForm.accountSize) || 50000,
-        profitTarget: Number(editForm.profitTarget) || 5000,
-        maxLoss: Number(editForm.maxLoss) || 5000,
-        maxDailyLoss: Number(editForm.maxDailyLoss) || 2500,
-        hasConsistencyRule: Boolean(editForm.hasConsistencyRule),
-        consistencyPct: editForm.hasConsistencyRule
-          ? (editForm.consistencyPct !== '' && editForm.consistencyPct !== undefined ? Number(editForm.consistencyPct) : 50)
-          : 0,
-        minTradingDays: Number(editForm.minTradingDays) || 5,
-        isChallengeActive: nextState,
-        challengeStartedAt: nextStartTime
+        ...buildPayloadFromForm(editForm, {
+          isChallengeActive: nextState,
+          challengeStartedAt: nextStartTime
+        }),
+        ...(nextState ? { startNow: true } : {})
       };
-      const res = await api.updateGoals(payload);
-      if (res.success && res.goal) {
-        setGoals(res.goal);
-        if (res.challengeSummary) {
-          setServerChallengeSummary(res.challengeSummary);
-        }
-      }
+      await applyDemoOrServerUpdate(payload);
+      showToast(
+        nextState
+          ? 'Prop Firm Challenge Tracking enabled. Counting trades logged from now.'
+          : 'Prop Firm Challenge Tracking turned off.',
+        'success',
+        { dedupeKey: `prop-toggle-${nextState ? 'on' : 'off'}` }
+      );
     } catch (err) {
-      setGoals(prev => prev ? { ...prev, isChallengeActive: currentActive } : null);
-      setEditForm(prev => ({ ...prev, isChallengeActive: currentActive }));
+      setGoals(prevSnapshot);
+      setEditForm(prevSnapshot);
+      saveCachedPropGoal(user, prevSnapshot);
       showToast(err.message || 'Could not update challenge tracking status.', 'error', { dedupeKey: 'goals-toggle-error' });
+    } finally {
+      toggleLockRef.current = false;
+      setIsToggling(false);
     }
   };
 
@@ -123,33 +202,28 @@ export const GoalsView = ({ stats, trades = [] }) => {
       return;
     }
     const newStartTime = new Date().toISOString();
-    try {
-      localStorage.setItem('tradejourn_challenge_started_at', newStartTime);
-    } catch (e) {}
+    clearPropChallengeNotificationLock(user);
+    mutationSeqRef.current += 1;
 
-    setGoals(prev => ({ ...(prev || {}), isChallengeActive: true, challengeStartedAt: newStartTime }));
-    setEditForm(prev => ({ ...prev, isChallengeActive: true, challengeStartedAt: newStartTime }));
+    const nextSnapshot = sanitizePropGoalState({
+      ...(goals || editForm),
+      isChallengeActive: true,
+      challengeStartedAt: newStartTime
+    });
+    setGoals(nextSnapshot);
+    setEditForm(nextSnapshot);
+    saveCachedPropGoal(user, nextSnapshot);
+
     try {
       const payload = {
-        accountSize: Number(editForm.accountSize) || 50000,
-        profitTarget: Number(editForm.profitTarget) || 5000,
-        maxLoss: Number(editForm.maxLoss) || 5000,
-        maxDailyLoss: Number(editForm.maxDailyLoss) || 2500,
-        hasConsistencyRule: Boolean(editForm.hasConsistencyRule),
-        consistencyPct: editForm.hasConsistencyRule
-          ? (editForm.consistencyPct !== '' && editForm.consistencyPct !== undefined ? Number(editForm.consistencyPct) : 50)
-          : 0,
-        minTradingDays: Number(editForm.minTradingDays) || 5,
-        isChallengeActive: true,
-        challengeStartedAt: newStartTime
+        ...buildPayloadFromForm(editForm, {
+          isChallengeActive: true,
+          challengeStartedAt: newStartTime
+        }),
+        resetChallenge: true
       };
-      const res = await api.updateGoals(payload);
-      if (res.success && res.goal) {
-        setGoals(res.goal);
-        if (res.challengeSummary) {
-          setServerChallengeSummary(res.challengeSummary);
-        }
-      }
+      await applyDemoOrServerUpdate(payload);
+      showToast('Challenge reset — tracking fresh trades from now.', 'success', { dedupeKey: 'goals-reset-ok' });
     } catch (err) {
       showToast(err.message || 'Could not reset challenge cycle. Please try again.', 'error', { dedupeKey: 'goals-reset-error' });
     }
@@ -158,30 +232,18 @@ export const GoalsView = ({ stats, trades = [] }) => {
   const handleSave = async (e) => {
     e.preventDefault();
     if (isSaving) return;
-    const payload = {
-      isChallengeActive: Boolean(editForm.isChallengeActive),
-      challengeStartedAt: editForm.challengeStartedAt || goals?.challengeStartedAt || null,
-      accountSize: Number(editForm.accountSize) || 50000,
-      profitTarget: Number(editForm.profitTarget) || 5000,
-      maxLoss: Number(editForm.maxLoss) || 5000,
-      maxDailyLoss: Number(editForm.maxDailyLoss) || 2500,
-      hasConsistencyRule: Boolean(editForm.hasConsistencyRule),
-      consistencyPct: editForm.hasConsistencyRule
-        ? (editForm.consistencyPct !== '' && editForm.consistencyPct !== undefined ? Number(editForm.consistencyPct) : 50)
-        : 0,
-      minTradingDays: Number(editForm.minTradingDays) || 5
-    };
+    mutationSeqRef.current += 1;
+
+    const payload = buildPayloadFromForm(editForm, {
+      isChallengeActive: Boolean(goals?.isChallengeActive ?? editForm.isChallengeActive),
+      challengeStartedAt: goals?.challengeStartedAt ?? editForm.challengeStartedAt ?? null
+    });
+
     try {
       setIsSaving(true);
-      const res = await api.updateGoals(payload);
-      if (res.success) {
-        setGoals(res.goal);
-        if (res.challengeSummary) {
-          setServerChallengeSummary(res.challengeSummary);
-        }
-        setIsEditing(false);
-        showToast('Challenge rules saved.', 'success', { dedupeKey: 'goals-save-ok' });
-      }
+      await applyDemoOrServerUpdate(payload);
+      setIsEditing(false);
+      showToast('Challenge rules saved.', 'success', { dedupeKey: 'goals-save-ok' });
     } catch (err) {
       showToast(err.message || 'Could not save challenge rules. Please try again.', 'error', { dedupeKey: 'goals-save-error' });
     } finally {
@@ -196,165 +258,30 @@ export const GoalsView = ({ stats, trades = [] }) => {
       profitTarget: Math.round(size * 0.10), // 10%
       maxLoss: Math.round(size * 0.10),       // 10%
       maxDailyLoss: Math.round(size * 0.05),   // 5%
-      consistencyPct: prev.consistencyPct || 50,
-      minTradingDays: prev.minTradingDays || 5
+      consistencyPct: prev.consistencyPct ?? 50,
+      minTradingDays: prev.minTradingDays ?? 5
     }));
   };
 
-  // Calculations for Prop Firm Challenge Rules
+  // Calculations for Prop Firm Challenge Rules (single shared source of truth)
   const challengeMetrics = useMemo(() => {
-    const isChallengeActive = goals?.isChallengeActive !== undefined
-      ? Boolean(goals.isChallengeActive)
-      : Boolean(editForm.isChallengeActive);
-
-    const challengeStartedAt = goals?.challengeStartedAt || editForm.challengeStartedAt || localStorage.getItem('tradejourn_challenge_started_at');
-
-    const accountSize = goals?.accountSize || editForm.accountSize || 50000;
-    const profitTarget = goals?.profitTarget || editForm.profitTarget || 5000;
-    const maxLoss = goals?.maxLoss || editForm.maxLoss || 5000;
-    const maxDailyLoss = goals?.maxDailyLoss || editForm.maxDailyLoss || 2500;
-    const hasConsistencyRule = goals?.hasConsistencyRule !== undefined
-      ? Boolean(goals.hasConsistencyRule)
-      : Boolean(editForm.hasConsistencyRule);
-    const consistencyPct = goals?.consistencyPct !== undefined ? goals.consistencyPct : (editForm.consistencyPct || 50);
-    const minTradingDays = goals?.minTradingDays || editForm.minTradingDays || 5;
-
-    let totalNetProfitUSD = 0;
-    let totalGrossProfit = 0;
-    let bestSingleTradeProfit = 0;
-    let currentOverallLoss = 0;
-    let worstDailyLossUSD = 0;
-    let worstDailyLossDate = null;
-    let todayNetPnL = 0;
-    let todayDailyLossUSD = 0;
-    let uniqueTradingDays = 0;
-    let challengeTradesCount = 0;
-
-    if (isChallengeActive && serverChallengeSummary) {
-      // Authoritative full-history calculation from MongoDB (unaffected by page size or 1,000-trade caps)
-      totalNetProfitUSD = Number(serverChallengeSummary.totalNetProfitUSD || 0);
-      totalGrossProfit = Number(serverChallengeSummary.totalGrossProfit || 0);
-      bestSingleTradeProfit = Number(serverChallengeSummary.bestSingleTradeProfit || 0);
-      currentOverallLoss = Number(serverChallengeSummary.currentOverallLoss || 0);
-      worstDailyLossUSD = Number(serverChallengeSummary.worstDailyLossUSD || 0);
-      worstDailyLossDate = serverChallengeSummary.worstDailyLossDate || null;
-      todayNetPnL = Number(serverChallengeSummary.todayNetPnL || 0);
-      todayDailyLossUSD = todayNetPnL < 0 ? Math.abs(todayNetPnL) : 0;
-      uniqueTradingDays = Number(serverChallengeSummary.uniqueTradingDays || 0);
-      challengeTradesCount = Number(serverChallengeSummary.challengeTradesCount || 0);
-    } else {
-      // Fallback calculation if serverChallengeSummary is unavailable
-      let challengeTrades = [];
-      if (isChallengeActive) {
-        const startTimeMs = challengeStartedAt ? (new Date(challengeStartedAt).getTime() - 2000) : 0;
-        challengeTrades = trades.filter(t => {
-          if (t.isPropTrade === false || !isCompletedTrade(t)) return false;
-          if (!startTimeMs) return true;
-
-          if (t.createdAt) {
-            const cTime = new Date(t.createdAt).getTime();
-            if (!isNaN(cTime)) return cTime >= startTimeMs;
-          }
-
-          if (t.date) {
-            const timeStr = t.time || '00:00';
-            const pDate = new Date(`${t.date}T${timeStr}:00`).getTime();
-            if (!isNaN(pDate)) return pDate >= startTimeMs;
-            const dayStr = t.date.slice(0, 10);
-            const startDayStr = getLocalTodayDateString(new Date(startTimeMs));
-            return dayStr >= startDayStr;
-          }
-
-          return false;
-        });
-      }
-
-      const dailyProfitsMap = {};
-      const dailyTradesCountMap = {};
-      const sortedTrades = [...challengeTrades].sort((a, b) => new Date(a.date || a.createdAt || 0) - new Date(b.date || b.createdAt || 0));
-
-      sortedTrades.forEach(t => {
-        const pnl = getTradeProfitUSD(t);
-        totalNetProfitUSD += pnl;
-
-        if (pnl > 0) {
-          totalGrossProfit += pnl;
-          if (pnl > bestSingleTradeProfit) {
-            bestSingleTradeProfit = pnl;
-          }
-        }
-
-        let dateKey = t.date ? String(t.date).slice(0, 10) : '';
-        if (!dateKey && t.createdAt) {
-          dateKey = getLocalTodayDateString(new Date(t.createdAt));
-        }
-        if (dateKey) {
-          dailyProfitsMap[dateKey] = (dailyProfitsMap[dateKey] || 0) + pnl;
-          dailyTradesCountMap[dateKey] = (dailyTradesCountMap[dateKey] || 0) + 1;
-        }
-      });
-
-      currentOverallLoss = Math.max(0, -totalNetProfitUSD);
-      Object.entries(dailyProfitsMap).forEach(([dateKey, dayPnl]) => {
-        const dayLoss = dayPnl < 0 ? Math.abs(dayPnl) : 0;
-        if (dayLoss > worstDailyLossUSD) {
-          worstDailyLossUSD = dayLoss;
-          worstDailyLossDate = dateKey;
-        }
-      });
-
-      const todayStr = getLocalTodayDateString();
-      todayNetPnL = dailyProfitsMap[todayStr] ?? 0;
-      todayDailyLossUSD = todayNetPnL < 0 ? Math.abs(todayNetPnL) : 0;
-      uniqueTradingDays = isChallengeActive
-        ? Object.keys(dailyTradesCountMap).filter(d => dailyTradesCountMap[d] > 0).length
-        : 0;
-      challengeTradesCount = challengeTrades.length;
-    }
-
-    // 4. Consistency (%): (best single trade profit / total gross profit) < % consistency
-    const consistencyCurrentPct = totalGrossProfit > 0 ? (bestSingleTradeProfit / totalGrossProfit) * 100 : 0;
-
-    // Challenge Evaluation
-    const targetMet = isChallengeActive && totalNetProfitUSD >= profitTarget;
-    const maxLossBreached = isChallengeActive && currentOverallLoss > maxLoss;
-    const dailyLossBreached = isChallengeActive && worstDailyLossUSD > maxDailyLoss;
-    const consistencyBreached = isChallengeActive && hasConsistencyRule && (consistencyCurrentPct > consistencyPct && totalGrossProfit > 0);
-    const minDaysMet = isChallengeActive && uniqueTradingDays >= minTradingDays;
-
-    const isPassed = isChallengeActive && targetMet && !maxLossBreached && !dailyLossBreached && !consistencyBreached && minDaysMet;
-    const isFailed = isChallengeActive && (maxLossBreached || dailyLossBreached);
-
-    return {
-      isChallengeActive,
-      challengeStartedAt,
-      accountSize,
-      profitTarget,
-      maxLoss,
-      maxDailyLoss,
-      hasConsistencyRule,
-      consistencyPct,
-      minTradingDays,
-      totalNetProfitUSD,
-      currentOverallLoss,
-      worstDailyLossUSD,
-      worstDailyLossDate,
-      todayNetPnL,
-      todayDailyLossUSD,
-      bestSingleTradeProfit,
-      totalGrossProfit,
-      consistencyCurrentPct,
-      uniqueTradingDays,
-      challengeTradesCount,
-      targetMet,
-      maxLossBreached,
-      dailyLossBreached,
-      consistencyBreached,
-      minDaysMet,
-      isPassed,
-      isFailed
-    };
+    const activeGoalSource = goals || editForm;
+    return evaluatePropChallengeState(activeGoalSource, serverChallengeSummary, trades);
   }, [goals, editForm, trades, serverChallengeSummary]);
+
+  // Trigger one-time push + in-app notification immediately when challenge reaches Passed status
+  useEffect(() => {
+    if (!goalsLoaded) return;
+    maybeNotifyPropChallengeCompleted({
+      user,
+      metrics: challengeMetrics,
+      formatCurrency: format,
+      showToast,
+      onOpenGoals: () => {
+        if (onNavigateTab) onNavigateTab('goals');
+      }
+    });
+  }, [goalsLoaded, challengeMetrics, user, format, showToast, onNavigateTab]);
 
   if (goalsLoading && !goals) {
     return (
@@ -512,6 +439,8 @@ export const GoalsView = ({ stats, trades = [] }) => {
               <button
                 type="button"
                 onClick={toggleChallengeActive}
+                disabled={isToggling}
+                aria-pressed={isChallengeActive}
                 title={isChallengeActive ? 'Click to Disable Prop Challenge Tracking' : 'Click to Enable Prop Challenge Tracking'}
                 style={{
                   width: '54px',
@@ -520,7 +449,8 @@ export const GoalsView = ({ stats, trades = [] }) => {
                   background: isChallengeActive ? 'linear-gradient(90deg, #00f59b, #00d2ff)' : 'rgba(255, 255, 255, 0.15)',
                   border: isChallengeActive ? '1px solid #00f59b' : '1px solid var(--border-medium)',
                   position: 'relative',
-                  cursor: 'pointer',
+                  cursor: isToggling ? 'wait' : 'pointer',
+                  opacity: isToggling ? 0.75 : 1,
                   transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
                   padding: 0,
                   outline: 'none',
@@ -567,116 +497,120 @@ export const GoalsView = ({ stats, trades = [] }) => {
           </div>
         </div>
 
-        {/* Challenge Overview Banner */}
-        <div
-          className={`prop-status-banner ${!isChallengeActive ? 'inactive' : isFailed ? 'failed' : isPassed ? 'passed' : 'active'}`}
-          style={{
-            borderRadius: 'var(--radius-md)',
-            padding: '20px 24px',
-            marginBottom: '24px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '16px'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-            {!isChallengeActive ? (
-              <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--border-medium)', display: 'grid', placeItems: 'center' }}>
-                <Target size={26} color="var(--text-muted)" />
-              </div>
-            ) : isFailed ? (
-              <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'rgba(255, 77, 77, 0.2)', border: '1px solid rgba(255, 77, 77, 0.5)', display: 'grid', placeItems: 'center' }}>
-                <ShieldAlert size={26} color="#ff4d4d" />
-              </div>
-            ) : isPassed ? (
-              <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'rgba(0, 245, 155, 0.2)', border: '1px solid rgba(0, 245, 155, 0.5)', display: 'grid', placeItems: 'center' }}>
-                <Trophy size={26} color="var(--profit)" />
-              </div>
-            ) : (
-              <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'rgba(0, 210, 255, 0.2)', border: '1px solid rgba(0, 210, 255, 0.5)', display: 'grid', placeItems: 'center' }}>
-                <ShieldCheck size={26} color="var(--accent-cyan)" />
-              </div>
-            )}
+        {/* Challenge Overview Banner (shown only while configuring challenge rules) */}
+        {isEditing && (
+          <div
+            className={`prop-status-banner ${!isChallengeActive ? 'inactive' : isFailed ? 'failed' : isPassed ? 'passed' : 'active'}`}
+            style={{
+              borderRadius: 'var(--radius-md)',
+              padding: '20px 24px',
+              marginBottom: '24px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '16px'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+              {!isChallengeActive ? (
+                <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--border-medium)', display: 'grid', placeItems: 'center' }}>
+                  <Target size={26} color="var(--text-muted)" />
+                </div>
+              ) : isFailed ? (
+                <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'rgba(255, 77, 77, 0.2)', border: '1px solid rgba(255, 77, 77, 0.5)', display: 'grid', placeItems: 'center' }}>
+                  <ShieldAlert size={26} color="#ff4d4d" />
+                </div>
+              ) : isPassed ? (
+                <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'rgba(0, 245, 155, 0.2)', border: '1px solid rgba(0, 245, 155, 0.5)', display: 'grid', placeItems: 'center' }}>
+                  <Trophy size={26} color="var(--profit)" />
+                </div>
+              ) : (
+                <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'rgba(0, 210, 255, 0.2)', border: '1px solid rgba(0, 210, 255, 0.5)', display: 'grid', placeItems: 'center' }}>
+                  <ShieldCheck size={26} color="var(--accent-cyan)" />
+                </div>
+              )}
 
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <span style={{ fontSize: '1.1rem', fontWeight: '800', color: 'var(--text-white)' }}>
-                  {format(accountSize, { decimals: 0 })} Challenge Status:
-                </span>
-                <span
-                  style={{
-                    fontSize: '0.8rem',
-                    fontWeight: '800',
-                    padding: '3px 10px',
-                    borderRadius: 'var(--radius-pill)',
-                    background: !isChallengeActive
-                      ? 'rgba(255,255,255,0.08)'
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <span style={{ fontSize: '1.1rem', fontWeight: '800', color: 'var(--text-white)' }}>
+                    {format(accountSize, { decimals: 0 })} Challenge Status:
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '0.8rem',
+                      fontWeight: '800',
+                      padding: '3px 10px',
+                      borderRadius: 'var(--radius-pill)',
+                      background: !isChallengeActive
+                        ? 'rgba(255,255,255,0.08)'
+                        : isFailed
+                        ? 'rgba(255,77,77,0.2)'
+                        : isPassed
+                        ? 'rgba(0,245,155,0.2)'
+                        : 'rgba(0,210,255,0.2)',
+                      color: !isChallengeActive
+                        ? 'var(--text-muted)'
+                        : isFailed
+                        ? '#ff4d4d'
+                        : isPassed
+                        ? 'var(--profit)'
+                        : 'var(--accent-cyan)',
+                      border: `1px solid ${!isChallengeActive ? 'var(--border-medium)' : isFailed ? 'rgba(255,77,77,0.4)' : isPassed ? 'rgba(0,245,155,0.4)' : 'rgba(0,210,255,0.4)'}`
+                    }}
+                  >
+                    {!isChallengeActive
+                      ? 'TRACKING OFF'
                       : isFailed
-                      ? 'rgba(255,77,77,0.2)'
+                      ? 'CHALLENGE FAILED / BREACHED'
                       : isPassed
-                      ? 'rgba(0,245,155,0.2)'
-                      : 'rgba(0,210,255,0.2)',
-                    color: !isChallengeActive
-                      ? 'var(--text-muted)'
-                      : isFailed
-                      ? '#ff4d4d'
-                      : isPassed
-                      ? 'var(--profit)'
-                      : 'var(--accent-cyan)',
-                    border: `1px solid ${!isChallengeActive ? 'var(--border-medium)' : isFailed ? 'rgba(255,77,77,0.4)' : isPassed ? 'rgba(0,245,155,0.4)' : 'rgba(0,210,255,0.4)'}`
-                  }}
-                >
+                      ? 'CHALLENGE PASSED'
+                      : 'IN PROGRESS (ACTIVE)'}
+                  </span>
+                </div>
+                <p style={{ color: 'var(--text-secondary)', fontSize: '0.84rem', marginTop: '4px' }}>
                   {!isChallengeActive
-                    ? 'TRACKING OFF'
+                    ? 'Prop Firm Challenge Tracking is OFF. Turn ON to count new journal trades logged after enabling.'
                     : isFailed
-                    ? 'CHALLENGE FAILED / BREACHED'
+                    ? 'One or more risk limits (Max Loss or Daily Loss) have been breached.'
                     : isPassed
-                    ? 'CHALLENGE PASSED'
-                    : 'IN PROGRESS (ACTIVE)'}
-                </span>
+                    ? `Congratulations! All profit, risk, consistency, and trading day rules are satisfied (${challengeTradesCount} trade${challengeTradesCount === 1 ? '' : 's'} after enabling • Net PnL: ${format(totalNetProfitUSD, { showSign: true, decimals: 2 })}).`
+                    : challengeStartedAt
+                    ? `Challenge Active • Counting trades logged after ${new Date(challengeStartedAt).toLocaleString()} (${challengeTradesCount} trade${challengeTradesCount === 1 ? '' : 's'}) • Net PnL: ${format(totalNetProfitUSD, { showSign: true, decimals: 2 })} (${((totalNetProfitUSD / (accountSize || 1)) * 100).toFixed(2)}%)`
+                    : `Challenge Active • ${challengeTradesCount} prop trade${challengeTradesCount === 1 ? '' : 's'} counted • Net PnL: ${format(totalNetProfitUSD, { showSign: true, decimals: 2 })} (${((totalNetProfitUSD / (accountSize || 1)) * 100).toFixed(2)}%)`}
+                </p>
               </div>
-              <p style={{ color: 'var(--text-secondary)', fontSize: '0.84rem', marginTop: '4px' }}>
-                {!isChallengeActive
-                  ? 'Prop Firm Challenge Tracking is OFF. Turn ON to automatically evaluate all new journal trades against rules.'
-                  : isFailed
-                  ? 'One or more risk limits (Max Loss or Daily Loss) have been breached.'
-                  : isPassed
-                  ? 'Congratulations! All profit, risk, consistency, and trading day rules are satisfied.'
-                  : `Challenge Active • Evaluating only trades logged after turning ON • Net PnL: ${format(totalNetProfitUSD, { showSign: true, decimals: 2 })} (${((totalNetProfitUSD / accountSize) * 100).toFixed(2)}%)`}
-              </p>
             </div>
-          </div>
 
-          <div className="prop-hud-pill-bar" style={{ display: 'flex', gap: '20px', padding: '12px 18px', borderRadius: 'var(--radius-md)', flexWrap: 'wrap' }}>
-            <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Account Size</div>
-              <div style={{ fontSize: '1rem', fontWeight: '800', color: 'var(--text-white)', marginTop: '2px' }}>{format(accountSize, { compact: true })}</div>
-            </div>
-            <div style={{ width: '1px', background: 'var(--border-medium)' }} />
-            <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Net PnL</div>
-              <div style={{ fontSize: '1rem', fontWeight: '800', color: totalNetProfitUSD >= 0 ? 'var(--profit)' : '#ff4d4d', marginTop: '2px' }}>
-                {format(totalNetProfitUSD, { showSign: true, decimals: 0 })}
+            <div className="prop-hud-pill-bar" style={{ display: 'flex', gap: '20px', padding: '12px 18px', borderRadius: 'var(--radius-md)', flexWrap: 'wrap' }}>
+              <div style={{ textAlign: 'center' }}>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Account Size</div>
+                <div style={{ fontSize: '1rem', fontWeight: '800', color: 'var(--text-white)', marginTop: '2px' }}>{format(accountSize, { compact: true })}</div>
               </div>
-            </div>
-            <div style={{ width: '1px', background: 'var(--border-medium)' }} />
-            <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Max Loss Used</div>
-              <div style={{ fontSize: '1rem', fontWeight: '800', color: maxLossBreached ? '#ff4d4d' : 'var(--text-primary)', marginTop: '2px' }}>
-                {format(currentOverallLoss, { decimals: 0 })} / {format(maxLoss, { decimals: 0 })}
+              <div style={{ width: '1px', background: 'var(--border-medium)' }} />
+              <div style={{ textAlign: 'center' }}>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Net PnL</div>
+                <div style={{ fontSize: '1rem', fontWeight: '800', color: totalNetProfitUSD >= 0 ? 'var(--profit)' : '#ff4d4d', marginTop: '2px' }}>
+                  {format(totalNetProfitUSD, { showSign: true, decimals: 0 })}
+                </div>
               </div>
-            </div>
-            <div style={{ width: '1px', background: 'var(--border-medium)' }} />
-            <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Trading Days</div>
-              <div style={{ fontSize: '1rem', fontWeight: '800', color: minDaysMet ? 'var(--profit)' : 'var(--text-primary)', marginTop: '2px' }}>
-                {uniqueTradingDays} / {minTradingDays}
+              <div style={{ width: '1px', background: 'var(--border-medium)' }} />
+              <div style={{ textAlign: 'center' }}>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Max Loss Used</div>
+                <div style={{ fontSize: '1rem', fontWeight: '800', color: maxLossBreached ? '#ff4d4d' : 'var(--text-primary)', marginTop: '2px' }}>
+                  {format(currentOverallLoss, { decimals: 0 })} / {format(maxLoss, { decimals: 0 })}
+                </div>
+              </div>
+              <div style={{ width: '1px', background: 'var(--border-medium)' }} />
+              <div style={{ textAlign: 'center' }}>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Trading Days</div>
+                <div style={{ fontSize: '1rem', fontWeight: '800', color: minDaysMet ? 'var(--profit)' : 'var(--text-primary)', marginTop: '2px' }}>
+                  {uniqueTradingDays} / {minTradingDays}
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* Configure Form Section */}
         {isEditing && (

@@ -19,7 +19,8 @@ import {
   getTradeDisplaySide,
   getTradePips,
   getTradeR,
-  getLocalTodayDateString
+  getLocalTodayDateString,
+  compareTradesChronologicalDesc
 } from '../utils/tradeClassification';
 import {
   BarChart2,
@@ -1175,12 +1176,13 @@ export const ModernPipsDashboard = ({
     ];
   }, [breakdowns, allTrades]);
 
-  // 7. DYNAMIC RECENT TRADES (Sorted descending, canonical side & outcome)
+  // 7. DYNAMIC RECENT TRADES (Sorted descending by date & time, canonical side & outcome)
   const recentTradesList = useMemo(() => {
-    const list = Array.isArray(recentTrades) && recentTrades.length > 0
+    const rawList = Array.isArray(recentTrades) && recentTrades.length > 0
       ? recentTrades
-      : (Array.isArray(allTrades) ? allTrades.slice(0, 6) : []);
-    return list.filter(Boolean).map(t => {
+      : (Array.isArray(allTrades) ? allTrades : []);
+    const list = [...rawList].filter(Boolean).sort(compareTradesChronologicalDesc).slice(0, 6);
+    return list.map(t => {
       const normRes = normalizeTradeResult(t);
       const isWin = normRes === 'WIN';
       const isLoss = normRes === 'LOSS';
@@ -2027,7 +2029,7 @@ export const ModernPipsDashboard = ({
       </div>
 
       {/* =========================================================================
-          ROW 3: RECENT TRADES | DAILY PERFORMANCE (PIPS) CALENDAR | KEY METRICS
+          ROW 3: RECENT TRADES | KEY METRICS
           ========================================================================= */}
       <div className="modern-charts-grid-row3">
         
@@ -2185,11 +2187,81 @@ export const ModernPipsDashboard = ({
           </div>
         </div>
 
-        {/* 2. Daily Performance (Profit) Calendar Heatmap */}
-        <div className="modern-panel daily-pips-panel">
+        {/* 2. Key Metrics Card (Dynamic with P&L $ and Pips) */}
+        <div className="modern-panel key-metrics-panel">
+          <div className="panel-top-bar">
+            <h3>Key Metrics</h3>
+          </div>
+
+          <div className="metrics-list-stack">
+            {/* Avg Win */}
+            <div className="metric-row-box">
+              <div className="metric-row-left">
+                <div className="metric-icon-wrap blue">
+                  <Award size={18} />
+                </div>
+                <span className="metric-title">Avg Win</span>
+              </div>
+              <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+                <span className="metric-num profit" style={{ fontSize: '0.98rem', fontWeight: '800' }}>{keyMetrics.avgWinUSD}</span>
+                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: '700', fontFamily: 'var(--font-mono)' }}>{keyMetrics.avgWin}</span>
+              </div>
+            </div>
+
+            {/* Avg Loss */}
+            <div className="metric-row-box">
+              <div className="metric-row-left">
+                <div className="metric-icon-wrap purple">
+                  <ArrowDownRight size={18} />
+                </div>
+                <span className="metric-title">Avg Loss</span>
+              </div>
+              <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+                <span className="metric-num loss" style={{ fontSize: '0.98rem', fontWeight: '800' }}>{keyMetrics.avgLossUSD}</span>
+                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: '700', fontFamily: 'var(--font-mono)' }}>{keyMetrics.avgLoss}</span>
+              </div>
+            </div>
+
+            {/* Largest Win */}
+            <div className="metric-row-box">
+              <div className="metric-row-left">
+                <div className="metric-icon-wrap teal">
+                  <TrendingUp size={18} />
+                </div>
+                <span className="metric-title">Largest Win</span>
+              </div>
+              <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+                <span className="metric-num teal" style={{ fontSize: '0.98rem', fontWeight: '800' }}>{keyMetrics.largestWinUSD}</span>
+                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: '700', fontFamily: 'var(--font-mono)' }}>{keyMetrics.largestWin}</span>
+              </div>
+            </div>
+
+            {/* Largest Loss */}
+            <div className="metric-row-box">
+              <div className="metric-row-left">
+                <div className="metric-icon-wrap red">
+                  <XCircle size={18} />
+                </div>
+                <span className="metric-title">Largest Loss</span>
+              </div>
+              <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+                <span className="metric-num loss" style={{ fontSize: '0.98rem', fontWeight: '800' }}>{keyMetrics.largestLossUSD}</span>
+                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: '700', fontFamily: 'var(--font-mono)' }}>{keyMetrics.largestLoss}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      {/* =========================================================================
+          ROW 4: DAILY PROFIT DAY-BY-DAY DISTRIBUTION (FULL ROW WIDTH)
+          ========================================================================= */}
+      <div className="modern-charts-grid-row4">
+        <div className="modern-panel daily-pips-panel daily-pips-panel-full">
           <div className="panel-top-bar">
             <div>
-              <h3>Daily Profit</h3>
+              <h3>Monthly Calendar</h3>
               <p className="panel-sub">Day-by-day distribution</p>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -2260,72 +2332,6 @@ export const ModernPipsDashboard = ({
             </div>
           </div>
         </div>
-
-        {/* 3. Key Metrics Card (Dynamic with P&L $ and Pips) */}
-        <div className="modern-panel key-metrics-panel">
-          <div className="panel-top-bar">
-            <h3>Key Metrics</h3>
-          </div>
-
-          <div className="metrics-list-stack">
-            {/* Avg Win */}
-            <div className="metric-row-box">
-              <div className="metric-row-left">
-                <div className="metric-icon-wrap blue">
-                  <Award size={18} />
-                </div>
-                <span className="metric-title">Avg Win</span>
-              </div>
-              <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
-                <span className="metric-num profit" style={{ fontSize: '0.98rem', fontWeight: '800' }}>{keyMetrics.avgWinUSD}</span>
-                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: '700', fontFamily: 'var(--font-mono)' }}>{keyMetrics.avgWin}</span>
-              </div>
-            </div>
-
-            {/* Avg Loss */}
-            <div className="metric-row-box">
-              <div className="metric-row-left">
-                <div className="metric-icon-wrap purple">
-                  <ArrowDownRight size={18} />
-                </div>
-                <span className="metric-title">Avg Loss</span>
-              </div>
-              <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
-                <span className="metric-num loss" style={{ fontSize: '0.98rem', fontWeight: '800' }}>{keyMetrics.avgLossUSD}</span>
-                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: '700', fontFamily: 'var(--font-mono)' }}>{keyMetrics.avgLoss}</span>
-              </div>
-            </div>
-
-            {/* Largest Win */}
-            <div className="metric-row-box">
-              <div className="metric-row-left">
-                <div className="metric-icon-wrap teal">
-                  <TrendingUp size={18} />
-                </div>
-                <span className="metric-title">Largest Win</span>
-              </div>
-              <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
-                <span className="metric-num teal" style={{ fontSize: '0.98rem', fontWeight: '800' }}>{keyMetrics.largestWinUSD}</span>
-                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: '700', fontFamily: 'var(--font-mono)' }}>{keyMetrics.largestWin}</span>
-              </div>
-            </div>
-
-            {/* Largest Loss */}
-            <div className="metric-row-box">
-              <div className="metric-row-left">
-                <div className="metric-icon-wrap red">
-                  <XCircle size={18} />
-                </div>
-                <span className="metric-title">Largest Loss</span>
-              </div>
-              <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
-                <span className="metric-num loss" style={{ fontSize: '0.98rem', fontWeight: '800' }}>{keyMetrics.largestLossUSD}</span>
-                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: '700', fontFamily: 'var(--font-mono)' }}>{keyMetrics.largestLoss}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
       </div>
 
       {/* Full-Screen Trades Ledger Modal with Cross Button */}

@@ -388,14 +388,14 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
 
   if (!breakdowns && (!trades || trades.length === 0)) {
     return (
-      <div className="dashboard-panel poppins-page">
+      <div className="dashboard-panel poppins-page deep-analytics-page">
         <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '30px' }}>Loading analytics...</p>
       </div>
     );
   }
 
   return (
-    <div className="poppins-page" style={{ display: 'grid', gap: '22px' }}>
+    <div className="poppins-page deep-analytics-page" style={{ display: 'grid', gap: '22px' }}>
       <div className="analytics-grid-two-col">
 
         {/* Setup Analysis */}
@@ -445,24 +445,24 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
                         {s.setup}
                       </span>
                     </td>
-                    <td style={{ fontWeight: '600' }}>{s.count}</td>
+                    <td>{s.count}</td>
                     <td>
                       <div className="analytics-winrate-cell">
                         <div className="winrate-bar-track" style={{ width: '50px', height: '6px', background: 'rgba(255,255,255,0.08)', borderRadius: '4px', overflow: 'hidden' }}>
                           <div style={{ height: '100%', width: `${s.winRate}%`, background: s.winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}></div>
                         </div>
-                        <span style={{ fontWeight: '700', color: s.winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}>
+                        <span style={{ color: s.winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}>
                           {s.winRate.toFixed(1)}%
                         </span>
                       </div>
                     </td>
-                    <td style={{ fontWeight: '700', fontFamily: 'var(--font-mono)' }}>
+                    <td style={{ fontFamily: 'var(--font-mono)' }}>
                       {s.avgPips >= 0 ? '+' : ''}{s.avgPips}
                     </td>
-                    <td style={{ fontWeight: '700', fontFamily: 'var(--font-mono)', color: s.avgProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
+                    <td style={{ fontFamily: 'var(--font-mono)', color: s.avgProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
                       {formatUSD(s.avgProfit)}
                     </td>
-                    <td style={{ fontWeight: '800', fontFamily: 'var(--font-mono)', color: s.totalProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
+                    <td style={{ fontWeight: '500', fontFamily: 'var(--font-mono)', color: s.totalProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
                       {formatUSD(s.totalProfit)}
                     </td>
                   </tr>
@@ -513,25 +513,25 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
               <tbody>
                 {sessionStats.map((s, idx) => (
                   <tr key={idx}>
-                    <td className="analytics-cat-name" style={{ fontWeight: '700' }}>{s.session}</td>
-                    <td style={{ fontWeight: '600' }}>{s.count}</td>
+                    <td className="analytics-cat-name">{s.session}</td>
+                    <td>{s.count}</td>
                     <td>
                       <div className="analytics-winrate-cell">
                         <div className="winrate-bar-track" style={{ width: '50px', height: '6px', background: 'rgba(255,255,255,0.08)', borderRadius: '4px', overflow: 'hidden' }}>
                           <div style={{ height: '100%', width: `${s.winRate}%`, background: s.winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}></div>
                         </div>
-                        <span style={{ fontWeight: '700', color: s.winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}>
+                        <span style={{ color: s.winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}>
                           {s.winRate.toFixed(1)}%
                         </span>
                       </div>
                     </td>
-                    <td style={{ fontWeight: '700', fontFamily: 'var(--font-mono)' }}>
+                    <td style={{ fontFamily: 'var(--font-mono)' }}>
                       {s.avgPips >= 0 ? '+' : ''}{s.avgPips}
                     </td>
-                    <td style={{ fontWeight: '700', fontFamily: 'var(--font-mono)', color: s.avgProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
+                    <td style={{ fontFamily: 'var(--font-mono)', color: s.avgProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
                       {formatUSD(s.avgProfit)}
                     </td>
-                    <td style={{ fontWeight: '800', fontFamily: 'var(--font-mono)', color: s.totalProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
+                    <td style={{ fontWeight: '500', fontFamily: 'var(--font-mono)', color: s.totalProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
                       {formatUSD(s.totalProfit)}
                     </td>
                   </tr>
@@ -592,17 +592,17 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
               <tbody>
                 {weekdayStats.map((w, idx) => (
                   <tr key={idx}>
-                    <td className="analytics-cat-name" style={{ fontWeight: '700' }}>
+                    <td className="analytics-cat-name">
                       {w.weekday}
                     </td>
-                    <td style={{ fontWeight: '600' }}>{w.count}</td>
+                    <td>{w.count}</td>
                     <td>
                       {w.count > 0 ? (
                         <div className="analytics-winrate-cell">
                           <div className="winrate-bar-track" style={{ width: '50px', height: '6px', background: 'rgba(255,255,255,0.08)', borderRadius: '4px', overflow: 'hidden' }}>
                             <div style={{ height: '100%', width: `${w.winRate}%`, background: w.winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}></div>
                           </div>
-                          <span style={{ fontWeight: '700', color: w.winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}>
+                          <span style={{ color: w.winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}>
                             {w.winRate.toFixed(1)}%
                           </span>
                         </div>
@@ -610,13 +610,13 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
                         <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>—</span>
                       )}
                     </td>
-                    <td style={{ fontWeight: '700', fontFamily: 'var(--font-mono)' }}>
+                    <td style={{ fontFamily: 'var(--font-mono)' }}>
                       {w.count > 0 ? `${w.avgPips >= 0 ? '+' : ''}${w.avgPips}` : '—'}
                     </td>
-                    <td style={{ fontWeight: '700', fontFamily: 'var(--font-mono)', color: w.count > 0 ? (w.avgProfit >= 0 ? 'var(--profit)' : 'var(--loss)') : 'var(--text-muted)' }}>
+                    <td style={{ fontFamily: 'var(--font-mono)', color: w.count > 0 ? (w.avgProfit >= 0 ? 'var(--profit)' : 'var(--loss)') : 'var(--text-muted)' }}>
                       {w.count > 0 ? formatUSD(w.avgProfit) : '—'}
                     </td>
-                    <td style={{ fontWeight: '800', fontFamily: 'var(--font-mono)', color: w.count > 0 ? (w.totalProfit >= 0 ? 'var(--profit)' : 'var(--loss)') : 'var(--text-muted)' }}>
+                    <td style={{ fontWeight: '500', fontFamily: 'var(--font-mono)', color: w.count > 0 ? (w.totalProfit >= 0 ? 'var(--profit)' : 'var(--loss)') : 'var(--text-muted)' }}>
                       {w.count > 0 ? formatUSD(w.totalProfit) : '$0'}
                     </td>
                   </tr>
@@ -672,24 +672,24 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
                         {b.bias}
                       </span>
                     </td>
-                    <td style={{ fontWeight: '600' }}>{b.count}</td>
+                    <td>{b.count}</td>
                     <td>
                       <div className="analytics-winrate-cell">
                         <div className="winrate-bar-track" style={{ width: '50px', height: '6px', background: 'rgba(255,255,255,0.08)', borderRadius: '4px', overflow: 'hidden' }}>
                           <div style={{ height: '100%', width: `${b.winRate}%`, background: b.winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}></div>
                         </div>
-                        <span style={{ color: b.winRate >= 50 ? 'var(--profit)' : 'var(--loss)', fontWeight: '700' }}>
+                        <span style={{ color: b.winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}>
                           {b.winRate.toFixed(1)}%
                         </span>
                       </div>
                     </td>
-                    <td style={{ fontWeight: '700', fontFamily: 'var(--font-mono)' }}>
+                    <td style={{ fontFamily: 'var(--font-mono)' }}>
                       {b.avgPips >= 0 ? '+' : ''}{b.avgPips}
                     </td>
-                    <td style={{ fontWeight: '700', fontFamily: 'var(--font-mono)', color: b.avgProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
+                    <td style={{ fontFamily: 'var(--font-mono)', color: b.avgProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
                       {formatUSD(b.avgProfit)}
                     </td>
-                    <td style={{ fontWeight: '800', fontFamily: 'var(--font-mono)', color: b.totalProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
+                    <td style={{ fontWeight: '500', fontFamily: 'var(--font-mono)', color: b.totalProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
                       {formatUSD(b.totalProfit)}
                     </td>
                   </tr>
@@ -743,27 +743,27 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
               <tbody>
                 {emotionStats.map((e, idx) => (
                   <tr key={idx}>
-                    <td className="analytics-cat-name" style={{ fontWeight: '600', color: ['Fear', 'FOMO', 'Revenge', 'Greed'].includes(e.emotion) ? 'var(--loss)' : undefined }}>
+                    <td className="analytics-cat-name" style={{ color: ['Fear', 'FOMO', 'Revenge', 'Greed'].includes(e.emotion) ? 'var(--loss)' : undefined }}>
                       {e.emotion}
                     </td>
-                    <td style={{ fontWeight: '600' }}>{e.count}</td>
+                    <td>{e.count}</td>
                     <td>
                       <div className="analytics-winrate-cell">
                         <div className="winrate-bar-track" style={{ width: '50px', height: '6px', background: 'rgba(255,255,255,0.08)', borderRadius: '4px', overflow: 'hidden' }}>
                           <div style={{ height: '100%', width: `${e.winRate}%`, background: e.winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}></div>
                         </div>
-                        <span style={{ color: e.winRate >= 50 ? 'var(--profit)' : 'var(--loss)', fontWeight: '700' }}>
+                        <span style={{ color: e.winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}>
                           {e.winRate.toFixed(1)}%
                         </span>
                       </div>
                     </td>
-                    <td style={{ fontWeight: '700', fontFamily: 'var(--font-mono)' }}>
+                    <td style={{ fontFamily: 'var(--font-mono)' }}>
                       {e.avgPips >= 0 ? '+' : ''}{e.avgPips}
                     </td>
-                    <td style={{ fontWeight: '700', fontFamily: 'var(--font-mono)', color: e.avgProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
+                    <td style={{ fontFamily: 'var(--font-mono)', color: e.avgProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
                       {formatUSD(e.avgProfit)}
                     </td>
-                    <td style={{ fontWeight: '800', fontFamily: 'var(--font-mono)', color: e.totalProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
+                    <td style={{ fontWeight: '500', fontFamily: 'var(--font-mono)', color: e.totalProfit >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
                       {formatUSD(e.totalProfit)}
                     </td>
                   </tr>
@@ -823,25 +823,25 @@ export const AnalyticsView = ({ breakdowns, trades = [] }) => {
                 ) : (
                   mistakeStats.map((m, idx) => (
                     <tr key={idx}>
-                      <td style={{ fontWeight: '700', color: 'var(--loss)' }}>{m.mistake}</td>
-                      <td style={{ fontWeight: '600' }}>{m.count}</td>
+                      <td style={{ color: 'var(--loss)' }}>{m.mistake}</td>
+                      <td>{m.count}</td>
                       <td>
                         <div className="analytics-winrate-cell">
                           <div className="winrate-bar-track" style={{ width: '50px', height: '6px', background: 'rgba(255,255,255,0.08)', borderRadius: '4px', overflow: 'hidden' }}>
                             <div style={{ height: '100%', width: `${m.winRate}%`, background: m.winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}></div>
                           </div>
-                          <span style={{ color: m.winRate >= 50 ? 'var(--profit)' : 'var(--loss)', fontWeight: '700' }}>
+                          <span style={{ color: m.winRate >= 50 ? 'var(--profit)' : 'var(--loss)' }}>
                             {m.winRate.toFixed(1)}%
                           </span>
                         </div>
                       </td>
-                      <td style={{ fontWeight: '700', fontFamily: 'var(--font-mono)' }}>
+                      <td style={{ fontFamily: 'var(--font-mono)' }}>
                         {m.avgPips >= 0 ? '+' : ''}{m.avgPips}
                       </td>
-                      <td style={{ fontWeight: '700', fontFamily: 'var(--font-mono)', color: m.avgProfit <= 0 ? 'var(--loss)' : 'var(--profit)' }}>
+                      <td style={{ fontFamily: 'var(--font-mono)', color: m.avgProfit <= 0 ? 'var(--loss)' : 'var(--profit)' }}>
                         {formatUSD(m.avgProfit)}
                       </td>
-                      <td style={{ fontWeight: '800', fontFamily: 'var(--font-mono)', color: m.totalProfit <= 0 ? 'var(--loss)' : 'var(--profit)' }}>
+                      <td style={{ fontWeight: '500', fontFamily: 'var(--font-mono)', color: m.totalProfit <= 0 ? 'var(--loss)' : 'var(--profit)' }}>
                         {formatUSD(m.totalProfit)}
                       </td>
                     </tr>

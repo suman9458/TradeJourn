@@ -177,6 +177,23 @@ export const getLocalCurrentTimeString = (nowDate = new Date()) => {
   return `${hh}:${mm}`;
 };
 
+const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export const formatShortDayDate = (nowDate = new Date()) => {
+  const dt = nowDate instanceof Date ? nowDate : new Date(nowDate);
+  if (Number.isNaN(dt.getTime())) return '';
+  return `${SHORT_WEEKDAYS[dt.getDay()]}, ${SHORT_MONTHS[dt.getMonth()]} ${dt.getDate()}`;
+};
+
+export const getTimeOfDayGreeting = (nowDate = new Date()) => {
+  const dt = nowDate instanceof Date ? nowDate : new Date(nowDate);
+  const hour = Number.isNaN(dt.getTime()) ? new Date().getHours() : dt.getHours();
+  if (hour < 12) return 'Good Morning';
+  if (hour < 17) return 'Good Afternoon';
+  return 'Good Evening';
+};
+
 export const getCalendarWeekStartDate = (todayStr = getLocalTodayDateString()) => {
   if (!isValidCalendarDate(todayStr)) return getLocalTodayDateString();
   const [y, m, d] = todayStr.split('-').map(Number);
@@ -190,6 +207,114 @@ export const getCalendarWeekStartDate = (todayStr = getLocalTodayDateString()) =
 export const getCalendarMonthStartDate = (todayStr = getLocalTodayDateString()) => {
   if (!isValidCalendarDate(todayStr)) return `${getLocalTodayDateString().slice(0, 7)}-01`;
   return `${todayStr.slice(0, 7)}-01`;
+};
+
+export const buildCalendarWeekRows = (calendarDays = []) => {
+  if (!Array.isArray(calendarDays) || calendarDays.length === 0) return [];
+  const rows = [];
+  for (let i = 0; i < calendarDays.length; i += 7) {
+    const days = calendarDays.slice(i, i + 7);
+    const tradesCount = days.reduce((sum, d) => sum + Number(d?.tradesCount || 0), 0);
+    const profitUSD = Number(
+      days.reduce((sum, d) => sum + Number(d?.profitUSD || 0), 0).toFixed(2)
+    );
+    const pips = Number(
+      days.reduce((sum, d) => sum + Number(d?.pipsNum ?? (Number.isFinite(Number(d?.pips)) ? Number(d.pips) : 0)), 0).toFixed(1)
+    );
+
+    let status = 'none';
+    if (tradesCount > 0) {
+      if (profitUSD > 0 || (profitUSD === 0 && pips > 0)) status = 'win';
+      else if (profitUSD < 0 || (profitUSD === 0 && pips < 0)) status = 'loss';
+      else status = 'be';
+    }
+
+    rows.push({
+      weekIndex: Math.floor(i / 7) + 1,
+      days,
+      tradesCount,
+      profitUSD,
+      pips,
+      status
+    });
+  }
+  return rows;
+};
+
+export const summarizeCalendarMonth = (calendarDays = []) => {
+  if (!Array.isArray(calendarDays) || calendarDays.length === 0) {
+    return {
+      winDays: 0,
+      lossDays: 0,
+      beDays: 0,
+      totalActive: 0,
+      dayWinRate: 0,
+      monthlyProfitUSD: 0,
+      monthlyPips: 0,
+      monthlyTradesCount: 0,
+      monthlyStatus: 'none'
+    };
+  }
+
+  const monthDays = calendarDays.filter((d) => d && !d.isOtherMonth);
+  const activeDays = monthDays.filter((d) => Number(d.tradesCount || 0) > 0);
+
+  let winDays = 0;
+  let lossDays = 0;
+  let beDays = 0;
+  for (const d of activeDays) {
+    if (d.dayResult === 'win') winDays += 1;
+    else if (d.dayResult === 'loss') lossDays += 1;
+    else if (d.dayResult === 'be') beDays += 1;
+  }
+
+  const totalActive = activeDays.length;
+  const dayWinRate = totalActive > 0 ? Number(((winDays / totalActive) * 100).toFixed(1)) : 0;
+  const monthlyProfitUSD = Number(
+    monthDays.reduce((sum, d) => sum + Number(d.profitUSD || 0), 0).toFixed(2)
+  );
+  const monthlyPips = Number(
+    monthDays.reduce((sum, d) => sum + Number(d.pipsNum ?? 0), 0).toFixed(1)
+  );
+  const monthlyTradesCount = monthDays.reduce((sum, d) => sum + Number(d.tradesCount || 0), 0);
+
+  let monthlyStatus = 'none';
+  if (monthlyTradesCount > 0) {
+    if (monthlyProfitUSD > 0 || (monthlyProfitUSD === 0 && monthlyPips > 0)) monthlyStatus = 'win';
+    else if (monthlyProfitUSD < 0 || (monthlyProfitUSD === 0 && monthlyPips < 0)) monthlyStatus = 'loss';
+    else monthlyStatus = 'be';
+  }
+
+  return {
+    winDays,
+    lossDays,
+    beDays,
+    totalActive,
+    dayWinRate,
+    monthlyProfitUSD,
+    monthlyPips,
+    monthlyTradesCount,
+    monthlyStatus
+  };
+};
+
+export const readStoredOption = (key, allowedValues = [], fallback = '') => {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return fallback;
+    const raw = window.localStorage.getItem(key);
+    return Array.isArray(allowedValues) && allowedValues.includes(raw) ? raw : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+export const writeStoredOption = (key, value) => {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(key, String(value));
+  } catch {
+    // Ignore storage access errors in restricted contexts
+  }
 };
 
 export const INSTRUMENT_OPTIONS = [

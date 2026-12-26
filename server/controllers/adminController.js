@@ -33,15 +33,13 @@ const getAllUsers = async (req, res, next) => {
     ]);
     const tradeStatsMap = new Map(tradeAgg.map(t => [t._id ? t._id.toString() : '', t]));
 
-    // 2. Auxiliary counts: Goals, Playbooks, Feedbacks, MT5 Accounts
-    const [goalCounts, playbookCounts, feedbackCounts, mt5Counts] = await Promise.all([
-      Goal.aggregate([{ $group: { _id: '$userId', count: { $sum: 1 } } }]),
+    // 2. Auxiliary counts: Playbooks, Feedbacks, MT5 Accounts
+    const [playbookCounts, feedbackCounts, mt5Counts] = await Promise.all([
       Playbook.aggregate([{ $group: { _id: '$userId', count: { $sum: 1 } } }]),
       Feedback.aggregate([{ $group: { _id: '$userId', count: { $sum: 1 } } }]),
       MT5Account.aggregate([{ $group: { _id: '$userId', count: { $sum: 1 } } }])
     ]);
 
-    const goalMap = new Map(goalCounts.map(g => [g._id ? g._id.toString() : '', g.count]));
     const playbookMap = new Map(playbookCounts.map(p => [p._id ? p._id.toString() : '', p.count]));
     const feedbackMap = new Map(feedbackCounts.map(f => [f._id ? f._id.toString() : '', f.count]));
     const mt5Map = new Map(mt5Counts.map(m => [m._id ? m._id.toString() : '', m.count]));
@@ -81,7 +79,6 @@ const getAllUsers = async (req, res, next) => {
         totalPnL: Math.round(tStats.totalPnL * 100) / 100,
         totalPips: Math.round(tStats.totalPips * 10) / 10,
         lastTradeDate: tStats.lastTradeDate,
-        goalsCount: goalMap.get(uIdStr) || 0,
         playbookCount: playbookMap.get(uIdStr) || 0,
         feedbackCount: feedbackMap.get(uIdStr) || 0,
         mt5Connected: (mt5Map.get(uIdStr) || 0) > 0,
@@ -210,9 +207,8 @@ const getUserDeepDetails = async (req, res, next) => {
       ? Math.round((lt.wins / lt.totalTrades) * 100)
       : 0;
 
-    // 5. Fetch Auxiliaries: Goals, Playbook, MT5 Accounts, Feedbacks
-    const [goal, playbook, mt5Accounts, feedbacks] = await Promise.all([
-      Goal.findOne({ userId: id }).lean(),
+    // 5. Fetch Auxiliaries: Playbook, MT5 Accounts, Feedbacks
+    const [playbook, mt5Accounts, feedbacks] = await Promise.all([
       Playbook.findOne({ userId: id }).lean(),
       MT5Account.find({ userId: id }).select('-password -investorPassword').lean(),
       Feedback.find({ userId: id }).sort({ createdAt: -1 }).limit(10).lean()
@@ -261,7 +257,6 @@ const getUserDeepDetails = async (req, res, next) => {
         }))
       },
       recentTrades,
-      goal: goal || null,
       playbook: playbook || null,
       mt5Accounts: mt5Accounts || [],
       feedbacks: feedbacks || []

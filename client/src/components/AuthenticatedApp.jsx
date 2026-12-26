@@ -1,16 +1,15 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { AlertTriangle, Bell, RefreshCw, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { useCurrency } from '../context/CurrencyContext';
 import { useToast } from '../context/ToastContext';
 import { Sidebar } from './Sidebar';
 import { Navbar } from './Navbar';
 import { ModernPipsDashboard } from './ModernPipsDashboard';
+import { CalendarView } from './CalendarView';
 import { EquityChart } from './EquityChart';
 import { AnalyticsView } from './AnalyticsView';
 import { AICoachView } from './AICoachView';
 import { ReviewsView } from './ReviewsView';
-import { GoalsView } from './GoalsView';
 import { TradesTableView } from './TradesTableView';
 import { MT5IntegrationView } from './MT5IntegrationView';
 import { QuickAddTradeModal } from './QuickAddTradeModal';
@@ -27,13 +26,6 @@ import { api } from '../services/api';
 import { exportTradeHistoryPDF } from '../utils/exportPDF';
 import { getLocalTodayDateString } from '../utils/tradeClassification';
 import {
-  isDemoAccount,
-  loadCachedPropGoal,
-  saveCachedPropGoal,
-  evaluatePropChallengeState,
-  maybeNotifyPropChallengeCompleted
-} from '../utils/propChallenge';
-import {
   getReminderScopeKey,
   loadReminderSettings,
   isDeviceNotificationsSupported,
@@ -45,16 +37,16 @@ import {
   dismissNotificationPrompt
 } from '../utils/reminderHelper';
 
-const VALID_TABS = ['overview', 'charts', 'analytics', 'ai-coach', 'reviews', 'goals', 'database', 'mt5', 'feedback-responses', 'user-details'];
+const VALID_TABS = ['overview', 'calendar', 'charts', 'analytics', 'ai-coach', 'reviews', 'database', 'mt5', 'feedback-responses', 'user-details'];
 
 const TAB_TITLES = {
   overview: 'TradeJourn - Dashboard',
-  charts: 'TradeJourn - Pips & Profit Trajectory',
+  calendar: 'TradeJourn - Calendar',
+  charts: 'TradeJourn - Trajectory',
   analytics: 'TradeJourn - Deep Analytics',
-  'ai-coach': 'TradeJourn - AI Trading Coach',
+  'ai-coach': 'TradeJourn - Ai Coach',
   reviews: 'TradeJourn - Performance Reviews',
-  goals: 'TradeJourn - Prop Goals & Milestones',
-  database: 'TradeJourn - Database Ledger',
+  database: 'TradeJourn - Trades',
   mt5: 'TradeJourn - MT5 Integration',
   'feedback-responses': 'TradeJourn - Feedback Responses',
   'user-details': 'TradeJourn - User Details'
@@ -86,7 +78,6 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
 
   // Data state
   const { showToast, isOnline } = useToast();
-  const { format: formatCurrency } = useCurrency();
   const [stats, setStats] = useState(null);
   const [breakdowns, setBreakdowns] = useState(null);
   const [earlyExits, setEarlyExits] = useState(null);
@@ -224,8 +215,6 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
     const onSwMessage = (event) => {
       if (event?.data?.type === 'OPEN_ADD_TRADE') {
         setIsAddTradeOpen(true);
-      } else if (event?.data?.type === 'OPEN_GOALS') {
-        handleTabChange('goals');
       }
     };
     const swContainer = navigator?.serviceWorker;
@@ -236,13 +225,8 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
     let capListenerPromise = null;
     const localNotifs = window.Capacitor?.Plugins?.LocalNotifications;
     if (localNotifs && typeof localNotifs.addListener === 'function') {
-      capListenerPromise = localNotifs.addListener('localNotificationActionPerformed', (actionEvent) => {
-        const extra = actionEvent?.notification?.extra;
-        if (extra?.action === 'open-goals') {
-          handleTabChange('goals');
-        } else {
-          setIsAddTradeOpen(true);
-        }
+      capListenerPromise = localNotifs.addListener('localNotificationActionPerformed', () => {
+        setIsAddTradeOpen(true);
       });
     }
 
@@ -327,42 +311,6 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
         setRecentTrades(Array.isArray(recentRes.value.trades) ? recentRes.value.trades : []);
         successCount += 1;
       }
-
-      // Background Prop Firm Challenge evaluation so challenge completion notifies from any tab
-      const loadedRecentTrades = recentRes.status === 'fulfilled' && recentRes.value?.success
-        ? (Array.isArray(recentRes.value.trades) ? recentRes.value.trades : [])
-        : recentTrades;
-      const cachedDemoGoal = isDemoAccount(user) ? loadCachedPropGoal(user) : null;
-      const goalQuery = isDemoAccount(user) && cachedDemoGoal
-        ? {
-            todayDate,
-            previewActive: cachedDemoGoal.isChallengeActive ? 'true' : 'false',
-            previewStartedAt: cachedDemoGoal.challengeStartedAt || 'null'
-          }
-        : { todayDate };
-
-      api.getGoals(goalQuery).then((goalRes) => {
-        if (seq !== fetchSeqRef.current || !localStorage.getItem('tradejourn_token')) return;
-        if (!goalRes?.success || !goalRes.goal) return;
-        const effectiveGoal = isDemoAccount(user) && cachedDemoGoal ? cachedDemoGoal : goalRes.goal;
-        if (!isDemoAccount(user)) {
-          saveCachedPropGoal(user, goalRes.goal);
-        }
-        const challengeMetrics = evaluatePropChallengeState(
-          effectiveGoal,
-          goalRes.challengeSummary,
-          loadedRecentTrades
-        );
-        if (challengeMetrics.isChallengeActive && challengeMetrics.isPassed && !challengeMetrics.isFailed) {
-          maybeNotifyPropChallengeCompleted({
-            user,
-            metrics: challengeMetrics,
-            formatCurrency,
-            showToast,
-            onOpenGoals: () => handleTabChange('goals')
-          });
-        }
-      }).catch(() => {});
 
       if (successCount === results.length) {
         setDashboardError(null);
@@ -644,6 +592,15 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
             />
           )}
 
+          {activeTab === 'calendar' && (
+            <CalendarView
+              stats={stats}
+              trades={recentTrades}
+              recentTrades={recentTrades}
+              breakdowns={breakdowns}
+            />
+          )}
+
           {activeTab === 'charts' && (
             <EquityChart curve={equityCurve} />
           )}
@@ -660,17 +617,13 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
             <ReviewsView reviews={reviews} trades={recentTrades} />
           )}
 
-          {activeTab === 'goals' && (
-            <GoalsView stats={stats} trades={recentTrades} onNavigateTab={handleTabChange} />
-          )}
-
           {activeTab === 'database' && (
             <div className="poppins-page">
               <TradesTableView
                 initialTrades={recentTrades}
                 onTradeDeleted={handleRefresh}
                 onTradeUpdated={handleRefresh}
-                title="Database Views & Complete Trade Ledger"
+                title="Trades"
               />
             </div>
           )}

@@ -272,9 +272,9 @@ const createAttemptFetch = async (url, config, timeoutMs, externalSignal) => {
 
   const timer = timeoutMs > 0
     ? setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, timeoutMs)
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs)
     : null;
 
   try {
@@ -556,24 +556,9 @@ export const api = {
     return request(`/reviews${qs ? `?${qs}` : ''}`, reqOpts);
   },
 
-  // Playbook & Goals
+  // Playbook
   getPlaybook: (options = {}) => request('/playbook', options),
   updatePlaybook: (data) => request('/playbook', { method: 'PUT', body: JSON.stringify(data) }),
-  getGoals: (params = {}, options = {}) => {
-    const isReqOpts = params && ('signal' in params || 'timeoutMs' in params || 'retry' in params);
-    const queryParams = isReqOpts ? {} : (params || {});
-    const reqOpts = isReqOpts ? params : options;
-    const qs = new URLSearchParams(
-      Object.entries(queryParams).filter(([, v]) => v !== undefined && v !== null && v !== '')
-    ).toString();
-    return request(`/goals${qs ? `?${qs}` : ''}`, reqOpts);
-  },
-  updateGoals: (data, params = {}) => {
-    const qs = new URLSearchParams(
-      Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== null && v !== '')
-    ).toString();
-    return request(`/goals${qs ? `?${qs}` : ''}`, { method: 'PUT', body: JSON.stringify(data) });
-  },
 
   // AI Coach
   getRuleBasedCoach: (options = {}) => request('/ai/coach', options),

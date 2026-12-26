@@ -22,7 +22,6 @@ const tradeRoutes = require('./routes/tradeRoutes');
 const analyticsRoutes = require('./routes/analyticsRoutes');
 const reviewRoutes = require('./routes/reviewRoutes');
 const playbookRoutes = require('./routes/playbookRoutes');
-const goalRoutes = require('./routes/goalRoutes');
 const aiRoutes = require('./routes/aiRoutes');
 const mt5Routes = require('./routes/mt5Routes');
 const uploadRoutes = require('./routes/uploadRoutes');
@@ -184,7 +183,6 @@ app.use('/api/trades', tradeRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/reviews', reviewRoutes);
 app.use('/api/playbook', playbookRoutes);
-app.use('/api/goals', goalRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/mt5', mt5Routes);
 app.use('/api/upload', uploadRoutes);
@@ -254,7 +252,7 @@ const startServer = async () => {
         res.writeHead(302, { Location: `http://localhost:5173${req.url || '/'}` });
         res.end();
       });
-      redirectServer.on('error', () => {});
+      redirectServer.on('error', () => { });
       redirectServer.listen(5174, '127.0.0.1');
     }
   } catch (err) {

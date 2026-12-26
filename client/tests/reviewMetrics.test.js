@@ -14,9 +14,16 @@ import {
   isCanonicalTradeIdentifier,
   hasNonCanonicalTradeIdentifiers,
   compareTradesChronologicalAsc,
-  compareTradesChronologicalDesc
+  compareTradesChronologicalDesc,
+  formatShortDayDate,
+  getTimeOfDayGreeting,
+  buildCalendarWeekRows,
+  summarizeCalendarMonth,
+  readStoredOption,
+  writeStoredOption
 } from '../src/utils/tradeClassification.js';
 import { createSmoothPathD } from '../src/utils/smoothPath.js';
+import { computeCountUpValue } from '../src/utils/countUp.js';
 
 describe('reviewMetrics quantitative formulas', () => {
   it('handles empty audit list cleanly without NaN or false alerts', () => {
@@ -264,5 +271,118 @@ describe('reviewMetrics quantitative formulas', () => {
     ];
     assert.deepEqual([...unsorted].sort(compareTradesChronologicalAsc).map((t) => t._id), ['a', 'c', 'b']);
     assert.deepEqual([...unsorted].sort(compareTradesChronologicalDesc).map((t) => t._id), ['b', 'c', 'a']);
+  });
+
+  it('computes fast eased KPI count-up frames accurately from 0 to target without -0 jitter', () => {
+    assert.equal(computeCountUpValue(0, 1000, 0, 0), 0);
+    const mid = computeCountUpValue(0, 1000, 0.5, 0);
+    assert.ok(mid > 500 && mid < 1000, `Expected cubic ease-out midpoint > 500, got ${mid}`);
+    assert.equal(computeCountUpValue(0, 1000, 1, 0), 1000);
+    assert.equal(computeCountUpValue(0, 55.4, 1, 1), 55.4);
+    assert.equal(Object.is(computeCountUpValue(0, -100, 0.0001, 0), -0), false);
+    assert.equal(computeCountUpValue(0, -100, 1, 0), -100);
+  });
+
+  it('formats short weekday and month-day string cleanly', () => {
+    assert.equal(formatShortDayDate(new Date(2026, 11, 26)), 'Sat, Dec 26');
+    assert.equal(formatShortDayDate(new Date(2026, 11, 27)), 'Sun, Dec 27');
+    assert.equal(formatShortDayDate(new Date(2027, 0, 27)), 'Wed, Jan 27');
+  });
+
+  it('returns time-synchronized morning, afternoon, and evening greetings', () => {
+    assert.equal(getTimeOfDayGreeting(new Date(2026, 11, 27, 1, 40)), 'Good Morning');
+    assert.equal(getTimeOfDayGreeting(new Date(2026, 11, 27, 11, 59)), 'Good Morning');
+    assert.equal(getTimeOfDayGreeting(new Date(2026, 11, 27, 12, 0)), 'Good Afternoon');
+    assert.equal(getTimeOfDayGreeting(new Date(2026, 11, 27, 16, 59)), 'Good Afternoon');
+    assert.equal(getTimeOfDayGreeting(new Date(2026, 11, 27, 17, 0)), 'Good Evening');
+    assert.equal(getTimeOfDayGreeting(new Date(2026, 11, 27, 23, 30)), 'Good Evening');
+  });
+
+  it('aggregates weekly P&L rows from calendar grid days accurately', () => {
+    const sampleDays = [
+      // Week 1: +250 + 650 + 750 - 300 + 600 = +1950 (5 trades across 5 days)
+      { profitUSD: 250, pipsNum: 25, tradesCount: 1 },
+      { profitUSD: 650, pipsNum: 65, tradesCount: 1 },
+      { profitUSD: 750, pipsNum: 75, tradesCount: 2 },
+      { profitUSD: -300, pipsNum: -30, tradesCount: 1 },
+      { profitUSD: 600, pipsNum: 60, tradesCount: 1 },
+      { profitUSD: 0, pipsNum: 0, tradesCount: 0 },
+      { profitUSD: 0, pipsNum: 0, tradesCount: 0 },
+      // Week 2: net losing week (-150)
+      { profitUSD: -150, pipsNum: -15, tradesCount: 2 },
+      { profitUSD: 0, pipsNum: 0, tradesCount: 0 },
+      { profitUSD: 0, pipsNum: 0, tradesCount: 0 },
+      { profitUSD: 0, pipsNum: 0, tradesCount: 0 },
+      { profitUSD: 0, pipsNum: 0, tradesCount: 0 },
+      { profitUSD: 0, pipsNum: 0, tradesCount: 0 },
+      { profitUSD: 0, pipsNum: 0, tradesCount: 0 },
+      // Week 3: empty week
+      { profitUSD: 0, pipsNum: 0, tradesCount: 0 },
+      { profitUSD: 0, pipsNum: 0, tradesCount: 0 },
+      { profitUSD: 0, pipsNum: 0, tradesCount: 0 },
+      { profitUSD: 0, pipsNum: 0, tradesCount: 0 },
+      { profitUSD: 0, pipsNum: 0, tradesCount: 0 },
+      { profitUSD: 0, pipsNum: 0, tradesCount: 0 },
+      { profitUSD: 0, pipsNum: 0, tradesCount: 0 }
+    ];
+
+    const rows = buildCalendarWeekRows(sampleDays);
+    assert.equal(rows.length, 3);
+    assert.equal(rows[0].weekIndex, 1);
+    assert.equal(rows[0].profitUSD, 1950);
+    assert.equal(rows[0].tradesCount, 6);
+    assert.equal(rows[0].status, 'win');
+
+    assert.equal(rows[1].weekIndex, 2);
+    assert.equal(rows[1].profitUSD, -150);
+    assert.equal(rows[1].status, 'loss');
+
+    assert.equal(rows[2].weekIndex, 3);
+    assert.equal(rows[2].profitUSD, 0);
+    assert.equal(rows[2].tradesCount, 0);
+    assert.equal(rows[2].status, 'none');
+  });
+
+  it('summarizes monthly calendar metrics excluding out-of-month padding days', () => {
+    const sampleMonthCells = [
+      // Padding Nov 30 day (+250) MUST be excluded from December Monthly P&L & day counts
+      { isOtherMonth: true, dayResult: 'win', profitUSD: 250, pipsNum: 25, tradesCount: 1 },
+      { isOtherMonth: false, dayResult: 'win', profitUSD: 650, pipsNum: 65, tradesCount: 2 },
+      { isOtherMonth: false, dayResult: 'win', profitUSD: 750, pipsNum: 75, tradesCount: 2 },
+      { isOtherMonth: false, dayResult: 'loss', profitUSD: -300, pipsNum: -30, tradesCount: 1 },
+      { isOtherMonth: false, dayResult: 'be', profitUSD: 0, pipsNum: 0, tradesCount: 1 },
+      { isOtherMonth: false, dayResult: 'none', profitUSD: 0, pipsNum: 0, tradesCount: 0 }
+    ];
+
+    const summary = summarizeCalendarMonth(sampleMonthCells);
+    assert.equal(summary.winDays, 2);
+    assert.equal(summary.lossDays, 1);
+    assert.equal(summary.beDays, 1);
+    assert.equal(summary.totalActive, 4);
+    assert.equal(summary.dayWinRate, 50);
+    assert.equal(summary.monthlyProfitUSD, 1100);
+    assert.equal(summary.monthlyPips, 110);
+    assert.equal(summary.monthlyTradesCount, 6);
+    assert.equal(summary.monthlyStatus, 'win');
+  });
+
+  it('persists and validates timeframe selections safely across mounts', () => {
+    const store = new Map();
+    const origWindow = globalThis.window;
+    globalThis.window = {
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => { store.set(k, v); }
+      }
+    };
+    try {
+      assert.equal(readStoredOption('tf_key', ['1D', '7D', 'ALL'], 'ALL'), 'ALL');
+      writeStoredOption('tf_key', '7D');
+      assert.equal(readStoredOption('tf_key', ['1D', '7D', 'ALL'], 'ALL'), '7D');
+      writeStoredOption('tf_key', 'INVALID');
+      assert.equal(readStoredOption('tf_key', ['1D', '7D', 'ALL'], 'ALL'), 'ALL');
+    } finally {
+      globalThis.window = origWindow;
+    }
   });
 });

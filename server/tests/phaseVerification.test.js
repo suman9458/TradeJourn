@@ -8,13 +8,10 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 
 const User = require('../models/User');
 const Trade = require('../models/Trade');
-const Goal = require('../models/Goal');
 const tradeRoutes = require('../routes/tradeRoutes');
 const analyticsRoutes = require('../routes/analyticsRoutes');
 const reviewRoutes = require('../routes/reviewRoutes');
-const goalRoutes = require('../routes/goalRoutes');
 const { attachRequestId, notFoundHandler, errorHandler } = require('../middleware/errorHandler');
-const { updateGoalSchema } = require('../validators/goalValidators');
 const { isValidCalendarDate, isValidTimeHHmm, normalizeTradeResult } = require('../utils/tradeClassification');
 const migration002 = require('../migrations/002_trade_schema_and_indexes');
 
@@ -25,7 +22,6 @@ function buildTestApp() {
   app.use('/api/trades', tradeRoutes);
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/reviews', reviewRoutes);
-  app.use('/api/goals', goalRoutes);
   app.use('/api', notFoundHandler);
   app.use(errorHandler);
   return app;
@@ -111,7 +107,7 @@ describe('Phase 1-11 Full Verification: Direction, Classification, >1k Scale, Da
     mongoServer = await MongoMemoryServer.create();
     const uri = mongoServer.getUri();
     await mongoose.connect(uri);
-    await Promise.all([Trade.syncIndexes(), Goal.syncIndexes()]);
+    await Promise.all([Trade.syncIndexes(), User.syncIndexes()]);
 
     userA = await User.create({
       name: 'Trader Alpha',
@@ -149,10 +145,7 @@ describe('Phase 1-11 Full Verification: Direction, Classification, >1k Scale, Da
   });
 
   beforeEach(async () => {
-    await Promise.all([
-      Trade.deleteMany({}),
-      Goal.deleteMany({})
-    ]);
+    await Trade.deleteMany({});
   });
 
   it('1 & 2. Persists BUY->SELL and SELL->BUY updates in MongoDB while preserving independent market bias', async () => {
@@ -361,22 +354,6 @@ describe('Phase 1-11 Full Verification: Direction, Classification, >1k Scale, Da
     assert.equal(kpi10k.data.stats.breakEvenTrades, 1999);
     assert.ok(Object.keys(cal10k.data.days).length > 0);
 
-    // Prop Goals challengeSummary accurately evaluates across ALL 10,000 trades without 1,000 cap
-    await jsonRequest(baseUrl, 'PUT', '/api/goals', tokenA, {
-      isChallengeActive: true,
-      challengeStartedAt: '2025-01-01T00:00:00.000Z',
-      accountSize: 100000,
-      profitTarget: 10000,
-      maxLoss: 10000,
-      maxDailyLoss: 5000,
-      hasConsistencyRule: true,
-      consistencyPct: 50,
-      minTradingDays: 5
-    });
-    const goal10k = await jsonRequest(baseUrl, 'GET', '/api/goals?todayDate=2026-06-15', tokenA);
-    assert.equal(goal10k.status, 200);
-    assert.equal(goal10k.data.challengeSummary.challengeTradesCount, 10000);
-
     console.log(`[Benchmark] 10,000 trades KPI + Ledger + Calendar parallel latency: ${elapsed10k}ms`);
   });
 
@@ -544,7 +521,7 @@ describe('Phase 1-11 Full Verification: Direction, Classification, >1k Scale, Da
     assert.equal(await Trade.countDocuments({ userId: userA._id }), 2);
   });
 
-  it('15 & 16 & Schema/Migration: Enforces user isolation, strict schema validation, dry-run migration safety & prop goals parity', async () => {
+  it('15 & 16 & Schema/Migration: Enforces user isolation, strict schema validation & dry-run migration safety', async () => {
     const aRes = await jsonRequest(baseUrl, 'POST', '/api/trades', tokenA, {
       tradeName: 'User A Confidential',
       date: '2026-07-01',
@@ -559,17 +536,6 @@ describe('Phase 1-11 Full Verification: Direction, Classification, >1k Scale, Da
     assert.equal(aRes.status, 201);
     const dbDoc = await Trade.findById(aRes.data.trade._id).lean();
     assert.equal(dbDoc.unknownSmuggledField, undefined);
-
-    // Goal validator accepts Challenge fields cleanly and rejects garbage unknown keys via strip
-    const parsedGoal = updateGoalSchema.parse({
-      isChallengeActive: true,
-      accountSize: 25000,
-      profitTarget: 1500,
-      bogusField: 'drop-me'
-    });
-    assert.equal(parsedGoal.isChallengeActive, true);
-    assert.equal(parsedGoal.accountSize, 25000);
-    assert.equal(parsedGoal.bogusField, undefined);
 
     // User B cannot see User A's trade, KPIs, duplicates, or export
     const [bList, bKpi, bDup, bPut] = await Promise.all([

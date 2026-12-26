@@ -22,7 +22,7 @@
     {
       "path": "/features",
       "title": "Trading Journal Software Features | TradeJourn",
-      "description": "Explore TradeJourn features including manual trade logging, automated MT5 sync, performance analytics, psychology tracking, prop firm goals, calendar heatmaps, and CSV/PDF reports.",
+      "description": "Explore TradeJourn features including manual trade logging, automated MT5 sync, performance analytics, psychology tracking, calendar heatmaps, and CSV/PDF reports.",
       "h1": "Purpose-Built Tools to Audit Every Trade and Habit",
       "section": "features",
       "ogType": "website",
@@ -37,7 +37,7 @@
     {
       "path": "/trading-journal",
       "title": "Online & Forex Trading Journal for Disciplined Execution | TradeJourn",
-      "description": "Maintain a structured digital trading journal for Forex, crypto, stocks, indices, commodities, and prop firm challenges with chart screenshots, mistake tags, and R-multiple tracking.",
+      "description": "Maintain a structured digital trading journal for Forex, crypto, stocks, indices, and commodities with chart screenshots, mistake tags, and R-multiple tracking.",
       "h1": "A Digital Trading Journal Built for Structured Trade Reviews",
       "section": "trading-journal",
       "ogType": "website",
@@ -112,7 +112,7 @@
     {
       "path": "/about",
       "title": "About TradeJourn | Transparent Trading Analytics Architecture",
-      "description": "Learn why TradeJourn was built, the transparent math behind its analytics engine, and how it helps serious Forex, crypto, stock, and prop firm traders audit execution.",
+      "description": "Learn why TradeJourn was built, the transparent math behind its analytics engine, and how it helps serious Forex, crypto, stock, and index traders audit execution.",
       "h1": "Built to Turn Execution Data Into Trading Discipline",
       "section": "about",
       "ogType": "website",

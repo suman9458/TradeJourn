@@ -2,6 +2,28 @@ import React, { useState, useEffect } from 'react';
 import { Plus, FileText, RefreshCw, Menu, Clock, Sun, Moon, Settings } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { NotificationBell } from './NotificationBell';
+import { formatShortDayDate, getTimeOfDayGreeting } from '../utils/tradeClassification';
+import { getReminderUserDisplayName } from '../utils/reminderHelper';
+
+const LiveHeaderGreeting = ({ traderName }) => {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const syncNow = () => setNow(new Date());
+    const timer = setInterval(syncNow, 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const greetingText = `${getTimeOfDayGreeting(now)}, ${traderName}`;
+  const dateLabel = formatShortDayDate(now);
+
+  return (
+    <div className="topbar-title">
+      <h2 title={greetingText}>{greetingText}</h2>
+      <p className="topbar-date-subtitle">{dateLabel}</p>
+    </div>
+  );
+};
 
 const LiveClock = () => {
   const [timeStr, setTimeStr] = useState(() => {
@@ -54,9 +76,7 @@ export const Navbar = ({
             </button>
           )}
 
-          <div className="topbar-title">
-            <h2>TradeJourn</h2>
-          </div>
+          <LiveHeaderGreeting traderName={getReminderUserDisplayName(user)} />
         </div>
 
         <div className="topbar-utility-actions">

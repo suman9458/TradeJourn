@@ -35,7 +35,7 @@ const FEATURE_ICONS = {
   'ai-coach': Brain,
   screenshots: Camera,
   psychology: Flame,
-  'risk-prop': ShieldCheck,
+  'risk-drawdown': ShieldCheck,
   reviews: Target,
   calendar: Calendar,
   'strategy-playbook': Layers,
@@ -156,7 +156,7 @@ export const LandingPage = ({ onNavigate, onExploreDemo, demoLoading = false }) 
             <span className="pub-kicker">Core Capabilities</span>
             <h2>Every Tool Verified in Production — No Vaporware</h2>
             <p>
-              From Quick Add Trade logging and MetaTrader 5 synchronization to Prop Firm challenge drawdown rules and formatted PDF reporting.
+              From Quick Add Trade logging and MetaTrader 5 synchronization to drawdown analysis and formatted PDF reporting.
             </p>
           </div>
 
@@ -354,10 +354,10 @@ export const LandingPage = ({ onNavigate, onExploreDemo, demoLoading = false }) 
             {showcaseTab === 'review' && (
               <div className="pub-showcase-split">
                 <div>
-                  <span className="pub-demo-badge">Performance Reviews &amp; Prop Goals</span>
-                  <h3>Automated Weekly Audits &amp; Drawdown Limits</h3>
+                  <span className="pub-demo-badge">Performance Reviews &amp; Audits</span>
+                  <h3>Automated Weekly Audits &amp; Execution Matrix</h3>
                   <p className="pub-showcase-lead">
-                    Switch cleanly between Daily, 7-Day Rolling, 30-Day Macro, and 1-Year performance reviews alongside active Prop Firm Challenge rule monitors.
+                    Switch cleanly between Daily, 7-Day Rolling, 30-Day Macro, and 1-Year performance reviews to inspect both winning habits and costly leaks.
                   </p>
                   <div className="pub-trade-spec-grid">
                     <div><span>Sessions to Avoid</span><strong className="loss">New York (-$20)</strong></div>
@@ -367,12 +367,12 @@ export const LandingPage = ({ onNavigate, onExploreDemo, demoLoading = false }) 
                   </div>
                 </div>
                 <div className="pub-showcase-aside">
-                  <h4>Prop Challenge Guards Built In</h4>
+                  <h4>Execution Guards Built In</h4>
                   <ul className="pub-check-list">
-                    <li><CheckCircle2 size={16} /> <span>Maximum overall drawdown meter</span></li>
-                    <li><CheckCircle2 size={16} /> <span>Daily loss ceiling monitor</span></li>
-                    <li><CheckCircle2 size={16} /> <span>Consistency rule best-day profit share check</span></li>
-                    <li><CheckCircle2 size={16} /> <span>Minimum active trading days counter</span></li>
+                    <li><CheckCircle2 size={16} /> <span>Maximum overall drawdown tracking</span></li>
+                    <li><CheckCircle2 size={16} /> <span>Daily P&amp;L and loss-day heatmap monitor</span></li>
+                    <li><CheckCircle2 size={16} /> <span>Top profitable pair &amp; session attribution</span></li>
+                    <li><CheckCircle2 size={16} /> <span>Discipline score &amp; mistake leakage audit</span></li>
                   </ul>
                 </div>
               </div>

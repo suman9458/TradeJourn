@@ -383,7 +383,7 @@ export const AboutPage = ({ onNavigate }) => (
 
           <h2>Accuracy &amp; Transparency First</h2>
           <p>
-            Every calculation displayed inside TradeJourn—from Win Rate and Profit Factor to R-Multiples and Prop Firm challenge limits—follows strict canonical formulas. Unknown or breakeven outcomes never inflate win totals, demo data is always separated from real user records, and analytics never promise profitable trading returns.
+            Every calculation displayed inside TradeJourn—from Win Rate and Profit Factor to R-Multiples and drawdown exposure—follows strict canonical formulas. Unknown or breakeven outcomes never inflate win totals, demo data is always separated from real user records, and analytics never promise profitable trading returns.
           </p>
 
           <h2>Get in Touch</h2>

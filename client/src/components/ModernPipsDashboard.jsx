@@ -8,6 +8,8 @@ import dashLightSvg from '../assets/dash.svg';
 import dashDarkSvg from '../assets/dash-dark.svg';
 import { TradesTableView } from './TradesTableView';
 import { api } from '../services/api';
+import { useCountUp } from '../utils/countUp';
+import { createSmoothPathD } from '../utils/smoothPath';
 import { compressImageFile, processAndUploadChartImage, getTradeImages, processAndUploadMultipleImages } from '../utils/imageHelper';
 import {
   normalizeTradeResult,
@@ -20,14 +22,15 @@ import {
   getTradePips,
   getTradeR,
   getLocalTodayDateString,
-  compareTradesChronologicalDesc
+  compareTradesChronologicalDesc,
+  readStoredOption,
+  writeStoredOption
 } from '../utils/tradeClassification';
 import {
+  Activity,
   BarChart2,
   TrendingUp,
   Award,
-  Scale,
-  Calendar,
   Layers,
   CheckCircle2,
   XCircle,
@@ -99,6 +102,75 @@ export const ModernPipsDashboard = ({
   const displayName = user?.name || user?.userId || 'Trader';
   const [isFullScreenOpen, setIsFullScreenOpen] = useState(false);
   const [hoveredWinSlice, setHoveredWinSlice] = useState(null); // 'win' | 'loss' | 'be'
+  const [mt5Unrealized, setMt5Unrealized] = useState({
+    loaded: false,
+    connected: false,
+    floatingProfit: 0,
+    openPositionsCount: 0
+  });
+
+  // Live MT5 Integration sync for Unrealized Profit KPI card
+  useEffect(() => {
+    if (!user) {
+      setMt5Unrealized({ loaded: true, connected: false, floatingProfit: 0, openPositionsCount: 0 });
+      return;
+    }
+
+    let isMounted = true;
+    let activeController = null;
+
+    const loadMt5Unrealized = async () => {
+      if (activeController) activeController.abort();
+      activeController = new AbortController();
+      try {
+        const res = await api.getMT5Accounts({ signal: activeController.signal, retry: 0 });
+        if (!isMounted || !res?.success) return;
+        const accounts = Array.isArray(res.accounts) ? res.accounts : [];
+        const connectedAccounts = accounts.filter((a) => a?.status === 'connected');
+        if (connectedAccounts.length === 0) {
+          setMt5Unrealized({
+            loaded: true,
+            connected: false,
+            floatingProfit: 0,
+            openPositionsCount: 0
+          });
+          return;
+        }
+        const floatingProfit = connectedAccounts.reduce(
+          (sum, a) => sum + toSafeNum(a?.liveFloatingProfit !== undefined ? a.liveFloatingProfit : a?.floatingProfit, 0),
+          0
+        );
+        const openPositionsCount = connectedAccounts.reduce(
+          (sum, a) => sum + toSafeNum(a?.openPositionsCount, 0),
+          0
+        );
+        setMt5Unrealized({
+          loaded: true,
+          connected: true,
+          floatingProfit,
+          openPositionsCount
+        });
+      } catch {
+        if (isMounted) {
+          setMt5Unrealized((prev) => (prev.loaded ? prev : {
+            loaded: true,
+            connected: false,
+            floatingProfit: 0,
+            openPositionsCount: 0
+          }));
+        }
+      }
+    };
+
+    loadMt5Unrealized();
+    const timer = setInterval(loadMt5Unrealized, 10000);
+
+    return () => {
+      isMounted = false;
+      clearInterval(timer);
+      if (activeController) activeController.abort();
+    };
+  }, [user, stats?.totalTrades]);
 
   // Close full screen on ESC key and lock body scroll while modal is active
   useEffect(() => {
@@ -141,9 +213,14 @@ export const ModernPipsDashboard = ({
     return Array.from(years).sort().reverse();
   }, [breakdowns, allTrades]);
 
-  const [selectedYear, setSelectedYear] = useState(() => availableYears[0] || getLocalTodayDateString().slice(0, 4));
+  const dashPrefScope = user?._id || user?.id || user?.userId || 'session';
+  const perfPeriodStorageKey = `tradejourn_dash_perf_period_${dashPrefScope}`;
+  const perfYearStorageKey = `tradejourn_dash_perf_year_${dashPrefScope}`;
+
+  const [selectedYear, setSelectedYear] = useState(() => (
+    readStoredOption(perfYearStorageKey, availableYears, availableYears[0] || getLocalTodayDateString().slice(0, 4))
+  ));
   const [yearBreakdowns, setYearBreakdowns] = useState(null);
-  const [calendarApiDays, setCalendarApiDays] = useState(null);
   const [dashboardLightboxImage, setDashboardLightboxImage] = useState(null);
   const [activeDashboardChartTrade, setActiveDashboardChartTrade] = useState(null);
   const [activeDashboardChartImageIndex, setActiveDashboardChartImageIndex] = useState(0);
@@ -259,31 +336,6 @@ export const ModernPipsDashboard = ({
     }
   };
 
-  const [selectedMonth, setSelectedMonth] = useState(() => {
-    const now = new Date();
-    return `${MONTH_NAMES[now.getMonth()]} ${now.getFullYear()}`;
-  });
-
-  // Extract all available months (all 12 calendar months for active years)
-  const availableMonths = useMemo(() => {
-    const monthsSet = new Set();
-    const curYear = getLocalTodayDateString().slice(0, 4);
-    const years = new Set(availableYears && availableYears.length > 0 ? availableYears : [curYear]);
-
-    if (selectedMonth) {
-      const parts = selectedMonth.split(' ');
-      if (parts[1]) years.add(parts[1]);
-    }
-
-    Array.from(years).sort().reverse().forEach(yr => {
-      MONTH_NAMES.forEach(m => {
-        monthsSet.add(`${m} ${yr}`);
-      });
-    });
-
-    return Array.from(monthsSet);
-  }, [availableYears, selectedMonth]);
-
   // Fetch historical year daily breakdown only when switching away from default current year
   useEffect(() => {
     const currentYear = getLocalTodayDateString().slice(0, 4);
@@ -304,57 +356,9 @@ export const ModernPipsDashboard = ({
     ? yearBreakdowns
     : breakdowns;
 
-  // Fetch full-history monthly calendar aggregation whenever active calendar month or trade total changes
-  useEffect(() => {
-    if (!stats && !breakdowns) {
-      setCalendarApiDays(null);
-      return;
-    }
-    const [mName, yStr] = String(selectedMonth || '').split(' ');
-    const mIdx = MONTH_NAMES.indexOf(mName);
-    const yNum = parseInt(yStr, 10) || new Date().getFullYear();
-    const safeM = mIdx >= 0 ? mIdx + 1 : new Date().getMonth() + 1;
-    const monthParam = `${yNum}-${String(safeM).padStart(2, '0')}`;
-
-    const controller = new AbortController();
-    api.getCalendarStats({ month: monthParam }, { signal: controller.signal })
-      .then((res) => {
-        if (res?.success && res.days) setCalendarApiDays(res.days);
-      })
-      .catch(() => {});
-    return () => controller.abort();
-  }, [selectedMonth, stats?.totalTrades, stats?.totalProfit, breakdowns]);
-
-  const handlePrevMonth = () => {
-    const [mName, yStr] = String(selectedMonth || '').split(' ');
-    let mIdx = MONTH_NAMES.indexOf(mName);
-    let y = parseInt(yStr, 10);
-    if (mIdx === -1 || isNaN(y)) return;
-
-    if (mIdx === 0) {
-      mIdx = 11;
-      y -= 1;
-    } else {
-      mIdx -= 1;
-    }
-    setSelectedMonth(`${MONTH_NAMES[mIdx]} ${y}`);
-  };
-
-  const handleNextMonth = () => {
-    const [mName, yStr] = String(selectedMonth || '').split(' ');
-    let mIdx = MONTH_NAMES.indexOf(mName);
-    let y = parseInt(yStr, 10);
-    if (mIdx === -1 || isNaN(y)) return;
-
-    if (mIdx === 11) {
-      mIdx = 0;
-      y += 1;
-    } else {
-      mIdx += 1;
-    }
-    setSelectedMonth(`${MONTH_NAMES[mIdx]} ${y}`);
-  };
-  const [performancePeriod, setPerformancePeriod] = useState('monthly'); // 'daily' | 'weekly' | 'monthly' | 'yearly'
+  const [performancePeriod, setPerformancePeriod] = useState(() => (
+    readStoredOption(perfPeriodStorageKey, ['daily', 'weekly', 'monthly', 'yearly'], 'monthly')
+  )); // 'daily' | 'weekly' | 'monthly' | 'yearly'
   const [hoveredPerfItem, setHoveredPerfItem] = useState(null);
   const [hoveredAsset, setHoveredAsset] = useState(null);
 
@@ -378,35 +382,6 @@ export const ModernPipsDashboard = ({
     ? Math.round(toSafeNum(stats.totalPips))
     : allTrades.reduce((sum, t) => sum + getTradePips(t), 0);
 
-  // Dynamic Risk:Reward Ratio (Avg RR for user)
-  const riskRewardRatio = useMemo(() => {
-    if (stats?.avgRR !== undefined && stats.avgRR !== null && !isNaN(stats.avgRR)) {
-      return `1 : ${Number(stats.avgRR).toFixed(1)}`;
-    }
-    const validTrades = allTrades.filter(t => {
-      const val = Number(t?.rr !== undefined && t?.rr !== null ? t.rr : t?.rResult);
-      return !isNaN(val) && val > 0;
-    });
-
-    if (validTrades.length > 0) {
-      const avgRR = validTrades.reduce((acc, t) => {
-        const val = Number(t.rr !== undefined && t.rr !== null ? t.rr : t.rResult);
-        return acc + val;
-      }, 0) / validTrades.length;
-      return `1 : ${avgRR.toFixed(1)}`;
-    }
-
-    if (winningTrades.length > 0) {
-      const avgWinRR = winningTrades.reduce((acc, t) => acc + (Number(t.rr) || Number(t.rResult) || 1.5), 0) / winningTrades.length;
-      return `1 : ${avgWinRR.toFixed(1)}`;
-    }
-    if (allTrades.length > 0) {
-      const avgRR = allTrades.reduce((acc, t) => acc + (Number(t.rr) || 1.5), 0) / allTrades.length;
-      return `1 : ${avgRR.toFixed(1)}`;
-    }
-    return '1 : 0.0';
-  }, [stats, winningTrades, allTrades]);
-
   // Dynamic Total Net Profit (USD) calculation across all trades
   const totalProfitVal = useMemo(() => {
     if (stats?.totalProfit !== undefined && stats?.totalProfit !== null && !isNaN(Number(stats.totalProfit))) {
@@ -415,6 +390,16 @@ export const ModernPipsDashboard = ({
     if (!allTrades || allTrades.length === 0) return 0;
     return Math.round(allTrades.reduce((sum, t) => sum + getTradeTakeProfitUSD(t), 0));
   }, [stats, allTrades]);
+
+  // 2-second count-up animations on Dashboard open or return from other pages
+  const winRateDecimals = Number.isInteger(winRateVal) ? 0 : 1;
+  const unrealizedDecimals = currency === 'JPY' ? 0 : 2;
+  const animTotalTrades = useCountUp(totalTradesCount, { duration: 2000, decimals: 0 });
+  const animWinRate = useCountUp(winRateVal, { duration: 2000, decimals: winRateDecimals });
+  const animNetProfit = useCountUp(totalProfitVal, { duration: 2000, decimals: 0 });
+  const animUnrealizedProfit = useCountUp(mt5Unrealized.floatingProfit, { duration: 2000, decimals: unrealizedDecimals });
+  const animTotalPips = useCountUp(totalPipsVal, { duration: 2000, decimals: 0 });
+  const revealProgress = useCountUp(totalTradesCount > 0 ? 1 : 0, { duration: 2000, decimals: 4 });
 
   // Dynamic Month-over-Month Comparisons (prefer full-history server momTrends/monthly when available)
   const trends = useMemo(() => {
@@ -427,9 +412,7 @@ export const ModernPipsDashboard = ({
         curPips,
         lastPips,
         curProfit,
-        lastProfit,
-        curAvgRR = 0,
-        lastAvgRR = 0
+        lastProfit
       } = breakdowns.momTrends;
 
       if (curCount === 0 && Array.isArray(breakdowns.monthly) && breakdowns.monthly.length > 0) {
@@ -493,14 +476,6 @@ export const ModernPipsDashboard = ({
         profitTrendUp = curProfit >= 0;
       }
 
-      let rrTrend = '+0.0%';
-      let rrTrendUp = true;
-      if (lastAvgRR > 0 && curAvgRR > 0) {
-        const diff = ((curAvgRR - lastAvgRR) / lastAvgRR) * 100;
-        rrTrend = `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}%`;
-        rrTrendUp = diff >= 0;
-      }
-
       return {
         tradesTrend,
         tradesTrendUp,
@@ -509,9 +484,7 @@ export const ModernPipsDashboard = ({
         profitTrend,
         profitTrendUp,
         pipsTrend,
-        pipsTrendUp,
-        rrTrend,
-        rrTrendUp
+        pipsTrendUp
       };
     }
 
@@ -589,43 +562,6 @@ export const ModernPipsDashboard = ({
       profitTrendUp = curProfit >= 0;
     }
 
-    // Average RR Month-over-Month calculation
-    const getAvgRRForTrades = (tradesList) => {
-      if (!tradesList || tradesList.length === 0) return 0;
-      const valid = tradesList.filter(t => {
-        const val = Number(t.rr !== undefined && t.rr !== null ? t.rr : t.rResult);
-        return !isNaN(val) && val > 0;
-      });
-      if (valid.length > 0) {
-        return valid.reduce((sum, t) => {
-          const val = Number(t.rr !== undefined && t.rr !== null ? t.rr : t.rResult);
-          return sum + val;
-        }, 0) / valid.length;
-      }
-      const wins = tradesList.filter(isWinningTrade);
-      if (wins.length > 0) {
-        return wins.reduce((sum, t) => sum + (Number(t.rr) || Number(t.rResult) || 1.5), 0) / wins.length;
-      }
-      return 0;
-    };
-
-    const curAvgRR = getAvgRRForTrades(curTrades);
-    const prevAvgRR = getAvgRRForTrades(prevTrades);
-
-    let rrTrend = '+0.0%';
-    let rrTrendUp = true;
-    if (prevAvgRR > 0 && curAvgRR > 0) {
-      const diff = ((curAvgRR - prevAvgRR) / prevAvgRR) * 100;
-      rrTrend = `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}%`;
-      rrTrendUp = diff >= 0;
-    } else if (curAvgRR > 0) {
-      rrTrend = `+0.0%`;
-      rrTrendUp = true;
-    } else {
-      rrTrend = '+0.0%';
-      rrTrendUp = true;
-    }
-
     return {
       tradesTrend,
       tradesTrendUp,
@@ -634,9 +570,7 @@ export const ModernPipsDashboard = ({
       profitTrend,
       profitTrendUp,
       pipsTrend,
-      pipsTrendUp,
-      rrTrend,
-      rrTrendUp
+      pipsTrendUp
     };
   }, [breakdowns, allTrades, format]);
 
@@ -1212,158 +1146,7 @@ export const ModernPipsDashboard = ({
     });
   }, [recentTrades, allTrades, format]);
 
-  // 8. DYNAMIC DAILY CALENDAR DAYS FOR SELECTED MONTH (Full-history server aggregation + local fallback)
-  const calendarDays = useMemo(() => {
-    const [monthName, yearStr] = String(selectedMonth || '').split(' ');
-    const mIdx = MONTH_NAMES.indexOf(monthName);
-    const yearNum = parseInt(yearStr, 10) || new Date().getFullYear();
-    const safeMonthIdx = mIdx >= 0 ? mIdx : new Date().getMonth();
-    const daysInMonth = new Date(yearNum, safeMonthIdx + 1, 0).getDate();
-
-    const mPrefix = `${yearNum}-${String(safeMonthIdx + 1).padStart(2, '0')}`;
-
-    const firstDayDate = new Date(yearNum, safeMonthIdx, 1);
-    const firstDayJs = firstDayDate.getDay();
-    const leadingPadCount = (firstDayJs + 6) % 7;
-
-    const prevMonthDaysCount = new Date(yearNum, safeMonthIdx, 0).getDate();
-    const prevMonthNum = safeMonthIdx === 0 ? 12 : safeMonthIdx;
-    const prevYearNum = safeMonthIdx === 0 ? yearNum - 1 : yearNum;
-    const prevPrefix = `${prevYearNum}-${String(prevMonthNum).padStart(2, '0')}`;
-
-    const resolveDayCellMetrics = (dateKey) => {
-      if (calendarApiDays) {
-        const entry = calendarApiDays[dateKey];
-        if (!entry || entry.tradesCount === 0) {
-          return { status: 'none', pips: 0, dayProfit: 0, profitText: null, tradesCount: 0 };
-        }
-        const dayProfit = Number(entry.profitUSD || 0);
-        const pips = Number(entry.pips || 0);
-        let status = 'be';
-        if (dayProfit > 0 || (dayProfit === 0 && pips > 0)) status = 'win';
-        else if (dayProfit < 0 || (dayProfit === 0 && pips < 0)) status = 'loss';
-        return {
-          status,
-          pips,
-          dayProfit,
-          profitText: formatCompact(dayProfit),
-          tradesCount: entry.tradesCount
-        };
-      }
-
-      const dayTrades = allTrades.filter(t => t?.date === dateKey && isCompletedTrade(t));
-      if (dayTrades.length === 0) {
-        return { status: 'none', pips: 0, dayProfit: 0, profitText: null, tradesCount: 0 };
-      }
-      const pips = dayTrades.reduce((sum, t) => sum + getTradePips(t), 0);
-      const dayProfit = dayTrades.reduce((sum, t) => sum + getTradeTakeProfitUSD(t), 0);
-      let status = 'be';
-      if (dayProfit > 0 || (dayProfit === 0 && pips > 0)) status = 'win';
-      else if (dayProfit < 0 || (dayProfit === 0 && pips < 0)) status = 'loss';
-      return {
-        status,
-        pips,
-        dayProfit,
-        profitText: formatCompact(dayProfit),
-        tradesCount: dayTrades.length
-      };
-    };
-
-    const days = [];
-
-    // 1. Leading padding cells from previous month
-    for (let p = leadingPadCount - 1; p >= 0; p--) {
-      const prevDayNum = prevMonthDaysCount - p;
-      const prevDayStr = String(prevDayNum).padStart(2, '0');
-      const prevDateKey = `${prevPrefix}-${prevDayStr}`;
-      const metrics = resolveDayCellMetrics(prevDateKey);
-
-      days.push({
-        id: `prev-${prevDateKey}`,
-        day: prevDayNum,
-        isOtherMonth: true,
-        dateKey: prevDateKey,
-        dayResult: metrics.status,
-        status: metrics.status === 'none' ? 'none other-month' : `${metrics.status} other-month`,
-        pips: `${metrics.pips >= 0 ? '+' : ''}${Math.round(metrics.pips)}`,
-        profitUSD: metrics.dayProfit,
-        profitText: metrics.profitText,
-        tradesCount: metrics.tradesCount
-      });
-    }
-
-    const todayStr = getLocalTodayDateString();
-
-    // 2. Actual days of current month
-    for (let day = 1; day <= daysInMonth; day++) {
-      const dayStr = String(day).padStart(2, '0');
-      const dateKey = `${mPrefix}-${dayStr}`;
-      const metrics = resolveDayCellMetrics(dateKey);
-      const isToday = dateKey === todayStr;
-
-      days.push({
-        id: `cur-${dateKey}`,
-        day,
-        isOtherMonth: false,
-        isToday,
-        dateKey,
-        dayResult: metrics.status,
-        status: isToday ? `${metrics.status} is-today` : metrics.status,
-        pips: `${metrics.pips >= 0 ? '+' : ''}${Math.round(metrics.pips)}`,
-        profitUSD: metrics.dayProfit,
-        profitText: metrics.profitText,
-        tradesCount: metrics.tradesCount
-      });
-    }
-
-    // 3. Complete grid to full 7-day rows (35 or 42 cells)
-    const totalCurrentCells = days.length;
-    const remainingInRow = (7 - (totalCurrentCells % 7)) % 7;
-    const targetTotal = (totalCurrentCells + remainingInRow <= 35) ? 35 : (totalCurrentCells + remainingInRow <= 42 ? 42 : totalCurrentCells + remainingInRow);
-    const trailingCount = targetTotal - totalCurrentCells;
-
-    const nextMonthNum = safeMonthIdx === 11 ? 1 : safeMonthIdx + 2;
-    const nextYearNum = safeMonthIdx === 11 ? yearNum + 1 : yearNum;
-    const nextPrefix = `${nextYearNum}-${String(nextMonthNum).padStart(2, '0')}`;
-
-    for (let nextDay = 1; nextDay <= trailingCount; nextDay++) {
-      const nextDayStr = String(nextDay).padStart(2, '0');
-      const nextDateKey = `${nextPrefix}-${nextDayStr}`;
-      const metrics = resolveDayCellMetrics(nextDateKey);
-
-      days.push({
-        id: `next-${nextDateKey}`,
-        day: nextDay,
-        isOtherMonth: true,
-        dateKey: nextDateKey,
-        dayResult: metrics.status,
-        status: metrics.status === 'none' ? 'none other-month' : `${metrics.status} other-month`,
-        pips: `${metrics.pips >= 0 ? '+' : ''}${Math.round(metrics.pips)}`,
-        profitUSD: metrics.dayProfit,
-        profitText: metrics.profitText,
-        tradesCount: metrics.tradesCount
-      });
-    }
-
-    return days;
-  }, [calendarApiDays, allTrades, selectedMonth, formatCompact]);
-
-  const calendarMonthSummary = useMemo(() => {
-    const activeDays = calendarDays.filter(d => !d.isOtherMonth && d.tradesCount > 0);
-    let winDays = 0;
-    let lossDays = 0;
-    let beDays = 0;
-    for (const d of activeDays) {
-      if (d.dayResult === 'win') winDays += 1;
-      else if (d.dayResult === 'loss') lossDays += 1;
-      else if (d.dayResult === 'be') beDays += 1;
-    }
-    const totalActive = activeDays.length;
-    const dayWinRate = totalActive > 0 ? Number(((winDays / totalActive) * 100).toFixed(1)) : 0;
-    return { winDays, lossDays, beDays, totalActive, dayWinRate };
-  }, [calendarDays]);
-
-  // 9. DYNAMIC KEY METRICS (Avg Win, Avg Loss, Largest Win, Largest Loss in P&L $ and Pips across all history)
+  // 8. DYNAMIC KEY METRICS (Avg Win, Avg Loss, Largest Win, Largest Loss in P&L $ and Pips across all history)
   const keyMetrics = useMemo(() => {
     const fmtCurrVal = (num) => {
       return format(num, { showSign: true, decimals: currency === 'JPY' ? 0 : 2 });
@@ -1372,20 +1155,38 @@ export const ModernPipsDashboard = ({
     if (stats && stats.totalTrades !== undefined) {
       const wCount = toSafeNum(stats.winningTrades);
       const lCount = toSafeNum(stats.losingTrades);
-      const avgWinPipsVal = (wCount > 0 ? toSafeNum(stats.pipsGain) / wCount : 0).toFixed(1);
-      const avgLossPipsVal = (lCount > 0 ? -(toSafeNum(stats.loosePips) / lCount) : 0).toFixed(1);
-      const largestWinPipsVal = toSafeNum(stats.largestWinPips).toFixed(1);
-      const largestLossPipsVal = toSafeNum(stats.largestLossPips).toFixed(1);
+      const avgWinPipsNum = wCount > 0 ? toSafeNum(stats.pipsGain) / wCount : 0;
+      const avgLossPipsNum = lCount > 0 ? -(toSafeNum(stats.loosePips) / lCount) : 0;
+      const largestWinPipsNum = toSafeNum(stats.largestWinPips);
+      const largestLossPipsNum = toSafeNum(stats.largestLossPips);
+
+      const avgWinUSDNum = Number(stats.avgWinUSD || 0);
+      const avgLossUSDNum = Number(stats.avgLossUSD || 0);
+      const largestWinUSDNum = Number(stats.bestTradeUSD || 0);
+      const largestLossUSDNum = Number(stats.worstTradeUSD || 0);
+
+      const avgWinPipsVal = avgWinPipsNum.toFixed(1);
+      const avgLossPipsVal = avgLossPipsNum.toFixed(1);
+      const largestWinPipsVal = largestWinPipsNum.toFixed(1);
+      const largestLossPipsVal = largestLossPipsNum.toFixed(1);
 
       return {
         avgWin: `+${avgWinPipsVal} Pips`,
-        avgWinUSD: fmtCurrVal(Number(stats.avgWinUSD || 0)),
+        avgWinUSD: fmtCurrVal(avgWinUSDNum),
         avgLoss: `${avgLossPipsVal} Pips`,
-        avgLossUSD: fmtCurrVal(Number(stats.avgLossUSD || 0)),
+        avgLossUSD: fmtCurrVal(avgLossUSDNum),
         largestWin: `+${largestWinPipsVal} Pips`,
-        largestWinUSD: fmtCurrVal(Number(stats.bestTradeUSD || 0)),
+        largestWinUSD: fmtCurrVal(largestWinUSDNum),
         largestLoss: `${largestLossPipsVal} Pips`,
-        largestLossUSD: fmtCurrVal(Number(stats.worstTradeUSD || 0))
+        largestLossUSD: fmtCurrVal(largestLossUSDNum),
+        avgWinPipsNum,
+        avgWinUSDNum,
+        avgLossPipsNum,
+        avgLossUSDNum,
+        largestWinPipsNum,
+        largestWinUSDNum,
+        largestLossPipsNum,
+        largestLossUSDNum
       };
     }
 
@@ -1395,16 +1196,16 @@ export const ModernPipsDashboard = ({
     const winProfits = winningTrades.map(t => getTradeTakeProfitUSD(t));
     const lossProfits = losingTrades.map(t => getTradeTakeProfitUSD(t));
 
-    const avgWinPips = winPips.length > 0
-      ? (winPips.reduce((s, p) => s + p, 0) / winPips.length).toFixed(1)
-      : '0.0';
+    const avgWinPipsNum = winPips.length > 0
+      ? (winPips.reduce((s, p) => s + p, 0) / winPips.length)
+      : 0;
 
-    const avgLossPips = lossPips.length > 0
-      ? (lossPips.reduce((s, p) => s + p, 0) / lossPips.length).toFixed(1)
-      : '0.0';
+    const avgLossPipsNum = lossPips.length > 0
+      ? (lossPips.reduce((s, p) => s + p, 0) / lossPips.length)
+      : 0;
 
-    const largestWinPips = winPips.length > 0 ? Math.max(...winPips).toFixed(1) : '0.0';
-    const largestLossPips = lossPips.length > 0 ? Math.min(...lossPips).toFixed(1) : '0.0';
+    const largestWinPipsNum = winPips.length > 0 ? Math.max(...winPips) : 0;
+    const largestLossPipsNum = lossPips.length > 0 ? Math.min(...lossPips) : 0;
 
     const avgWinUSDVal = winProfits.length > 0
       ? (winProfits.reduce((s, p) => s + p, 0) / winProfits.length)
@@ -1418,24 +1219,36 @@ export const ModernPipsDashboard = ({
     const largestLossUSDVal = lossProfits.length > 0 ? Math.min(...lossProfits) : 0;
 
     return {
-      avgWin: `+${avgWinPips} Pips`,
+      avgWin: `+${avgWinPipsNum.toFixed(1)} Pips`,
       avgWinUSD: fmtCurrVal(avgWinUSDVal),
-      avgLoss: `${avgLossPips} Pips`,
+      avgLoss: `${avgLossPipsNum.toFixed(1)} Pips`,
       avgLossUSD: fmtCurrVal(avgLossUSDVal),
-      largestWin: `+${largestWinPips} Pips`,
+      largestWin: `+${largestWinPipsNum.toFixed(1)} Pips`,
       largestWinUSD: fmtCurrVal(largestWinUSDVal),
-      largestLoss: `${largestLossPips} Pips`,
-      largestLossUSD: fmtCurrVal(largestLossUSDVal)
+      largestLoss: `${largestLossPipsNum.toFixed(1)} Pips`,
+      largestLossUSD: fmtCurrVal(largestLossUSDVal),
+      avgWinPipsNum,
+      avgWinUSDNum: avgWinUSDVal,
+      avgLossPipsNum,
+      avgLossUSDNum: avgLossUSDVal,
+      largestWinPipsNum,
+      largestWinUSDNum: largestWinUSDVal,
+      largestLossPipsNum,
+      largestLossUSDNum: largestLossUSDVal
     };
   }, [stats, winningTrades, losingTrades, format, currency]);
 
   // Donut SVG generator helper
-  const createDonutArcs = (items, total, radius = 52, strokeWidth = 18) => {
+  const createDonutArcs = (items, total, radius = 52, strokeWidth = 18, sweepScale = 1) => {
     let cumulativeAngle = -90; // Start at top
-    return items.map((item) => {
-      const sliceAngle = ((item.pct || 0) / 100) * 360;
+    const clampedScale = Math.max(0, Math.min(1, sweepScale));
+    return items.reduce((acc, item) => {
+      const sliceAngle = ((item.pct || 0) / 100) * 360 * clampedScale;
+      if (sliceAngle <= 0.05) {
+        return acc;
+      }
       const startAngle = cumulativeAngle;
-      const endAngle = cumulativeAngle + Math.max(0.1, sliceAngle);
+      const endAngle = cumulativeAngle + sliceAngle;
       cumulativeAngle += sliceAngle;
 
       const startRad = (startAngle * Math.PI) / 180;
@@ -1454,23 +1267,58 @@ export const ModernPipsDashboard = ({
         ? `M ${cx} ${cy - radius} A ${radius} ${radius} 0 1 1 ${cx - 0.01} ${cy - radius}`
         : `M ${x1} ${y1} A ${radius} ${radius} 0 ${largeArc} 1 ${x2} ${y2}`;
 
-      return {
+      acc.push({
         ...item,
         pathData,
         strokeWidth
-      };
-    });
+      });
+      return acc;
+    }, []);
   };
 
-  const assetArcs = useMemo(() => createDonutArcs(assetData, 100, 52, 18), [assetData]);
-  const directionArcs = useMemo(() => createDonutArcs(directionData, 100, 52, 18), [directionData]);
+  const assetArcs = useMemo(() => createDonutArcs(assetData, 100, 52, 18, revealProgress), [assetData, revealProgress]);
+  const directionArcs = useMemo(() => createDonutArcs(directionData, 100, 52, 18, revealProgress), [directionData, revealProgress]);
 
   // Win rate donut calculations (Enlarged)
   const winRadius = 76;
   const winCircumference = 2 * Math.PI * winRadius;
   const winStrokeOffset = totalTradesCount > 0
-    ? Math.max(0, winCircumference - (winRateVal / 100) * winCircumference)
+    ? Math.max(0, winCircumference - ((winRateVal * revealProgress) / 100) * winCircumference)
     : winCircumference;
+
+  const animWinCount = Math.round(winCount * revealProgress);
+  const animLossCount = Math.round(lossCount * revealProgress);
+  const animBeCount = Math.round(beCount * revealProgress);
+
+  const formatAnimPct = (pct) => {
+    const target = Number(pct) || 0;
+    if (revealProgress >= 1) return target;
+    const decimals = Number.isInteger(target) ? 0 : 1;
+    const scaled = Number((target * revealProgress).toFixed(decimals));
+    return Object.is(scaled, -0) ? 0 : scaled;
+  };
+
+  const formatAnimCurr = (num) => {
+    const target = Number(num) || 0;
+    if (revealProgress >= 1) {
+      return format(target, { showSign: true, decimals: currency === 'JPY' ? 0 : 2 });
+    }
+    const scaled = target * revealProgress;
+    const cleanVal = Math.abs(scaled) < 0.005 ? 0 : scaled;
+    return format(cleanVal, { showSign: true, decimals: currency === 'JPY' ? 0 : 2 });
+  };
+
+  const formatAnimPips = (num, showPlus = false) => {
+    const target = Number(num) || 0;
+    if (revealProgress >= 1) {
+      const fixed = target.toFixed(1);
+      const safe = fixed === '-0.0' ? '0.0' : fixed;
+      return `${showPlus && target >= 0 ? '+' : ''}${safe} Pips`;
+    }
+    const scaled = Number((target * revealProgress).toFixed(1));
+    const safe = Math.abs(scaled) < 0.05 ? 0 : scaled;
+    return `${showPlus && safe >= 0 ? '+' : ''}${safe.toFixed(1)} Pips`;
+  };
 
   return (
     <div className="modern-pips-dashboard">
@@ -1530,7 +1378,7 @@ export const ModernPipsDashboard = ({
           </div>
           <div className="kpi-content">
             <span className="kpi-label">Total Trades</span>
-            <div className="kpi-val">{totalTradesCount}</div>
+            <div className="kpi-val">{animTotalTrades.toLocaleString()}</div>
             <div className={`kpi-trend ${trends.tradesTrendUp ? 'positive' : 'negative'}`}>
               {trends.tradesTrendUp ? <ArrowUpRight size={12} /> : <ArrowDownRight size={12} />}
               <span>{trends.tradesTrend}</span>
@@ -1546,7 +1394,7 @@ export const ModernPipsDashboard = ({
           </div>
           <div className="kpi-content">
             <span className="kpi-label">Win Rate</span>
-            <div className="kpi-val">{winRateVal}%</div>
+            <div className="kpi-val">{animWinRate}%</div>
             <div className={`kpi-trend ${trends.wrTrendUp ? 'positive' : 'negative'}`}>
               {trends.wrTrendUp ? <ArrowUpRight size={12} /> : <ArrowDownRight size={12} />}
               <span>{trends.wrTrend}</span>
@@ -1563,7 +1411,7 @@ export const ModernPipsDashboard = ({
           <div className="kpi-content">
             <span className="kpi-label">Net Profit</span>
             <div className={`kpi-val ${totalProfitVal >= 0 ? 'text-profit' : 'text-loss'}`}>
-              {format(totalProfitVal, { showSign: true, decimals: 0 })}
+              {format(animNetProfit, { showSign: true, decimals: 0 })}
             </div>
             <div className={`kpi-trend ${trends.profitTrendUp ? 'positive' : 'negative'}`}>
               {trends.profitTrendUp ? <ArrowUpRight size={12} /> : <ArrowDownRight size={12} />}
@@ -1573,7 +1421,48 @@ export const ModernPipsDashboard = ({
           </div>
         </div>
 
-        {/* 4. Total Pips */}
+        {/* 4. Unrealized Profit (Direct MT5 Integration) */}
+        <div className="modern-kpi-card">
+          <div className="kpi-icon-box indigo">
+            <Activity size={18} />
+          </div>
+          <div className="kpi-content">
+            <span className="kpi-label">Unrealized Profit</span>
+            <div className={`kpi-val ${
+              mt5Unrealized.connected && (mt5Unrealized.openPositionsCount > 0 || mt5Unrealized.floatingProfit !== 0)
+                ? (mt5Unrealized.floatingProfit >= 0 ? 'text-profit' : 'text-loss')
+                : ''
+            }`}>
+              {format(animUnrealizedProfit, { showSign: true, decimals: unrealizedDecimals })}
+            </div>
+            <div className={`kpi-trend ${
+              !mt5Unrealized.connected || (mt5Unrealized.openPositionsCount === 0 && mt5Unrealized.floatingProfit === 0)
+                ? ''
+                : mt5Unrealized.floatingProfit >= 0
+                  ? 'positive'
+                  : 'negative'
+            }`}>
+              {!mt5Unrealized.loaded ? (
+                <span className="kpi-sub-txt">Syncing MT5...</span>
+              ) : !mt5Unrealized.connected ? (
+                <span className="kpi-sub-txt">MT5 not connected</span>
+              ) : mt5Unrealized.openPositionsCount === 0 && mt5Unrealized.floatingProfit === 0 ? (
+                <span className="kpi-sub-txt">0 open positions</span>
+              ) : (
+                <>
+                  {mt5Unrealized.floatingProfit >= 0 ? <ArrowUpRight size={12} /> : <ArrowDownRight size={12} />}
+                  <span className="kpi-sub-txt">
+                    {mt5Unrealized.openPositionsCount > 0
+                      ? `${mt5Unrealized.openPositionsCount} open ${mt5Unrealized.openPositionsCount === 1 ? 'position' : 'positions'}`
+                      : 'Live floating P&L'}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* 5. Total Pips */}
         <div className="modern-kpi-card">
           <div className="kpi-icon-box green">
             <TrendingUp size={18} />
@@ -1581,28 +1470,12 @@ export const ModernPipsDashboard = ({
           <div className="kpi-content">
             <span className="kpi-label">Total Pips</span>
             <div className={`kpi-val ${totalPipsVal >= 0 ? 'text-profit' : 'text-loss'}`}>
-              {totalPipsVal >= 0 ? '+' : ''}{totalPipsVal.toLocaleString()}
+              {animTotalPips > 0 || (totalPipsVal >= 0 && animTotalPips === 0) ? '+' : ''}{animTotalPips.toLocaleString()}
               <span className="kpi-unit">Pips</span>
             </div>
             <div className={`kpi-trend ${trends.pipsTrendUp ? 'positive' : 'negative'}`}>
               {trends.pipsTrendUp ? <ArrowUpRight size={12} /> : <ArrowDownRight size={12} />}
               <span>{trends.pipsTrend}</span>
-              <span className="kpi-sub-txt">vs last month</span>
-            </div>
-          </div>
-        </div>
-
-        {/* 5. Risk : Reward */}
-        <div className="modern-kpi-card">
-          <div className="kpi-icon-box indigo">
-            <Scale size={18} />
-          </div>
-          <div className="kpi-content">
-            <span className="kpi-label">Avg Risk : Reward</span>
-            <div className="kpi-val">{riskRewardRatio}</div>
-            <div className={`kpi-trend ${trends.rrTrendUp ? 'positive' : 'negative'}`}>
-              {trends.rrTrendUp ? <ArrowUpRight size={12} /> : <ArrowDownRight size={12} />}
-              <span>{trends.rrTrend}</span>
               <span className="kpi-sub-txt">vs last month</span>
             </div>
           </div>
@@ -1650,6 +1523,7 @@ export const ModernPipsDashboard = ({
                       className={`pips-tf-btn ${isActive ? 'active' : ''}`}
                       onClick={() => {
                         setPerformancePeriod(p.id);
+                        writeStoredOption(perfPeriodStorageKey, p.id);
                         setHoveredPerfItem(null);
                       }}
                       style={{ padding: '4px 9px', fontSize: '0.72rem' }}
@@ -1663,7 +1537,14 @@ export const ModernPipsDashboard = ({
               {/* Year Dropdown (for Daily, Weekly, Monthly) */}
               {performancePeriod !== 'yearly' && (
                 <div className="panel-select-wrap">
-                  <select value={selectedYear} onChange={e => setSelectedYear(e.target.value)}>
+                  <select
+                    value={selectedYear}
+                    onChange={(e) => {
+                      const yr = e.target.value;
+                      setSelectedYear(yr);
+                      writeStoredOption(perfYearStorageKey, yr);
+                    }}
+                  >
                     {availableYears.map(y => (
                       <option key={y} value={y}>{y}</option>
                     ))}
@@ -1674,13 +1555,32 @@ export const ModernPipsDashboard = ({
             </div>
           </div>
 
-          {/* SVG Bar Chart for Multi-Period Pips */}
+          {/* SVG Thin Line & Blue Gradient Area Chart for Multi-Period Performance */}
           <div className="chart-canvas-wrap">
             <svg viewBox="0 0 520 220" className="chart-svg">
-              {/* Zero baseline */}
-              <line x1="45" y1="110" x2="510" y2="110" className="chart-zero-line" strokeWidth="1.2" />
+              <defs>
+                <linearGradient id="perfLineBlueGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#0ea5e9" stopOpacity="0.28" />
+                  <stop offset="65%" stopColor="#2563eb" stopOpacity="0.10" />
+                  <stop offset="100%" stopColor="#2563eb" stopOpacity="0.02" />
+                </linearGradient>
+                <linearGradient id="perfAreaRedGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#ef4444" stopOpacity="0.02" />
+                  <stop offset="40%" stopColor="#ef4444" stopOpacity="0.10" />
+                  <stop offset="100%" stopColor="#ef4444" stopOpacity="0.28" />
+                </linearGradient>
+                <clipPath id="perfClipAbove">
+                  <rect x="6" y="0" width="466" height="110" />
+                </clipPath>
+                <clipPath id="perfClipBelow">
+                  <rect x="6" y="110" width="466" height="110" />
+                </clipPath>
+              </defs>
 
-              {/* Dynamic Y-Axis Grid & Labels (in active currency) */}
+              {/* Zero baseline */}
+              <line x1="12" y1="110" x2="466" y2="110" className="chart-zero-line" strokeWidth="1.2" />
+
+              {/* Dynamic Y-Axis Grid & Right-Aligned Labels (in active currency) */}
               {[
                 { val: formatYAxis(activeScaleMax), y: 25 },
                 { val: formatYAxis(Math.round(activeScaleMax / 2)), y: 68 },
@@ -1689,100 +1589,248 @@ export const ModernPipsDashboard = ({
                 { val: formatYAxis(-activeScaleMax), y: 195 }
               ].map((g, idx) => (
                 <g key={idx}>
-                  <line x1="45" y1={g.y} x2="510" y2={g.y} className="chart-grid-line" strokeDasharray="3 3" />
-                  <text x="38" y={g.y + 4} className="chart-axis-text" fontSize="10" fontFamily="var(--font-mono)" textAnchor="end">
+                  <line x1="12" y1={g.y} x2="466" y2={g.y} className="chart-grid-line" strokeDasharray="3 3" />
+                  <text x="473" y={g.y + 4} className="chart-axis-text" fontSize="10" fontFamily="var(--font-mono)" textAnchor="start">
                     {g.val}
                   </text>
                 </g>
               ))}
 
-              {/* Dynamic Multi-Period Bars */}
+              {/* Dynamic Multi-Period Line & Area Curve */}
               {(() => {
-                const numBars = activePerformanceData.length || 1;
-                const plotLeft = 45;
-                const plotRight = 510;
-                const availableWidth = plotRight - plotLeft;
-                const colWidth = availableWidth / numBars;
-                const barWidth = Math.min(26, Math.max(10, colWidth * 0.52));
+                const items = Array.isArray(activePerformanceData) ? activePerformanceData : [];
+                const numPts = items.length;
+                if (numPts === 0) return null;
 
-                return activePerformanceData.map((d, i) => {
-                  const x = plotLeft + i * colWidth + (colWidth - barWidth) / 2;
+                const plotLeft = 12;
+                const plotRight = 466;
+                const availableWidth = plotRight - plotLeft;
+                const colWidth = availableWidth / numPts;
+                const heightAvailable = 85;
+                const zeroY = 110;
+
+                const plotted = items.map((d, i) => {
                   const centerX = plotLeft + i * colWidth + colWidth / 2;
                   const convertedProfit = convert(d.profitUSD || 0);
+                  const rawY = zeroY - (convertedProfit / (activeScaleMax || 1)) * heightAvailable;
+                  const y = Math.max(20, Math.min(200, rawY));
                   const isPositive = convertedProfit >= 0;
-                  const heightAvailable = 85;
-                  const barHeight = Math.abs(convertedProfit) > 0
-                    ? Math.max(3, (Math.abs(convertedProfit) / activeScaleMax) * heightAvailable)
-                    : (d.tradesCount > 0 ? 2 : 0);
-                  const y = isPositive ? (110 - barHeight) : 110;
-
                   const rawXPercent = (centerX / 520) * 100;
                   const leftPercent = Math.max(16, Math.min(84, rawXPercent));
-                  const barTopY = isPositive ? (110 - barHeight) : 110;
-                  const topPercent = Math.max(8, (barTopY / 220) * 100);
+                  const topPercent = Math.max(8, Math.min(82, (y / 220) * 100));
 
-                  const perfItemWithPos = {
-                    ...d,
-                    leftPercent,
-                    topPercent
+                  return {
+                    d,
+                    x: centerX,
+                    y,
+                    isPositive,
+                    perfItemWithPos: {
+                      ...d,
+                      leftPercent,
+                      topPercent
+                    }
                   };
-
-                  return (
-                    <g
-                      key={d.id || i}
-                      className="monthly-bar-item"
-                      onMouseEnter={() => setHoveredPerfItem(perfItemWithPos)}
-                      onMouseLeave={() => setHoveredPerfItem(null)}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setHoveredPerfItem(hoveredPerfItem?.id === d.id ? null : perfItemWithPos);
-                      }}
-                      style={{ cursor: 'pointer' }}
-                    >
-                      {/* Hover highlight bar track */}
-                      <rect
-                        x={x - 4}
-                        y="15"
-                        width={barWidth + 8}
-                        height="185"
-                        fill="transparent"
-                      />
-                      {barHeight > 0 ? (
-                        <rect
-                          x={x}
-                          y={y}
-                          width={barWidth}
-                          height={barHeight}
-                          rx="3"
-                          fill={isPositive ? '#00f59b' : '#ff3366'}
-                          opacity={hoveredPerfItem?.id === d.id ? '1' : '0.85'}
-                          style={{ transition: 'opacity 0.2s, height 0.3s' }}
-                        />
-                      ) : (
-                        // Subtle baseline marker for periods with 0 trades
-                        <line
-                          x1={x}
-                          y1="110"
-                          x2={x + barWidth}
-                          y2="110"
-                          className="chart-empty-marker"
-                          strokeWidth="2"
-                        />
-                      )}
-                      <text
-                        x={plotLeft + i * colWidth + colWidth / 2}
-                        y="212"
-                        className={`chart-month-label ${d.tradesCount > 0 ? 'active' : ''}`}
-                        fontSize={numBars > 10 ? '9.5' : '10.5'}
-                        fontFamily="var(--font-sans)"
-                        fontWeight={d.tradesCount > 0 ? '700' : '400'}
-                        textAnchor="middle"
-                      >
-                        {d.label}
-                      </text>
-                    </g>
-                  );
                 });
+
+                const linePath = createSmoothPathD(plotted, 0.22);
+                const firstPt = plotted[0];
+                const lastPt = plotted[plotted.length - 1];
+                const areaPath = plotted.length >= 2
+                  ? `${linePath} L ${lastPt.x.toFixed(1)},${zeroY} L ${firstPt.x.toFixed(1)},${zeroY} Z`
+                  : '';
+
+                let currentIdx = plotted.length - 1;
+                for (let k = plotted.length - 1; k >= 0; k--) {
+                  if ((plotted[k]?.d?.tradesCount || 0) > 0) {
+                    currentIdx = k;
+                    break;
+                  }
+                }
+                const currentPt = plotted[currentIdx];
+                const currentWaveColor = currentPt?.isPositive ? '#0284c7' : '#ef4444';
+                const currentWaveRingFill = currentPt?.isPositive ? 'rgba(14, 165, 233, 0.16)' : 'rgba(239, 68, 68, 0.16)';
+
+                return (
+                  <>
+                    {areaPath && (
+                      <>
+                        <path
+                          d={areaPath}
+                          fill="url(#perfLineBlueGrad)"
+                          clipPath="url(#perfClipAbove)"
+                          style={{ pointerEvents: 'none' }}
+                        />
+                        <path
+                          d={areaPath}
+                          fill="url(#perfAreaRedGrad)"
+                          clipPath="url(#perfClipBelow)"
+                          style={{ pointerEvents: 'none' }}
+                        />
+                      </>
+                    )}
+
+                    {plotted.length >= 2 && (
+                      <>
+                        <path
+                          d={linePath}
+                          fill="none"
+                          stroke="#0284c7"
+                          strokeWidth="1.15"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          clipPath="url(#perfClipAbove)"
+                          style={{ pointerEvents: 'none' }}
+                        />
+                        <path
+                          d={linePath}
+                          fill="none"
+                          stroke="#ef4444"
+                          strokeWidth="1.15"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          clipPath="url(#perfClipBelow)"
+                          style={{ pointerEvents: 'none' }}
+                        />
+                      </>
+                    )}
+
+                    {hoveredPerfItem && (() => {
+                      const activePt = plotted.find((p) => p.d.id === hoveredPerfItem.id);
+                      if (!activePt) return null;
+                      return (
+                        <line
+                          x1={activePt.x}
+                          y1="20"
+                          x2={activePt.x}
+                          y2="198"
+                          stroke="#0ea5e9"
+                          strokeOpacity="0.35"
+                          strokeDasharray="3 3"
+                          strokeWidth="1"
+                          style={{ pointerEvents: 'none' }}
+                        />
+                      );
+                    })()}
+
+                    {plotted.map(({ d, x, y, isPositive, perfItemWithPos }, i) => {
+                      const isHovered = hoveredPerfItem?.id === d.id;
+                      const dotColor = d.tradesCount > 0
+                        ? (isPositive ? '#0284c7' : '#ef4444')
+                        : '#94a3b8';
+
+                      return (
+                        <g
+                          key={d.id || i}
+                          className="monthly-bar-item"
+                          onMouseEnter={() => setHoveredPerfItem(perfItemWithPos)}
+                          onMouseLeave={() => setHoveredPerfItem(null)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setHoveredPerfItem(isHovered ? null : perfItemWithPos);
+                          }}
+                          style={{ cursor: 'pointer' }}
+                        >
+                          <rect
+                            x={x - colWidth / 2}
+                            y="15"
+                            width={colWidth}
+                            height="185"
+                            fill="transparent"
+                          />
+                          {isHovered && i !== currentIdx && (
+                            <circle
+                              cx={x}
+                              cy={y}
+                              r={4}
+                              fill={dotColor}
+                              stroke="#ffffff"
+                              strokeWidth="1.4"
+                            />
+                          )}
+                          <text
+                            x={x}
+                            y="212"
+                            className={`chart-month-label ${d.tradesCount > 0 ? 'active' : ''}`}
+                            fontSize={numPts > 10 ? '9.5' : '10.5'}
+                            fontFamily="var(--font-sans)"
+                            fontWeight={d.tradesCount > 0 ? '700' : '400'}
+                            textAnchor="middle"
+                          >
+                            {d.label}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {/* Single live pulsing wave point at current balance position */}
+                    {currentPt && (
+                      <g style={{ pointerEvents: 'none' }}>
+                        <circle
+                          cx={currentPt.x}
+                          cy={currentPt.y}
+                          r="4"
+                          fill={currentWaveRingFill}
+                          stroke={currentWaveColor}
+                          strokeWidth="1.2"
+                        >
+                          <animate
+                            attributeName="r"
+                            values="4;14.5"
+                            dur="1.9s"
+                            begin="0s"
+                            repeatCount="indefinite"
+                            calcMode="spline"
+                            keySplines="0.16 1 0.3 1"
+                          />
+                          <animate
+                            attributeName="opacity"
+                            values="0.72;0"
+                            dur="1.9s"
+                            begin="0s"
+                            repeatCount="indefinite"
+                            calcMode="spline"
+                            keySplines="0.16 1 0.3 1"
+                          />
+                        </circle>
+                        <circle
+                          cx={currentPt.x}
+                          cy={currentPt.y}
+                          r="4"
+                          fill={currentWaveRingFill}
+                          stroke={currentWaveColor}
+                          strokeWidth="1.2"
+                        >
+                          <animate
+                            attributeName="r"
+                            values="4;14.5"
+                            dur="1.9s"
+                            begin="0.95s"
+                            repeatCount="indefinite"
+                            calcMode="spline"
+                            keySplines="0.16 1 0.3 1"
+                          />
+                          <animate
+                            attributeName="opacity"
+                            values="0.72;0"
+                            dur="1.9s"
+                            begin="0.95s"
+                            repeatCount="indefinite"
+                            calcMode="spline"
+                            keySplines="0.16 1 0.3 1"
+                          />
+                        </circle>
+                        <circle
+                          cx={currentPt.x}
+                          cy={currentPt.y}
+                          r={hoveredPerfItem?.id === currentPt.d.id ? 4.2 : 3.3}
+                          fill={currentWaveColor}
+                          stroke="#ffffff"
+                          strokeWidth="1.4"
+                        />
+                      </g>
+                    )}
+                  </>
+                );
               })()}
             </svg>
             {hoveredPerfItem && (
@@ -1855,7 +1903,7 @@ export const ModernPipsDashboard = ({
                 />
 
                 {/* Win Foreground Ring (Emerald Green) */}
-                {totalTradesCount > 0 && winRateVal > 0 && (
+                {totalTradesCount > 0 && winRateVal > 0 && revealProgress > 0.001 && (
                   <circle
                     cx="110"
                     cy="110"
@@ -1868,16 +1916,15 @@ export const ModernPipsDashboard = ({
                     fill="transparent"
                     filter="url(#winGlowModern)"
                     transform="rotate(-90 110 110)"
-                    style={{ transition: 'stroke-dashoffset 0.8s ease' }}
                   />
                 )}
 
                 {/* Center Percentage - Enlarged */}
                 <text x="110" y="113" textAnchor="middle" className="donut-center-num" fontSize="32" fontWeight="800" fontFamily="var(--font-sans)">
-                  {winRateVal}%
+                  {animWinRate}%
                 </text>
-                <text x="110" y="136" textAnchor="middle" fill="#94a3b8" fontSize="13" fontWeight="700">
-                  {winCount}W / {lossCount}L
+                <text x="110" y="136" textAnchor="middle" fill="#94a3b8" fontSize="13" fontWeight="700" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {animWinCount}W / {animLossCount}L
                 </text>
               </svg>
             </div>
@@ -1888,7 +1935,7 @@ export const ModernPipsDashboard = ({
                 <span className="legend-dot green" />
                 <div>
                   <span className="legend-name">Winning Trades</span>
-                  <div className="legend-val">{winCount}</div>
+                  <div className="legend-val">{animWinCount}</div>
                 </div>
               </div>
 
@@ -1896,7 +1943,7 @@ export const ModernPipsDashboard = ({
                 <span className="legend-dot red" />
                 <div>
                   <span className="legend-name">Losing Trades</span>
-                  <div className="legend-val">{lossCount}</div>
+                  <div className="legend-val">{animLossCount}</div>
                 </div>
               </div>
 
@@ -1905,7 +1952,7 @@ export const ModernPipsDashboard = ({
                   <span className="legend-dot" style={{ background: '#94a3b8' }} />
                   <div>
                     <span className="legend-name">Break-Even</span>
-                    <div className="legend-val">{beCount}</div>
+                    <div className="legend-val">{animBeCount}</div>
                   </div>
                 </div>
               )}
@@ -1942,7 +1989,7 @@ export const ModernPipsDashboard = ({
                   />
                 ))}
                 <text x="85" y="80" textAnchor="middle" className="donut-center-num" fontSize="20" fontWeight="800" fontFamily="var(--font-sans)">
-                  {totalTradesCount}
+                  {animTotalTrades}
                 </text>
                 <text x="85" y="96" textAnchor="middle" fill="#64748b" fontSize="10" fontWeight="700">
                   Trades
@@ -1957,7 +2004,7 @@ export const ModernPipsDashboard = ({
                     <span className="legend-square" style={{ background: item.color }} />
                     <span className="asset-name">{item.name}</span>
                   </div>
-                  <span className="asset-pct">{item.pct}%</span>
+                  <span className="asset-pct">{formatAnimPct(item.pct)}%</span>
                 </div>
               ))}
             </div>
@@ -1983,7 +2030,7 @@ export const ModernPipsDashboard = ({
                   />
                 ))}
                 <text x="85" y="80" textAnchor="middle" className="donut-center-num" fontSize="20" fontWeight="800" fontFamily="var(--font-sans)">
-                  {totalTradesCount}
+                  {animTotalTrades}
                 </text>
                 <text x="85" y="96" textAnchor="middle" fill="#64748b" fontSize="10" fontWeight="700">
                   Trades
@@ -1998,7 +2045,7 @@ export const ModernPipsDashboard = ({
                     <span className="legend-square" style={{ background: item.color }} />
                     <span className="asset-name">{item.name}</span>
                   </div>
-                  <span className="asset-pct">{item.pct}%</span>
+                  <span className="asset-pct">{formatAnimPct(item.pct)}%</span>
                 </div>
               ))}
             </div>
@@ -2017,10 +2064,10 @@ export const ModernPipsDashboard = ({
                 <div className="hbar-track">
                   <div
                     className="hbar-fill"
-                    style={{ width: `${Math.min(100, r.pct * 1.5)}%`, background: r.color }}
+                    style={{ width: `${Math.min(100, r.pct * revealProgress * 1.5)}%`, background: r.color, transition: 'none' }}
                   />
                 </div>
-                <span className="hbar-val">{r.pct}%</span>
+                <span className="hbar-val">{formatAnimPct(r.pct)}%</span>
               </div>
             ))}
           </div>
@@ -2050,7 +2097,7 @@ export const ModernPipsDashboard = ({
                   setIsFullScreenOpen(true);
                 }
               }}
-              title="Open all trades in database ledger"
+              title="Open all trades"
             >
               View All →
             </button>
@@ -2203,8 +2250,8 @@ export const ModernPipsDashboard = ({
                 <span className="metric-title">Avg Win</span>
               </div>
               <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
-                <span className="metric-num profit" style={{ fontSize: '0.98rem', fontWeight: '800' }}>{keyMetrics.avgWinUSD}</span>
-                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: '700', fontFamily: 'var(--font-mono)' }}>{keyMetrics.avgWin}</span>
+                <span className="metric-num profit" style={{ fontSize: '0.98rem', fontWeight: '800' }}>{formatAnimCurr(keyMetrics.avgWinUSDNum)}</span>
+                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: '700', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>{formatAnimPips(keyMetrics.avgWinPipsNum, true)}</span>
               </div>
             </div>
 
@@ -2217,8 +2264,8 @@ export const ModernPipsDashboard = ({
                 <span className="metric-title">Avg Loss</span>
               </div>
               <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
-                <span className="metric-num loss" style={{ fontSize: '0.98rem', fontWeight: '800' }}>{keyMetrics.avgLossUSD}</span>
-                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: '700', fontFamily: 'var(--font-mono)' }}>{keyMetrics.avgLoss}</span>
+                <span className="metric-num loss" style={{ fontSize: '0.98rem', fontWeight: '800' }}>{formatAnimCurr(keyMetrics.avgLossUSDNum)}</span>
+                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: '700', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>{formatAnimPips(keyMetrics.avgLossPipsNum)}</span>
               </div>
             </div>
 
@@ -2231,8 +2278,8 @@ export const ModernPipsDashboard = ({
                 <span className="metric-title">Largest Win</span>
               </div>
               <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
-                <span className="metric-num teal" style={{ fontSize: '0.98rem', fontWeight: '800' }}>{keyMetrics.largestWinUSD}</span>
-                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: '700', fontFamily: 'var(--font-mono)' }}>{keyMetrics.largestWin}</span>
+                <span className="metric-num teal" style={{ fontSize: '0.98rem', fontWeight: '800' }}>{formatAnimCurr(keyMetrics.largestWinUSDNum)}</span>
+                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: '700', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>{formatAnimPips(keyMetrics.largestWinPipsNum, true)}</span>
               </div>
             </div>
 
@@ -2245,93 +2292,13 @@ export const ModernPipsDashboard = ({
                 <span className="metric-title">Largest Loss</span>
               </div>
               <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
-                <span className="metric-num loss" style={{ fontSize: '0.98rem', fontWeight: '800' }}>{keyMetrics.largestLossUSD}</span>
-                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: '700', fontFamily: 'var(--font-mono)' }}>{keyMetrics.largestLoss}</span>
+                <span className="metric-num loss" style={{ fontSize: '0.98rem', fontWeight: '800' }}>{formatAnimCurr(keyMetrics.largestLossUSDNum)}</span>
+                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: '700', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>{formatAnimPips(keyMetrics.largestLossPipsNum)}</span>
               </div>
             </div>
           </div>
         </div>
 
-      </div>
-
-      {/* =========================================================================
-          ROW 4: DAILY PROFIT DAY-BY-DAY DISTRIBUTION (FULL ROW WIDTH)
-          ========================================================================= */}
-      <div className="modern-charts-grid-row4">
-        <div className="modern-panel daily-pips-panel daily-pips-panel-full">
-          <div className="panel-top-bar">
-            <div>
-              <h3>Monthly Calendar</h3>
-              <p className="panel-sub">Day-by-day distribution</p>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <button
-                type="button"
-                className="btn-month-nav"
-                onClick={handlePrevMonth}
-                title="Previous Month"
-                aria-label="Previous Month"
-              >
-                <ChevronLeft size={15} />
-              </button>
-
-              <div className="panel-select-wrap">
-                <select
-                  value={selectedMonth}
-                  onChange={e => setSelectedMonth(e.target.value)}
-                >
-                  {availableMonths.map(m => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown size={14} className="select-arrow" />
-              </div>
-
-              <button
-                type="button"
-                className="btn-month-nav"
-                onClick={handleNextMonth}
-                title="Next Month"
-                aria-label="Next Month"
-              >
-                <ChevronRight size={15} />
-              </button>
-            </div>
-          </div>
-
-          {/* Calendar Heatmap Grid */}
-          <div className="calendar-heatmap-container">
-            <div className="calendar-weekdays-header">
-              {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(w => (
-                <span key={w} className={`weekday-col-title ${w === 'Sat' || w === 'Sun' ? 'weekend' : ''}`}>{w}</span>
-              ))}
-            </div>
-
-            <div className="calendar-days-grid">
-              {calendarDays.map((c) => (
-                <div
-                  key={c.id || `${c.isOtherMonth ? 'other' : 'cur'}-${c.day}`}
-                  className={`calendar-day-cell ${c.status}`}
-                  title={c.isOtherMonth ? `${c.dateKey}: Outside active month` : `${selectedMonth} ${c.day}: ${c.profitText ? c.profitText + ' Take Profit • ' : ''}${c.pips} Pips (${c.tradesCount} trade${c.tradesCount !== 1 ? 's' : ''})`}
-                >
-                  <span className="day-number">{c.day}</span>
-                  {c.profitText && (
-                    <span className="day-profit-text">{c.profitText}</span>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            <div className="calendar-day-summary" aria-label="Monthly trading days breakdown">
-              <span className="day-sum-pill win">{calendarMonthSummary.winDays} Win Days</span>
-              <span className="day-sum-pill loss">{calendarMonthSummary.lossDays} Loss Days</span>
-              <span className="day-sum-pill be">{calendarMonthSummary.beDays} BE Days</span>
-              <span className="day-sum-pill wr">Day WR {calendarMonthSummary.dayWinRate}%</span>
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* Full-Screen Trades Ledger Modal with Cross Button */}

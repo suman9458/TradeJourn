@@ -177,7 +177,7 @@ export const stopReminderSound = () => {
       handle.masterGain.gain.setValueAtTime(0, handle.ctx.currentTime);
     }
     if (handle.ctx && typeof handle.ctx.close === 'function' && handle.ctx.state !== 'closed') {
-      handle.ctx.close().catch(() => {});
+      handle.ctx.close().catch(() => { });
     }
   } catch {
     // Ignore AudioContext close failures
@@ -316,7 +316,7 @@ export const playReminderSound = (soundId = 'chime', options = {}) => {
       if (activeSoundHandle === handle) {
         activeSoundHandle = null;
         if (typeof ctx.close === 'function' && ctx.state !== 'closed') {
-          ctx.close().catch(() => {});
+          ctx.close().catch(() => { });
         }
         if (typeof onEnded === 'function') {
           onEnded();
@@ -483,7 +483,7 @@ export const showDeviceNotification = async ({
           body,
           smallIcon: 'ic_stat_icon_config_sample',
           sound: 'default',
-          extra: { action: messageType === 'OPEN_GOALS' ? 'open-goals' : 'add-trade' }
+          extra: { action: 'add-trade' }
         }]
       });
       return { shown: true, via: 'capacitor', osBlocked: false };

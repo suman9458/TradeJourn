@@ -19,13 +19,66 @@ import {
 } from 'lucide-react';
 import { createSmoothPathD, createSmoothAreaPathD } from '../utils/smoothPath';
 import { useCurrency } from '../context/CurrencyContext';
+import { useAuth } from '../context/AuthContext';
+import { readStoredOption, writeStoredOption } from '../utils/tradeClassification';
 
+const VALID_EQUITY_TIMEFRAMES = ['1D', '7D', '30D', '90D', 'ALL'];
 const CHART_WIDTH = 880;
 const CHART_HEIGHT = 340;
 const CHART_PADDING_X = 68;
 const CHART_PADDING_Y = 38;
 const CHART_GRAPH_WIDTH = CHART_WIDTH - CHART_PADDING_X * 2;
 const CHART_GRAPH_HEIGHT = CHART_HEIGHT - CHART_PADDING_Y * 2;
+const CURVE_STROKE_WIDTH = 1.15;
+const getPointRadius = (isHovered, isBaseline, isLast, totalCount) => {
+  if (isHovered) return 4;
+  if (isLast) return 2.5;
+  if (isBaseline) return 1.8;
+  return totalCount > 60 ? 1.45 : 2.1;
+};
+
+const WavePulseMarker = ({ cx, cy, color = 'var(--accent-cyan)' }) => (
+  <g style={{ pointerEvents: 'none' }}>
+    <circle cx={cx} cy={cy} r="3.2" fill={color} fillOpacity="0.24" stroke={color} strokeWidth="1.05">
+      <animate
+        attributeName="r"
+        values="3.2;13.5"
+        dur="1.9s"
+        repeatCount="indefinite"
+        calcMode="spline"
+        keySplines="0.16 1 0.3 1"
+      />
+      <animate
+        attributeName="opacity"
+        values="0.8;0"
+        dur="1.9s"
+        repeatCount="indefinite"
+        calcMode="spline"
+        keySplines="0.16 1 0.3 1"
+      />
+    </circle>
+    <circle cx={cx} cy={cy} r="3.2" fill={color} fillOpacity="0.18" stroke={color} strokeWidth="1.05">
+      <animate
+        attributeName="r"
+        values="3.2;13.5"
+        dur="1.9s"
+        begin="0.95s"
+        repeatCount="indefinite"
+        calcMode="spline"
+        keySplines="0.16 1 0.3 1"
+      />
+      <animate
+        attributeName="opacity"
+        values="0.72;0"
+        dur="1.9s"
+        begin="0.95s"
+        repeatCount="indefinite"
+        calcMode="spline"
+        keySplines="0.16 1 0.3 1"
+      />
+    </circle>
+  </g>
+);
 
 const getSpacedDateLabelIndices = (points, getX) => {
   const n = points.length;
@@ -116,11 +169,41 @@ const getPointTakeProfitUSD = (p) => {
 
 export const EquityChart = ({ curve = [] }) => {
   const { currency, symbol, convert } = useCurrency();
+  const { user } = useAuth();
+  const tfScope = user?._id || user?.id || user?.userId || 'session';
+  const pipsTfStorageKey = `tradejourn_equity_pips_tf_${tfScope}`;
+  const profitTfStorageKey = `tradejourn_equity_profit_tf_${tfScope}`;
+  const smoothStorageKey = `tradejourn_equity_smooth_${tfScope}`;
+
   const [hoveredPipsPoint, setHoveredPipsPoint] = useState(null);
   const [hoveredProfitPoint, setHoveredProfitPoint] = useState(null);
-  const [pipsTimeframe, setPipsTimeframe] = useState('ALL');
-  const [profitTimeframe, setProfitTimeframe] = useState('ALL');
-  const [isSmooth, setIsSmooth] = useState(true);
+  const [pipsTimeframe, setPipsTimeframe] = useState(() => (
+    readStoredOption(pipsTfStorageKey, VALID_EQUITY_TIMEFRAMES, 'ALL')
+  ));
+  const [profitTimeframe, setProfitTimeframe] = useState(() => (
+    readStoredOption(profitTfStorageKey, VALID_EQUITY_TIMEFRAMES, 'ALL')
+  ));
+  const [isSmooth, setIsSmooth] = useState(() => (
+    readStoredOption(smoothStorageKey, ['true', 'false'], 'true') !== 'false'
+  ));
+
+  const handleSelectPipsTimeframe = (tfId) => {
+    setPipsTimeframe(tfId);
+    writeStoredOption(pipsTfStorageKey, tfId);
+  };
+
+  const handleSelectProfitTimeframe = (tfId) => {
+    setProfitTimeframe(tfId);
+    writeStoredOption(profitTfStorageKey, tfId);
+  };
+
+  const handleToggleSmooth = () => {
+    setIsSmooth((prev) => {
+      const next = !prev;
+      writeStoredOption(smoothStorageKey, next ? 'true' : 'false');
+      return next;
+    });
+  };
 
   // Mouse / Touch Dragging State for Panning
   const [isPipsDragging, setIsPipsDragging] = useState(false);
@@ -178,20 +261,6 @@ export const EquityChart = ({ curve = [] }) => {
       { id: 'ALL', label: 'ALL', count: countAll, disabled: false }
     ];
   }, [curve]);
-
-  useEffect(() => {
-    const currentTf = dynamicTimeframes.find(t => t.id === pipsTimeframe);
-    if (!currentTf) {
-      setPipsTimeframe('ALL');
-    }
-  }, [dynamicTimeframes, pipsTimeframe]);
-
-  useEffect(() => {
-    const currentTf = dynamicTimeframes.find(t => t.id === profitTimeframe);
-    if (!currentTf) {
-      setProfitTimeframe('ALL');
-    }
-  }, [dynamicTimeframes, profitTimeframe]);
 
   // Process data for a given timeframe
   const processCurveForTimeframe = (rawCurve, tf) => {
@@ -749,7 +818,7 @@ export const EquityChart = ({ curve = [] }) => {
         <div className="panel-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Activity size={20} color="var(--profit)" />
-            <h3 style={{ fontWeight: '600' }}>Pips and Profit Trajectory</h3>
+            <h3 style={{ fontWeight: '600' }}>Trajectory</h3>
           </div>
         </div>
         <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '50px 0', fontWeight: '400' }}>
@@ -785,7 +854,7 @@ export const EquityChart = ({ curve = [] }) => {
                   disabled={tf.disabled}
                   className={`pips-tf-btn ${isActive ? 'active' : ''}`}
                   title={tf.disabled ? 'No trades in this timeframe' : `${tf.count} trades in ${tf.label}`}
-                  onClick={() => !tf.disabled && setPipsTimeframe(tf.id)}
+                  onClick={() => !tf.disabled && handleSelectPipsTimeframe(tf.id)}
                 >
                   <span>{tf.label}</span>
                   {tf.count !== undefined && tf.count > 0 && (
@@ -798,7 +867,7 @@ export const EquityChart = ({ curve = [] }) => {
             <button
               type="button"
               className={`pips-tf-btn ${isSmooth ? 'active' : ''}`}
-              onClick={() => setIsSmooth(!isSmooth)}
+              onClick={handleToggleSmooth}
               title={isSmooth ? "Switch to Straight Linear Graph" : "Switch to Smooth Curved Graph"}
               style={{ display: 'flex', alignItems: 'center', gap: '5px', marginLeft: '6px' }}
             >
@@ -1123,7 +1192,7 @@ export const EquityChart = ({ curve = [] }) => {
                 d={pipsPathD}
                 fill="none"
                 stroke="var(--accent-cyan)"
-                strokeWidth="2"
+                strokeWidth={CURVE_STROKE_WIDTH}
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
@@ -1146,13 +1215,23 @@ export const EquityChart = ({ curve = [] }) => {
                     onMouseEnter={() => !isBaseline && setHoveredPipsPoint(p)}
                     style={{ cursor: !isBaseline ? 'pointer' : 'default' }}
                   >
+                    {isLast && !isBaseline && (
+                      <WavePulseMarker
+                        cx={cx}
+                        cy={cy}
+                        color={p.cumulativePips >= 0 ? 'var(--accent-cyan)' : 'var(--loss)'}
+                      />
+                    )}
+                    {!isBaseline && (
+                      <circle cx={cx} cy={cy} r={7} fill="transparent" stroke="none" />
+                    )}
                     <circle
                       className="chart-data-dot"
                       cx={cx}
                       cy={cy}
-                      r={isHovered ? 6 : isBaseline ? 3 : (visiblePipsDataPoints.length > 60 ? 2.6 : 3.8)}
+                      r={getPointRadius(isHovered, isBaseline, isLast, visiblePipsDataPoints.length)}
                       fill={isBaseline ? 'var(--accent-cyan)' : isWin ? 'var(--profit)' : isLoss ? 'var(--loss)' : 'var(--warning)'}
-                      strokeWidth={isHovered ? 2 : 1.2}
+                      strokeWidth={isHovered ? 1.5 : 0.75}
                       style={{ transition: 'all 0.15s ease' }}
                     />
                   </g>
@@ -1248,7 +1327,7 @@ export const EquityChart = ({ curve = [] }) => {
                   disabled={tf.disabled}
                   className={`pips-tf-btn ${isActive ? 'active' : ''}`}
                   title={tf.disabled ? 'No trades in this timeframe' : `${tf.count} trades in ${tf.label}`}
-                  onClick={() => !tf.disabled && setProfitTimeframe(tf.id)}
+                  onClick={() => !tf.disabled && handleSelectProfitTimeframe(tf.id)}
                 >
                   <span>{tf.label}</span>
                   {tf.count !== undefined && tf.count > 0 && (
@@ -1261,7 +1340,7 @@ export const EquityChart = ({ curve = [] }) => {
             <button
               type="button"
               className={`pips-tf-btn ${isSmooth ? 'active' : ''}`}
-              onClick={() => setIsSmooth(!isSmooth)}
+              onClick={handleToggleSmooth}
               title={isSmooth ? "Switch to Straight Linear Graph" : "Switch to Smooth Curved Graph"}
               style={{ display: 'flex', alignItems: 'center', gap: '5px', marginLeft: '6px' }}
             >
@@ -1576,7 +1655,7 @@ export const EquityChart = ({ curve = [] }) => {
             d={profitPathD}
             fill="none"
             stroke="var(--accent-cyan)"
-            strokeWidth="2"
+            strokeWidth={CURVE_STROKE_WIDTH}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -1599,13 +1678,23 @@ export const EquityChart = ({ curve = [] }) => {
                 onMouseEnter={() => !isBaseline && setHoveredProfitPoint(p)}
                 style={{ cursor: !isBaseline ? 'pointer' : 'default' }}
               >
+                {isLast && !isBaseline && (
+                  <WavePulseMarker
+                    cx={cx}
+                    cy={cy}
+                    color={p.cumulativeProfitUSD >= 0 ? 'var(--accent-cyan)' : 'var(--loss)'}
+                  />
+                )}
+                {!isBaseline && (
+                  <circle cx={cx} cy={cy} r={7} fill="transparent" stroke="none" />
+                )}
                 <circle
                   className="chart-data-dot"
                   cx={cx}
                   cy={cy}
-                  r={isHovered ? 6 : isBaseline ? 3 : (visibleProfitDataPoints.length > 60 ? 2.6 : 3.8)}
+                  r={getPointRadius(isHovered, isBaseline, isLast, visibleProfitDataPoints.length)}
                   fill={isBaseline ? 'var(--accent-cyan)' : isWin ? 'var(--profit)' : isLoss ? 'var(--loss)' : 'var(--warning)'}
-                  strokeWidth={isHovered ? 2 : 1.2}
+                  strokeWidth={isHovered ? 1.5 : 0.75}
                   style={{ transition: 'all 0.15s ease' }}
                 />
               </g>

@@ -118,7 +118,7 @@ export const TradesTableView = ({
   initialTrades = [],
   onTradeDeleted,
   onTradeUpdated,
-  title = 'Database Ledger & Trade History',
+  title = 'Trades',
   onClose,
   isFullScreen = false
 }) => {
@@ -1532,25 +1532,24 @@ export const TradesTableView = ({
                         </span>
                       </button>
                     </p>
-              <p><strong>Macro Bias:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.bias || 'Bullish'}</span></p>
-              <p><strong>Session:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.session}</span></p>
-              <p><strong>Technical Level:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.levelTraded || '-'}</span></p>
-              <p><strong>Entry Trigger:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.entryType}</span></p>
-              <p><strong>Take Profit ({currency}):</strong> <span style={{ color: 'var(--profit)', fontFamily: 'var(--font-mono)', fontWeight: '500' }}>
-                {(() => {
-                  let tp = selectedTrade.takeProfit ?? selectedTrade.takeProfitUSD;
-                  if (!tp) {
-                    try {
-                      const overrides = JSON.parse(localStorage.getItem('tradejourn_tp_overrides') || '{}');
-                      tp = overrides[selectedTrade._id] || overrides[`${selectedTrade.tradeName}_${selectedTrade.date}_${selectedTrade.time || '00:00'}`] || overrides[`${selectedTrade.date}_${selectedTrade.time || '00:00'}`];
-                    } catch (e) {}
-                  }
-                  return format(tp || 0, { showSign: false, decimals: currency === 'JPY' ? 0 : 2 });
-                })()}
-              </span></p>
-              <p><strong>Market Regime:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.marketCondition}</span></p>
-              <p><strong>Prop Firm Challenge:</strong> <span style={{ color: selectedTrade.isPropTrade !== false ? 'var(--profit)' : 'var(--text-muted)', fontWeight: '500' }}>{selectedTrade.isPropTrade !== false ? 'Yes (Counted)' : 'No (Excluded)'}</span></p>
-              <p><strong>Early Exit Catalyst:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.reasonEarlyExit}</span></p>
+                    <p><strong>Macro Bias:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.bias || 'Bullish'}</span></p>
+                    <p><strong>Session:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.session}</span></p>
+                    <p><strong>Technical Level:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.levelTraded || '-'}</span></p>
+                    <p><strong>Entry Trigger:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.entryType}</span></p>
+                    <p><strong>Take Profit ({currency}):</strong> <span style={{ color: 'var(--profit)', fontFamily: 'var(--font-mono)', fontWeight: '500' }}>
+                      {(() => {
+                        let tp = selectedTrade.takeProfit ?? selectedTrade.takeProfitUSD;
+                        if (!tp) {
+                          try {
+                            const overrides = JSON.parse(localStorage.getItem('tradejourn_tp_overrides') || '{}');
+                            tp = overrides[selectedTrade._id] || overrides[`${selectedTrade.tradeName}_${selectedTrade.date}_${selectedTrade.time || '00:00'}`] || overrides[`${selectedTrade.date}_${selectedTrade.time || '00:00'}`];
+                          } catch (e) { }
+                        }
+                        return format(tp || 0, { showSign: false, decimals: currency === 'JPY' ? 0 : 2 });
+                      })()}
+                    </span></p>
+                    <p><strong>Market Regime:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.marketCondition}</span></p>
+                    <p><strong>Early Exit Catalyst:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.reasonEarlyExit}</span></p>
                     <p><strong>Mistakes Recorded:</strong> <span style={{ color: '#ff6685' }}>{(selectedTrade.mistakes || []).join(', ') || 'None (Clean Execution)'}</span></p>
                   </div>
                 </>

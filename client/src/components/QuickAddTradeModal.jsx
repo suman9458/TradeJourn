@@ -66,8 +66,7 @@ const getInitialFormState = () => {
     mistakes: ['None'],
     notes: '',
     screenshotUrl: '',
-    images: [],
-    isPropTrade: true
+    images: []
   };
 };
 
@@ -109,7 +108,7 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
   const clearPendingSubmitStorage = () => {
     try {
       sessionStorage.removeItem(PENDING_SUBMIT_KEY);
-    } catch (e) {}
+    } catch (e) { }
   };
 
   const resetModalState = () => {
@@ -164,7 +163,7 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
             return;
           }
         }
-      } catch (e) {}
+      } catch (e) { }
       resetModalState();
     } else {
       setIsMistakesDropdownOpen(false);
@@ -498,7 +497,6 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
       images: finalImages,
       screenshotUrl: finalImages[0] || form.screenshotUrl || '',
       imageUrl: finalImages[0] || form.screenshotUrl || '',
-      isPropTrade: form.isPropTrade !== false,
       rr: rrNum,
       pips: normalizedResult === 'BE' || normalizedResult === 'PENDING' || normalizedResult === 'DRAFT' ? 0 : pipsNum,
       takeProfit: normalizedResult === 'BE' || normalizedResult === 'PENDING' || normalizedResult === 'DRAFT' ? 0 : baseUsdVal,
@@ -529,7 +527,7 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
         form: { ...form, date: normalizedDate, time: normalizedTime, direction: normalizedDir, result: normalizedResult, instrument: resolvedInstrument },
         ts: Date.now()
       }));
-    } catch (e) {}
+    } catch (e) { }
 
     submitLockRef.current = true;
     try {

@@ -152,7 +152,7 @@ export const UserDetailsView = ({ theme }) => {
       return;
     }
 
-    const confirmMsg = `Are you sure you want to permanently delete trader "${targetUser.name}" (${targetUser.userId})?\n\nThis will permanently purge their account, trades, playbooks, and goals.`;
+    const confirmMsg = `Are you sure you want to permanently delete trader "${targetUser.name}" (${targetUser.userId})?\n\nThis will permanently purge their account, trades, and playbooks.`;
     if (!window.confirm(confirmMsg)) return;
 
     setDeletingId(targetUser.id);
@@ -534,18 +534,18 @@ export const UserDetailsView = ({ theme }) => {
                   border: active
                     ? '1px solid var(--accent-cyan)'
                     : isLight
-                    ? '1px solid #cbd5e1'
-                    : '1px solid rgba(255, 255, 255, 0.1)',
+                      ? '1px solid #cbd5e1'
+                      : '1px solid rgba(255, 255, 255, 0.1)',
                   background: active
                     ? 'rgba(0, 210, 255, 0.15)'
                     : isLight
-                    ? '#ffffff'
-                    : 'rgba(255, 255, 255, 0.04)',
+                      ? '#ffffff'
+                      : 'rgba(255, 255, 255, 0.04)',
                   color: active
                     ? 'var(--accent-cyan)'
                     : isLight
-                    ? '#475569'
-                    : '#94a3b8',
+                      ? '#475569'
+                      : '#94a3b8',
                   transition: 'all 0.15s ease'
                 }}
               >
@@ -756,18 +756,18 @@ export const UserDetailsView = ({ theme }) => {
                               border: u.role === 'admin'
                                 ? '1px solid rgba(245, 158, 11, 0.5)'
                                 : u.role === 'pro'
-                                ? '1px solid rgba(0, 245, 155, 0.4)'
-                                : '1px solid rgba(0, 210, 255, 0.4)',
+                                  ? '1px solid rgba(0, 245, 155, 0.4)'
+                                  : '1px solid rgba(0, 210, 255, 0.4)',
                               background: u.role === 'admin'
                                 ? 'rgba(245, 158, 11, 0.18)'
                                 : u.role === 'pro'
-                                ? 'rgba(0, 245, 155, 0.15)'
-                                : 'rgba(0, 210, 255, 0.12)',
+                                  ? 'rgba(0, 245, 155, 0.15)'
+                                  : 'rgba(0, 210, 255, 0.12)',
                               color: u.role === 'admin'
                                 ? '#f59e0b'
                                 : u.role === 'pro'
-                                ? 'var(--profit)'
-                                : 'var(--accent-cyan)',
+                                  ? 'var(--profit)'
+                                  : 'var(--accent-cyan)',
                               outline: 'none'
                             }}
                           >
@@ -789,20 +789,19 @@ export const UserDetailsView = ({ theme }) => {
                           background: u.tradingExperience === 'Expert'
                             ? 'rgba(0, 245, 155, 0.12)'
                             : u.tradingExperience === 'Beginner'
-                            ? 'rgba(0, 210, 255, 0.12)'
-                            : 'rgba(168, 85, 247, 0.12)',
+                              ? 'rgba(0, 210, 255, 0.12)'
+                              : 'rgba(168, 85, 247, 0.12)',
                           color: u.tradingExperience === 'Expert'
                             ? 'var(--profit)'
                             : u.tradingExperience === 'Beginner'
-                            ? 'var(--accent-cyan)'
-                            : 'var(--accent-purple)',
-                          border: `1px solid ${
-                            u.tradingExperience === 'Expert'
+                              ? 'var(--accent-cyan)'
+                              : 'var(--accent-purple)',
+                          border: `1px solid ${u.tradingExperience === 'Expert'
                               ? 'rgba(0, 245, 155, 0.3)'
                               : u.tradingExperience === 'Beginner'
-                              ? 'rgba(0, 210, 255, 0.3)'
-                              : 'rgba(168, 85, 247, 0.3)'
-                          }`
+                                ? 'rgba(0, 210, 255, 0.3)'
+                                : 'rgba(168, 85, 247, 0.3)'
+                            }`
                         }}>
                           {u.tradingExperience?.toUpperCase() || 'INTERMEDIATE'}
                         </span>
@@ -1000,20 +999,19 @@ export const UserDetailsView = ({ theme }) => {
                       background: selectedTrader.role === 'admin'
                         ? 'rgba(245, 158, 11, 0.2)'
                         : selectedTrader.role === 'pro'
-                        ? 'rgba(0, 245, 155, 0.2)'
-                        : 'rgba(0, 210, 255, 0.2)',
+                          ? 'rgba(0, 245, 155, 0.2)'
+                          : 'rgba(0, 210, 255, 0.2)',
                       color: selectedTrader.role === 'admin'
                         ? '#f59e0b'
                         : selectedTrader.role === 'pro'
-                        ? 'var(--profit)'
-                        : 'var(--accent-cyan)',
-                      border: `1px solid ${
-                        selectedTrader.role === 'admin'
+                          ? 'var(--profit)'
+                          : 'var(--accent-cyan)',
+                      border: `1px solid ${selectedTrader.role === 'admin'
                           ? 'rgba(245, 158, 11, 0.4)'
                           : selectedTrader.role === 'pro'
-                          ? 'rgba(0, 245, 155, 0.4)'
-                          : 'rgba(0, 210, 255, 0.4)'
-                      }`
+                            ? 'rgba(0, 245, 155, 0.4)'
+                            : 'rgba(0, 210, 255, 0.4)'
+                        }`
                     }}>
                       {selectedTrader.role?.toUpperCase()}
                     </span>
@@ -1636,43 +1634,6 @@ export const UserDetailsView = ({ theme }) => {
                                 </div>
                               </div>
                             ))}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Goals & Challenge */}
-                      <div style={{
-                        background: isLight ? '#f8fafc' : 'rgba(255, 255, 255, 0.02)',
-                        border: isLight ? '1px solid #e2e8f0' : '1px solid rgba(255, 255, 255, 0.06)',
-                        borderRadius: '14px',
-                        padding: '20px'
-                      }}>
-                        <h4 style={{ margin: '0 0 14px', fontSize: '0.94rem', fontWeight: '800', color: isLight ? '#0f172a' : '#ffffff' }}>
-                          Prop Firm Challenge & Milestones
-                        </h4>
-
-                        {!deepData?.goal ? (
-                          <p style={{ margin: 0, fontSize: '0.84rem', color: '#94a3b8' }}>Default milestone settings in use.</p>
-                        ) : (
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
-                            <div>
-                              <div style={{ fontSize: '0.72rem', color: '#94a3b8', textTransform: 'uppercase' }}>Challenge Active</div>
-                              <div style={{ fontWeight: '800', color: deepData.goal.isChallengeActive ? 'var(--profit)' : '#94a3b8', marginTop: '2px' }}>
-                                {deepData.goal.isChallengeActive ? 'ACTIVE PROP CHALLENGE' : 'STANDARD GOAL'}
-                              </div>
-                            </div>
-                            <div>
-                              <div style={{ fontSize: '0.72rem', color: '#94a3b8', textTransform: 'uppercase' }}>Account Size</div>
-                              <div style={{ fontWeight: '800', marginTop: '2px' }}>${deepData.goal.accountSize?.toLocaleString()}</div>
-                            </div>
-                            <div>
-                              <div style={{ fontSize: '0.72rem', color: '#94a3b8', textTransform: 'uppercase' }}>Profit Target</div>
-                              <div style={{ fontWeight: '800', color: 'var(--profit)', marginTop: '2px' }}>${deepData.goal.profitTarget?.toLocaleString()}</div>
-                            </div>
-                            <div>
-                              <div style={{ fontSize: '0.72rem', color: '#94a3b8', textTransform: 'uppercase' }}>Max Loss Limit</div>
-                              <div style={{ fontWeight: '800', color: '#ef4444', marginTop: '2px' }}>${deepData.goal.maxLoss?.toLocaleString()}</div>
-                            </div>
                           </div>
                         )}
                       </div>

@@ -416,7 +416,7 @@ export const TRADER_PROBLEMS = [
     problem: 'Inconsistent risk management & early exits',
     impact: 'Cutting winners early and letting losers run destroys positive strategy expectancy.',
     solutionTitle: 'Early Exit & R-Multiple Tracker',
-    solutionDetail: 'Measure planned Risk:Reward against realized R, plus monitor early-exit reasons and Prop Firm daily/overall drawdown limits.'
+    solutionDetail: 'Measure planned Risk:Reward against realized R, plus monitor early-exit reasons and maximum drawdown exposure.'
   }
 ];
 
@@ -424,7 +424,7 @@ export const CORE_FEATURES = [
   {
     id: 'digital-journal',
     title: 'Digital Trading Journal',
-    summary: 'Log Forex, crypto, stock, index, commodity, and prop trades with instrument, direction, session, bias, setup grade, pips, R-multiple, and notes.',
+    summary: 'Log Forex, crypto, stock, index, and commodity trades with instrument, direction, session, bias, setup grade, pips, R-multiple, and notes.',
     tag: 'Core Ledger'
   },
   {
@@ -452,10 +452,10 @@ export const CORE_FEATURES = [
     tag: 'Mindset'
   },
   {
-    id: 'risk-prop',
-    title: 'Risk & Prop Firm Challenge Tracker',
-    summary: 'Monitor account size, profit target progress, overall loss limit, daily loss limit, consistency rule share, and minimum trading days.',
-    tag: 'Prop Firm Ready'
+    id: 'risk-drawdown',
+    title: 'Risk & Drawdown Protection',
+    summary: 'Track realized R-multiples, maximum equity drawdown, early-exit catalysts, mistake attribution, and day-level risk exposure.',
+    tag: 'Risk Analytics'
   },
   {
     id: 'reviews',
@@ -509,7 +509,7 @@ export const HOW_IT_WORKS_STEPS = [
   {
     step: '03',
     title: 'Analyze your trading performance',
-    description: 'Inspect Profit Factor, Win Rate, equity curves, session heatmaps, weekday patterns, and Prop Firm drawdown compliance automatically.'
+    description: 'Inspect Profit Factor, Win Rate, equity curves, session heatmaps, weekday patterns, and drawdown exposure automatically.'
   },
   {
     step: '04',

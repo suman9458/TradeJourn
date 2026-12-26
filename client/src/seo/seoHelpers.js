@@ -102,7 +102,7 @@ export const buildOrganizationSchema = (siteUrl = DEFAULT_SITE_URL) => ({
   logo: `${siteUrl}/favicon.png`,
   email: seoManifest.supportEmail,
   description:
-    'TradeJourn is a trading journal and execution performance analytics platform for Forex, crypto, stock, index, and prop firm traders.'
+    'TradeJourn is a trading journal and execution performance analytics platform for Forex, crypto, stock, index, and commodity traders.'
 });
 
 export const buildWebSiteSchema = (siteUrl = DEFAULT_SITE_URL) => ({
@@ -128,13 +128,13 @@ export const buildSoftwareApplicationSchema = (siteUrl = DEFAULT_SITE_URL) => ({
   operatingSystem: 'Web, Windows (MT5 Connector)',
   url: siteUrl,
   description:
-    'Digital trading journal, MetaTrader 5 trade sync, R-multiple analytics, psychology tracking, prop firm challenge tracker, and AI Coach.',
+    'Digital trading journal, MetaTrader 5 trade sync, R-multiple analytics, psychology tracking, performance reviews, and AI Coach.',
   featureList: [
     'Digital trading journal with setup, session, emotion, and mistake tracking',
     'Win Rate, Profit Factor, Expectancy, R-multiple, and equity curve analytics',
     'MetaTrader 5 automated trade and account synchronization',
     'AI Trading Coach grounded in historical trade performance',
-    'Prop Firm Challenge drawdown and consistency rule tracking',
+    'Daily, weekly, and monthly automated performance reviews',
     'Chart screenshot upload and lightbox review',
     'CSV ledger and PDF performance report exports'
   ]

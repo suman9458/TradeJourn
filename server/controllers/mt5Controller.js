@@ -279,6 +279,40 @@ exports.getAccounts = async (req, res, next) => {
         accObj.status = accObj.status || 'standby';
         accObj.secondsSinceHeartbeat = null;
       }
+
+      if (accObj.status === 'connected') {
+        const cached = activeOpenPositionsCache.get(acc._id.toString());
+        let livePositions = cached && Array.isArray(cached.positions) ? cached.positions : null;
+        if ((!livePositions || livePositions.length === 0) && acc.connectionMethod === 'cloud') {
+          try {
+            const cloudPos = getCloudOpenPositions(acc);
+            if (Array.isArray(cloudPos) && cloudPos.length > 0) {
+              livePositions = cloudPos;
+            }
+          } catch (e) {}
+        }
+
+        if (Array.isArray(livePositions)) {
+          accObj.openPositionsCount = livePositions.length;
+          if (livePositions.length > 0) {
+            const posProfitSum = livePositions.reduce((s, p) => s + (Number(p?.profit) || 0), 0);
+            accObj.liveFloatingProfit = Math.abs(posProfitSum) > 0
+              ? Number(posProfitSum.toFixed(2))
+              : Number(accObj.floatingProfit || 0);
+          } else if (cached?.updatedAt && acc.lastHeartbeat && new Date(cached.updatedAt) >= new Date(acc.lastHeartbeat)) {
+            accObj.liveFloatingProfit = 0;
+          } else {
+            accObj.liveFloatingProfit = Number(accObj.floatingProfit || 0);
+          }
+        } else {
+          accObj.openPositionsCount = 0;
+          accObj.liveFloatingProfit = Number(accObj.floatingProfit || 0);
+        }
+      } else {
+        accObj.openPositionsCount = 0;
+        accObj.liveFloatingProfit = 0;
+      }
+
       return accObj;
     }));
 

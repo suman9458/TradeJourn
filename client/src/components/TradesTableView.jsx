@@ -40,12 +40,14 @@ import {
   getTradePips,
   getTradeR,
   getLocalTodayDateString,
-  getCalendarWeekStartDate,
-  getCalendarMonthStartDate,
   isValidCalendarDate,
   isValidTimeHHmm,
   normalizeTimeHHmm,
-  hasNonCanonicalTradeIdentifiers
+  hasNonCanonicalTradeIdentifiers,
+  INITIAL_LEDGER_FILTERS,
+  LEDGER_FILTER_GROUPS,
+  matchesStructuredTradeFilters,
+  computeStructuredFilterCounts
 } from '../utils/tradeClassification';
 
 const formatR = (val) => {
@@ -53,66 +55,11 @@ const formatR = (val) => {
   return `${num >= 0 ? '+' : ''}${num.toFixed(2)}R`;
 };
 
-const matchesViewFilter = (trade, view) => {
-  if (!trade) return false;
-  if (!view || view === 'All Trades') return true;
-
-  const todayLocal = getLocalTodayDateString();
-  const weekStart = getCalendarWeekStartDate(todayLocal);
-  const monthStart = getCalendarMonthStartDate(todayLocal);
-  const tradeDate = String(trade.date || '').slice(0, 10);
-  const normRes = normalizeTradeResult(trade);
-
-  if (view === 'Today') {
-    return tradeDate === todayLocal;
-  }
-  if (view === 'This Week') {
-    return tradeDate >= weekStart && tradeDate <= todayLocal;
-  }
-  if (view === 'This Month') {
-    return tradeDate >= monthStart && tradeDate <= todayLocal;
-  }
-  if (view === 'Winning Trades') {
-    return normRes === 'WIN';
-  }
-  if (view === 'Losing Trades') {
-    return normRes === 'LOSS';
-  }
-  if (view === 'Breakeven Trades') {
-    return normRes === 'BE';
-  }
-  if (view === 'Pending / Draft') {
-    return normRes === 'PENDING' || normRes === 'DRAFT' || normRes === 'UNKNOWN';
-  }
-  if (view === 'A+ Trades') {
-    return trade.setupRating === 'A+' || trade.tradeGrade === 'A+';
-  }
-  if (view === 'Early Exits') {
-    const reason = trade.reasonEarlyExit || '';
-    const hasReason = reason && !['None', '', 'TP Hit', 'SL Hit'].includes(reason);
-    const hasMistake = Array.isArray(trade.mistakes) && trade.mistakes.some(m => ['Early Exit', 'Moved SL', 'Cut Winner Early'].includes(m));
-    return Boolean(hasReason || hasMistake);
-  }
-  if (view === 'Emotional Trades') {
-    const emotions = ['Fear', 'Greed', 'Impatient', 'Revenge', 'FOMO', 'Overconfident', 'Frustrated', 'Anxious', 'Hesitant', 'Bored'];
-    const isEmo = emotions.includes(trade.emotion);
-    const hasMistake = Array.isArray(trade.mistakes) && trade.mistakes.some(m => ['FOMO', 'Revenge Trading', 'Emotional Execution', 'Greed'].includes(m));
-    return Boolean(isEmo || hasMistake);
-  }
-  if (view === 'Mistake Trades') {
-    return Array.isArray(trade.mistakes) && trade.mistakes.some(m => m && m !== 'None' && m !== '');
-  }
-  if (view === 'London Session') {
-    return (trade.session || '').includes('London');
-  }
-  if (view === 'New York Session') {
-    return (trade.session || '').includes('New York');
-  }
-  if (view === 'Asian Session') {
-    return (trade.session || '').includes('Asian') || (trade.session || '').includes('Tokyo');
-  }
-  return true;
-};
+const isFinePointerDevice = () => (
+  typeof window !== 'undefined'
+  && typeof window.matchMedia === 'function'
+  && window.matchMedia('(hover: hover) and (pointer: fine)').matches
+);
 
 export const TradesTableView = ({
   initialTrades = [],
@@ -137,10 +84,13 @@ export const TradesTableView = ({
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalCount, setTotalCount] = useState(() => Array.isArray(initialTrades) ? initialTrades.length : 0);
-  const [serverFilterCounts, setServerFilterCounts] = useState(null);
+  const [serverStructuredCounts, setServerStructuredCounts] = useState(null);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [viewFilter, setViewFilter] = useState('All Trades');
+  const [filters, setFilters] = useState(INITIAL_LEDGER_FILTERS);
+  const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
+  const [openSubmenuKey, setOpenSubmenuKey] = useState(null);
+  const filterDropdownRef = useRef(null);
   const [sortBy, setSortBy] = useState('date');
   const [order, setOrder] = useState('desc');
   const [updatingDirectionId, setUpdatingDirectionId] = useState(null);
@@ -440,23 +390,71 @@ export const TradesTableView = ({
     }
   };
 
-  const views = [
-    'All Trades',
-    'Today',
-    'This Week',
-    'This Month',
-    'Winning Trades',
-    'Losing Trades',
-    'Breakeven Trades',
-    'Pending / Draft',
-    'A+ Trades',
-    'Early Exits',
-    'Emotional Trades',
-    'Mistake Trades',
-    'London Session',
-    'New York Session',
-    'Asian Session'
-  ];
+  const activeFilterEntries = useMemo(() => {
+    const list = [];
+    for (const group of LEDGER_FILTER_GROUPS) {
+      const selectedVal = filters[group.key];
+      if (selectedVal) {
+        const opt = group.options.find(o => o.value === selectedVal);
+        list.push({
+          key: group.key,
+          groupLabel: group.label,
+          value: selectedVal,
+          label: opt ? opt.label : selectedVal
+        });
+      }
+    }
+    return list;
+  }, [filters]);
+
+  const hasActiveFilters = activeFilterEntries.length > 0;
+
+  // Close cascading filter dropdown on outside click / tap or Escape
+  useEffect(() => {
+    if (!isFilterMenuOpen) return;
+    const handleOutside = (e) => {
+      if (filterDropdownRef.current && !filterDropdownRef.current.contains(e.target)) {
+        setIsFilterMenuOpen(false);
+        setOpenSubmenuKey(null);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') {
+        setIsFilterMenuOpen(false);
+        setOpenSubmenuKey(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isFilterMenuOpen]);
+
+  const handleSelectSubFilter = (groupKey, optionValue) => {
+    setFilters(prev => ({
+      ...prev,
+      [groupKey]: prev[groupKey] === optionValue ? '' : optionValue
+    }));
+    setPage(1);
+    setIsFilterMenuOpen(false);
+    setOpenSubmenuKey(null);
+  };
+
+  const handleClearSingleFilter = (groupKey) => {
+    setFilters(prev => ({ ...prev, [groupKey]: '' }));
+    setPage(1);
+  };
+
+  const handleResetAllFilters = () => {
+    setFilters(INITIAL_LEDGER_FILTERS);
+    setPage(1);
+    setIsFilterMenuOpen(false);
+    setOpenSubmenuKey(null);
+  };
 
   // Debounce search input cleanly to reduce redundant queries on large ledgers
   useEffect(() => {
@@ -474,12 +472,12 @@ export const TradesTableView = ({
   useEffect(() => {
     if (Array.isArray(initialTrades) && initialTrades.length > 0) {
       setMasterTrades(initialTrades);
-      setTrades(prev => (prev.length === 0 && viewFilter === 'All Trades' && !debouncedSearch) ? initialTrades.slice(0, isFullScreen ? 20 : 15) : prev);
+      setTrades(prev => (prev.length === 0 && !hasActiveFilters && !debouncedSearch) ? initialTrades.slice(0, isFullScreen ? 20 : 15) : prev);
       if (window.location.search.includes('openDetail=true')) {
         setSelectedTrade(prev => prev || initialTrades[0]);
       }
     }
-  }, [initialTrades, isFullScreen, viewFilter, debouncedSearch]);
+  }, [initialTrades, isFullScreen, hasActiveFilters, debouncedSearch]);
 
   const pool = useMemo(() => {
     if (Array.isArray(masterTrades) && masterTrades.length > 0) return masterTrades;
@@ -487,28 +485,20 @@ export const TradesTableView = ({
     return [];
   }, [masterTrades, initialTrades]);
 
-  // Prefer server-side filterCounts across ALL matching records; fall back to local pool if server hasn't answered
-  const viewCounts = useMemo(() => {
-    if (serverFilterCounts && typeof serverFilterCounts === 'object') {
-      return serverFilterCounts;
+  // Prefer server-side structuredCounts across ALL matching records; fall back to local pool if server hasn't answered
+  const structuredCounts = useMemo(() => {
+    if (serverStructuredCounts && typeof serverStructuredCounts === 'object') {
+      return serverStructuredCounts;
     }
-    const counts = {};
-    for (const v of views) {
-      if (v === 'All Trades') {
-        counts[v] = pool.length;
-      } else {
-        counts[v] = pool.filter(t => matchesViewFilter(t, v)).length;
-      }
-    }
-    return counts;
-  }, [serverFilterCounts, pool]);
+    return computeStructuredFilterCounts(pool);
+  }, [serverStructuredCounts, pool]);
 
   useEffect(() => {
     fetchTrades();
     return () => {
       if (fetchAbortRef.current) fetchAbortRef.current.abort();
     };
-  }, [page, viewFilter, debouncedSearch, sortBy, order]);
+  }, [page, filters, debouncedSearch, sortBy, order]);
 
   useEffect(() => {
     if (!user || user.isDemo) return;
@@ -554,9 +544,11 @@ export const TradesTableView = ({
       if (debouncedSearch && debouncedSearch.trim()) {
         params.search = debouncedSearch.trim();
       }
-      if (viewFilter && viewFilter !== 'All Trades') {
-        params.view = viewFilter;
-      }
+      if (filters.timeframe) params.timeframe = filters.timeframe;
+      if (filters.session) params.session = filters.session;
+      if (filters.result) params.result = filters.result;
+      if (filters.setupRating) params.setupRating = filters.setupRating;
+      if (filters.emotion) params.emotion = filters.emotion;
 
       setFetchError('');
       const res = await api.getTrades(params, { signal: controller.signal });
@@ -565,10 +557,10 @@ export const TradesTableView = ({
         setTrades(Array.isArray(res.trades) ? res.trades : []);
         setTotalPages(res.totalPages || 1);
         setTotalCount(res.totalCount ?? (Array.isArray(res.trades) ? res.trades.length : 0));
-        if (res.filterCounts) {
-          setServerFilterCounts(res.filterCounts);
+        if (res.structuredCounts) {
+          setServerStructuredCounts(res.structuredCounts);
         }
-        if (viewFilter === 'All Trades' && !debouncedSearch && Array.isArray(res.trades) && res.trades.length > masterTrades.length) {
+        if (!hasActiveFilters && !debouncedSearch && Array.isArray(res.trades) && res.trades.length > masterTrades.length) {
           setMasterTrades(res.trades);
         }
       }
@@ -654,7 +646,11 @@ export const TradesTableView = ({
           sortBy,
           order,
           search: debouncedSearch.trim() || undefined,
-          view: viewFilter !== 'All Trades' ? viewFilter : undefined,
+          timeframe: filters.timeframe || undefined,
+          session: filters.session || undefined,
+          result: filters.result || undefined,
+          setupRating: filters.setupRating || undefined,
+          emotion: filters.emotion || undefined,
           todayDate: getLocalTodayDateString()
         });
         if (res?.success && Array.isArray(res.trades) && res.trades.length > 0) {
@@ -666,7 +662,7 @@ export const TradesTableView = ({
 
       if (!tradesToExport || tradesToExport.length === 0) {
         if (pool && pool.length > 0) {
-          tradesToExport = pool.filter(t => matchesViewFilter(t, viewFilter));
+          tradesToExport = pool.filter(t => matchesStructuredTradeFilters(t, filters));
         }
       }
       if (!tradesToExport || tradesToExport.length === 0) {
@@ -848,25 +844,153 @@ export const TradesTableView = ({
         </div>
       )}
 
-      {/* Filter Quick Chips */}
-      <div className="ledger-filter-chips-container">
-        {views.map(v => {
-          const isActive = viewFilter === v;
-          const count = viewCounts[v] ?? 0;
-          return (
-            <button
-              key={v}
-              type="button"
-              className={`ledger-filter-pill ${isActive ? 'active' : ''}`}
-              onClick={() => { setViewFilter(v); setPage(1); }}
-            >
-              <span>{v}</span>
-              <span className={`ledger-pill-count ${isActive ? 'active' : ''}`}>
-                {count}
-              </span>
-            </button>
-          );
-        })}
+      {/* Cascading Filter Dropdown & Active Filter Summary */}
+      <div className="ledger-filter-toolbar">
+        <div
+          className="ledger-filter-dropdown-wrap"
+          ref={filterDropdownRef}
+          onMouseLeave={() => {
+            if (isFinePointerDevice()) setOpenSubmenuKey(null);
+          }}
+        >
+          <button
+            type="button"
+            className={`ledger-filter-trigger ${isFilterMenuOpen || hasActiveFilters ? 'active' : ''}`}
+            onClick={() => {
+              setIsFilterMenuOpen(prev => {
+                const next = !prev;
+                if (!next) setOpenSubmenuKey(null);
+                return next;
+              });
+            }}
+            aria-expanded={isFilterMenuOpen}
+            aria-haspopup="menu"
+          >
+            <Filter size={14} />
+            <span>Filters</span>
+            {hasActiveFilters && (
+              <span className="ledger-filter-trigger-badge">{activeFilterEntries.length}</span>
+            )}
+            <ChevronDown size={14} className={`ledger-filter-trigger-chevron ${isFilterMenuOpen ? 'open' : ''}`} />
+          </button>
+
+          {isFilterMenuOpen && (
+            <div className="ledger-filter-menu" role="menu" aria-label="Trade filter categories">
+              {LEDGER_FILTER_GROUPS.map((group) => {
+                const isSubOpen = openSubmenuKey === group.key;
+                const selectedVal = filters[group.key];
+                const selectedOption = selectedVal
+                  ? group.options.find(o => o.value === selectedVal)
+                  : null;
+                const groupCounts = structuredCounts[group.key] || {};
+
+                return (
+                  <div
+                    key={group.key}
+                    className={`ledger-filter-category-item ${isSubOpen ? 'open' : ''}`}
+                    onMouseEnter={() => {
+                      if (isFinePointerDevice()) setOpenSubmenuKey(group.key);
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className={`ledger-filter-category-btn ${selectedVal ? 'has-selection' : ''} ${isSubOpen ? 'open' : ''}`}
+                      aria-expanded={isSubOpen}
+                      aria-haspopup="menu"
+                      onClick={() => {
+                        if (isFinePointerDevice()) {
+                          setOpenSubmenuKey(group.key);
+                        } else {
+                          setOpenSubmenuKey(prev => (prev === group.key ? null : group.key));
+                        }
+                      }}
+                    >
+                      <span className="ledger-cat-label">{group.label}</span>
+                      <span className="ledger-cat-right">
+                        {selectedOption && (
+                          <span className="ledger-cat-selected-tag">{selectedOption.label}</span>
+                        )}
+                        <ChevronRight size={14} className={`ledger-cat-arrow ${isSubOpen ? 'rotated' : ''}`} />
+                      </span>
+                    </button>
+
+                    {isSubOpen && (
+                      <div className="ledger-filter-submenu" role="menu" aria-label={`${group.label} options`}>
+                        {group.options.map((opt) => {
+                          const isSelected = selectedVal === opt.value;
+                          const optCount = groupCounts[opt.value] ?? 0;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={isSelected}
+                              className={`ledger-submenu-item ${isSelected ? 'selected' : ''}`}
+                              onClick={() => handleSelectSubFilter(group.key, opt.value)}
+                            >
+                              <span className="ledger-sub-left">
+                                <span className={`ledger-sub-check ${isSelected ? 'visible' : ''}`}>
+                                  <Check size={12} />
+                                </span>
+                                <span>{opt.label}</span>
+                              </span>
+                              <span className="ledger-sub-count">{optCount}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              <div className="ledger-filter-menu-footer">
+                <button
+                  type="button"
+                  className="ledger-filter-reset-menu-btn"
+                  onClick={handleResetAllFilters}
+                  disabled={!hasActiveFilters}
+                >
+                  <span>All Trades</span>
+                  <span className="ledger-sub-count">{structuredCounts.all ?? pool.length}</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Active Filter Indicator Chips */}
+        <div className="ledger-active-chips">
+          {!hasActiveFilters ? (
+            <span className="ledger-all-trades-badge">
+              <span>All Trades</span>
+              <span className="ledger-sub-count">{structuredCounts.all ?? pool.length}</span>
+            </span>
+          ) : (
+            <>
+              {activeFilterEntries.map(entry => (
+                <button
+                  key={entry.key}
+                  type="button"
+                  className="ledger-active-chip"
+                  onClick={() => handleClearSingleFilter(entry.key)}
+                  title={`Clear ${entry.groupLabel}: ${entry.label}`}
+                >
+                  <span className="chip-group">{entry.groupLabel}:</span>
+                  <span className="chip-val">{entry.label}</span>
+                  <X size={12} className="chip-close" />
+                </button>
+              ))}
+              <button
+                type="button"
+                className="ledger-clear-all-btn"
+                onClick={handleResetAllFilters}
+              >
+                Reset
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Visual Presentation: Table Ledger OR Visual Gallery */}
@@ -1169,9 +1293,9 @@ export const TradesTableView = ({
                   <th>Side</th>
                   <th>Session</th>
                   <th>Setup Quality</th>
-                  <th onClick={() => handleSort('result')} style={{ cursor: 'pointer' }}>
+                  <th onClick={() => handleSort('takeProfitUSD')} style={{ cursor: 'pointer' }}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                      Outcome <ArrowUpDown size={12} />
+                      P&amp;L ({symbol}) <ArrowUpDown size={12} />
                     </span>
                   </th>
                   <th onClick={() => handleSort('rResult')} style={{ cursor: 'pointer' }}>
@@ -1180,17 +1304,16 @@ export const TradesTableView = ({
                     </span>
                   </th>
                   <th>Pips</th>
-                  <th>P&L ({symbol})</th>
                   <th>Discipline</th>
                   <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
-                  <tr><td colSpan="13" style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>Querying MongoDB ledger...</td></tr>
+                  <tr><td colSpan="12" style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>Querying MongoDB ledger...</td></tr>
                 ) : trades.length === 0 ? (
                   <tr>
-                    <td colSpan="13" style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-muted)' }}>
+                    <td colSpan="12" style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-muted)' }}>
                       <p style={{ margin: 0, fontSize: '0.92rem', color: '#94a3b8' }}>No trade records match your filter criteria.</p>
                     </td>
                   </tr>
@@ -1307,18 +1430,15 @@ export const TradesTableView = ({
                             {trade.setupRating}
                           </span>
                         </td>
-                        <td>
-                          <span className={`badge ${normRes === 'WIN' ? 'badge-win' : normRes === 'LOSS' ? 'badge-loss' : 'badge-be'}`}>
-                            {normRes}
-                          </span>
+                        <td style={{ fontFamily: 'var(--font-mono)', fontWeight: '500', color: normRes === 'WIN' ? 'var(--profit)' : normRes === 'LOSS' ? 'var(--loss)' : 'var(--text-muted)' }}>
+                          {(normRes === 'PENDING' || normRes === 'DRAFT') ? (
+                            <span className="badge badge-be">{normRes}</span>
+                          ) : formatPnL(trade)}
                         </td>
                         <td style={{ fontFamily: 'var(--font-mono)', color: effR >= 0 ? 'var(--profit)' : 'var(--loss)' }}>
                           {formatR(effR)}
                         </td>
                         <td style={{ fontFamily: 'var(--font-mono)' }}>{effPips}</td>
-                        <td style={{ fontFamily: 'var(--font-mono)', fontWeight: '500', color: normRes === 'WIN' ? 'var(--profit)' : normRes === 'LOSS' ? 'var(--loss)' : 'var(--text-muted)' }}>
-                          {formatPnL(trade)}
-                        </td>
                         <td>
                           <span style={{ fontSize: '0.82rem', fontFamily: 'var(--font-mono)', color: trade.disciplineScore >= 75 ? 'var(--profit)' : 'var(--warning)' }}>
                             {trade.disciplineScore}/100

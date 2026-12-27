@@ -75,6 +75,24 @@ const userSchema = new mongoose.Schema(
       default: 0,
       required: true
     },
+    activeSessions: {
+      type: [
+        {
+          sessionId: { type: String, required: true },
+          device: { type: String, default: 'Browser' },
+          browser: { type: String, default: 'Web App' },
+          ipMasked: { type: String, default: 'Protected' },
+          createdAt: { type: Date, default: Date.now },
+          lastActiveAt: { type: Date, default: Date.now }
+        }
+      ],
+      default: []
+    },
+    revokedSessionIds: {
+      type: [String],
+      select: false,
+      default: []
+    },
     settings: {
       currency: { type: String, default: 'USD' },
       riskPerTrade: { type: Number, default: 1 },

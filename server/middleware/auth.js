@@ -63,7 +63,7 @@ const protect = async (req, res, next) => {
   // 2. Look up user in MongoDB — transient DB failures return 503 so users are NEVER logged out accidentally
   let user;
   try {
-    user = await User.findById(decoded.id).select('-password').maxTimeMS(5000);
+    user = await User.findById(decoded.id).select('-password +revokedSessionIds').maxTimeMS(5000);
   } catch (dbErr) {
     if (typeof next === 'function') {
       return next(dbErr);
@@ -96,6 +96,17 @@ const protect = async (req, res, next) => {
     });
   }
 
+  // Validate per-session revocation if token carries a session identifier
+  if (decoded.sid && Array.isArray(user.revokedSessionIds) && user.revokedSessionIds.includes(decoded.sid)) {
+    return res.status(401).json({
+      success: false,
+      code: 'TOKEN_INVALIDATED',
+      message: 'This login session has been signed out. Please sign in again.',
+      requestId: req.requestId
+    });
+  }
+
+  req.tokenSessionId = decoded.sid || null;
   req.user = user;
   return next();
 };

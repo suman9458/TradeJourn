@@ -7,19 +7,16 @@ import {
   Calendar,
   CalendarCheck,
   Database,
-  User,
-  LogOut,
   Settings,
   Cpu,
   X,
-  Camera,
   MessageSquare,
   Users
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
-export const Sidebar = ({ activeTab, setActiveTab, onOpenAuth, onOpenSettings, isOpen, onClose }) => {
-  const { user, logout } = useAuth();
+export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose }) => {
+  const { user } = useAuth();
 
   const navItems = [
     { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
@@ -30,6 +27,7 @@ export const Sidebar = ({ activeTab, setActiveTab, onOpenAuth, onOpenSettings, i
     { id: 'reviews', label: 'Performance Reviews', icon: CalendarCheck },
     { id: 'ai-coach', label: 'Ai Coach', icon: Bot, badge: 'PRO' },
     { id: 'mt5', label: 'MT5 Integration', icon: Cpu, badge: 'LIVE' },
+    { id: 'settings', label: 'Settings', icon: Settings },
     ...(user?.role === 'admin' ? [
       { id: 'user-details', label: 'User Details', icon: Users, badge: 'ADMIN' },
       { id: 'feedback-responses', label: 'Feedback Responses', icon: MessageSquare, badge: 'ADMIN' }
@@ -61,6 +59,7 @@ export const Sidebar = ({ activeTab, setActiveTab, onOpenAuth, onOpenSettings, i
               return (
                 <button
                   key={item.id}
+                  type="button"
                   className={`nav-item ${isActive ? 'active' : ''}`}
                   onClick={() => {
                     setActiveTab(item.id);
@@ -101,113 +100,6 @@ export const Sidebar = ({ activeTab, setActiveTab, onOpenAuth, onOpenSettings, i
               );
             })}
           </nav>
-        </div>
-
-        {/* Trader Profile Footer (Always Pinned & Accessible) */}
-        <div className="sidebar-profile-footer">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-            <div
-              onClick={onOpenSettings}
-              style={{ display: 'flex', alignItems: 'center', gap: '10px', overflow: 'hidden', cursor: 'pointer', flex: 1, minWidth: 0 }}
-              title="Click to view profile & change photo"
-            >
-              <div
-                className="sidebar-avatar-container"
-                style={{
-                  width: '38px',
-                  height: '38px',
-                  borderRadius: '50%',
-                  background: 'linear-gradient(135deg, rgba(0, 245, 155, 0.2), rgba(0, 210, 255, 0.2))',
-                  border: '1px solid var(--border-medium)',
-                  display: 'grid',
-                  placeItems: 'center',
-                  color: 'var(--profit)',
-                  fontWeight: '800',
-                  fontSize: '0.88rem',
-                  flexShrink: 0,
-                  position: 'relative',
-                  overflow: 'hidden'
-                }}
-              >
-                {user?.avatar ? (
-                  <img
-                    src={user.avatar}
-                    alt={user?.name || 'Trader'}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                  />
-                ) : user?.name ? (
-                  user.name.charAt(0).toUpperCase()
-                ) : (
-                  <User size={16} />
-                )}
-                <div className="sidebar-avatar-hover-badge" title="Change profile photo">
-                  <Camera size={10} color="#ffffff" strokeWidth={2.5} />
-                </div>
-              </div>
-              <div style={{ overflow: 'hidden', minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <p style={{ fontSize: '0.84rem', fontWeight: '700', color: 'var(--text-white)', whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>
-                    {user?.name || 'Guest Trader'}
-                  </p>
-                  {user?.role === 'admin' ? (
-                    <span style={{
-                      fontSize: '0.58rem',
-                      fontWeight: '900',
-                      padding: '1px 6px',
-                      borderRadius: '4px',
-                      letterSpacing: '0.06em',
-                      background: 'rgba(245, 158, 11, 0.2)',
-                      color: '#f59e0b',
-                      border: '1px solid rgba(245, 158, 11, 0.4)',
-                      flexShrink: 0
-                    }}>
-                      ADMIN
-                    </span>
-                  ) : user?.tradingExperience ? (
-                    <span style={{
-                      fontSize: '0.58rem',
-                      fontWeight: '800',
-                      padding: '1px 5px',
-                      borderRadius: '4px',
-                      letterSpacing: '0.04em',
-                      background: user.tradingExperience === 'Expert' ? 'rgba(0, 245, 155, 0.15)' : user.tradingExperience === 'Beginner' ? 'rgba(0, 210, 255, 0.15)' : 'rgba(168, 85, 247, 0.15)',
-                      color: user.tradingExperience === 'Expert' ? 'var(--profit)' : user.tradingExperience === 'Beginner' ? 'var(--accent-cyan)' : 'var(--accent-purple)',
-                      border: `1px solid ${user.tradingExperience === 'Expert' ? 'rgba(0, 245, 155, 0.3)' : user.tradingExperience === 'Beginner' ? 'rgba(0, 210, 255, 0.3)' : 'rgba(168, 85, 247, 0.3)'}`,
-                      flexShrink: 0
-                    }}>
-                      {user.tradingExperience.toUpperCase()}
-                    </span>
-                  ) : null}
-                </div>
-                <p
-                  style={{
-                    fontSize: '0.72rem',
-                    color: 'var(--accent-cyan)',
-                    fontFamily: 'var(--font-mono)',
-                    fontWeight: '600',
-                    whiteSpace: 'nowrap',
-                    textOverflow: 'ellipsis',
-                    overflow: 'hidden'
-                  }}
-                  title={user?.userId || (user?.email ? `@${user.email.split('@')[0]}` : '@trader')}
-                >
-                  {user?.userId || (user?.email ? `@${user.email.split('@')[0]}` : '@trader')}
-                </p>
-              </div>
-            </div>
-
-            <div className="sidebar-footer-actions">
-              <button className="sidebar-footer-btn" title="Trader Settings" onClick={onOpenSettings} aria-label="Trader Settings">
-                <Settings size={15} />
-              </button>
-              <button className="sidebar-footer-btn accent" title="Sign In or Switch Account" onClick={onOpenAuth} aria-label="Account">
-                <User size={15} />
-              </button>
-              <button className="sidebar-footer-btn danger" title="Sign Out" onClick={logout} aria-label="Sign Out">
-                <LogOut size={15} />
-              </button>
-            </div>
-          </div>
         </div>
       </aside>
     </>

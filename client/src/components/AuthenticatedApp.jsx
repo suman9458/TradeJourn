@@ -15,8 +15,8 @@ import { MT5IntegrationView } from './MT5IntegrationView';
 import { QuickAddTradeModal } from './QuickAddTradeModal';
 import { ResetDatasetModal } from './ResetDatasetModal';
 import { ExportPDFModal } from './ExportPDFModal';
-import { AuthModal } from './AuthModal';
 import { SettingsModal } from './SettingsModal';
+import { ProfileModal } from './ProfileModal';
 import { SetupPinModal } from './SetupPinModal';
 import { FeedbackResponsesView } from './FeedbackResponsesView';
 import { UserDetailsView } from './UserDetailsView';
@@ -37,7 +37,7 @@ import {
   dismissNotificationPrompt
 } from '../utils/reminderHelper';
 
-const VALID_TABS = ['overview', 'calendar', 'charts', 'analytics', 'ai-coach', 'reviews', 'database', 'mt5', 'feedback-responses', 'user-details'];
+const VALID_TABS = ['overview', 'calendar', 'charts', 'analytics', 'ai-coach', 'reviews', 'database', 'mt5', 'settings', 'feedback-responses', 'user-details'];
 
 const TAB_TITLES = {
   overview: 'TradeJourn - Dashboard',
@@ -48,6 +48,7 @@ const TAB_TITLES = {
   reviews: 'TradeJourn - Performance Reviews',
   database: 'TradeJourn - Trades',
   mt5: 'TradeJourn - MT5 Integration',
+  settings: 'TradeJourn - Settings',
   'feedback-responses': 'TradeJourn - Feedback Responses',
   'user-details': 'TradeJourn - User Details'
 };
@@ -71,8 +72,7 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
   const [isExportPDFOpen, setIsExportPDFOpen] = useState(false);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
-  const [isAuthOpen, setIsAuthOpen] = useState(false);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isSetupPinOpen, setIsSetupPinOpen] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
@@ -389,8 +389,7 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
       setIsAddTradeOpen(false);
       setIsResetModalOpen(false);
       setIsExportPDFOpen(false);
-      setIsSettingsOpen(false);
-      setIsAuthOpen(false);
+      setIsProfileOpen(false);
       setIsMobileNavOpen(false);
 
       const urlParams = new URLSearchParams(window.location.search);
@@ -510,8 +509,6 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
         activeTab={activeTab}
         setActiveTab={handleTabChange}
         stats={stats}
-        onOpenAuth={() => setIsAuthOpen(true)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
         isOpen={isMobileNavOpen}
         onClose={() => setIsMobileNavOpen(false)}
       />
@@ -523,8 +520,8 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
           onRefresh={() => setIsResetModalOpen(true)}
           onResetDataset={() => setIsResetModalOpen(true)}
           onToggleSidebar={() => setIsMobileNavOpen(prev => !prev)}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-          onOpenAuth={() => setIsAuthOpen(true)}
+          onOpenProfile={() => setIsProfileOpen(true)}
+          onOpenSettings={() => handleTabChange('settings')}
           onNavigateTab={handleTabChange}
           theme={theme}
           onToggleTheme={toggleTheme}
@@ -632,6 +629,14 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
             <MT5IntegrationView trades={recentTrades} stats={stats} />
           )}
 
+          {activeTab === 'settings' && (
+            <SettingsModal
+              isPage
+              isOpen
+              onClearData={() => setIsResetModalOpen(true)}
+            />
+          )}
+
           {activeTab === 'feedback-responses' && (
             <FeedbackResponsesView theme={theme} />
           )}
@@ -654,19 +659,18 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
         onTradeSaved={handleRefresh}
       />
 
-      <AuthModal
-        isOpen={isAuthOpen}
-        onClose={() => setIsAuthOpen(false)}
-      />
-
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-      />
-
       <SetupPinModal
         isOpen={isSetupPinOpen}
         onClose={handleCloseSetupPin}
+      />
+
+      <ProfileModal
+        isOpen={isProfileOpen}
+        onClose={() => setIsProfileOpen(false)}
+        onOpenSettings={() => {
+          setIsProfileOpen(false);
+          handleTabChange('settings');
+        }}
       />
 
       <ResetDatasetModal

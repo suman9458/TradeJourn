@@ -1354,4 +1354,129 @@ describe('🛡️ TradeJourn Security Hardening Test Suite (OWASP Top 10 Hardene
       assert.equal(regCheck.success, false);
     });
   });
+
+  // =========================================================================
+  // SEC-SESSIONS: Single-Session Revocation & Logout-All Enforcement
+  // =========================================================================
+  describe('SEC-SESSIONS: Login Session Listing, Single Revoke & Global Logout', () => {
+    const User = require('../models/User');
+    const authController = require('../controllers/authController');
+
+    test('protect rejects tokens whose sid is in revokedSessionIds while allowing active sibling sessions', async () => {
+      const secret = getJwtSecret();
+      const revokedToken = jwt.sign({ id: 'user_sess_1', tokenVersion: 2, sid: 'sid_revoked' }, secret, { expiresIn: '1h' });
+      const activeToken = jwt.sign({ id: 'user_sess_1', tokenVersion: 2, sid: 'sid_active' }, secret, { expiresIn: '1h' });
+
+      const originalFindById = User.findById;
+      const mockUser = {
+        _id: 'user_sess_1',
+        role: 'pro',
+        tokenVersion: 2,
+        revokedSessionIds: ['sid_revoked']
+      };
+      User.findById = () => ({
+        select: () => ({
+          maxTimeMS: async () => mockUser
+        })
+      });
+
+      try {
+        let blockedStatus = null;
+        let blockedBody = null;
+        let blockedNext = false;
+        await protect(
+          { headers: { authorization: `Bearer ${revokedToken}` } },
+          {
+            status: (code) => {
+              blockedStatus = code;
+              return { json: (body) => { blockedBody = body; } };
+            }
+          },
+          () => { blockedNext = true; }
+        );
+        assert.equal(blockedStatus, 401);
+        assert.equal(blockedBody.code, 'TOKEN_INVALIDATED');
+        assert.equal(blockedNext, false);
+
+        const activeReq = { headers: { authorization: `Bearer ${activeToken}` } };
+        let activeNext = false;
+        await protect(
+          activeReq,
+          { status: () => ({ json: () => {} }) },
+          () => { activeNext = true; }
+        );
+        assert.equal(activeNext, true);
+        assert.equal(activeReq.tokenSessionId, 'sid_active');
+      } finally {
+        User.findById = originalFindById;
+      }
+    });
+
+    test('logoutUser revokes current sid only; logoutAllSessions bumps tokenVersion & clears activeSessions', async () => {
+      const originalUpdate = User.findByIdAndUpdate;
+      const updates = [];
+      User.findByIdAndUpdate = async (id, updateObj) => {
+        updates.push({ id, updateObj });
+        return {};
+      };
+
+      try {
+        let singleJson = null;
+        await authController.logoutUser(
+          { user: { _id: 'u_99', role: 'pro' }, tokenSessionId: 'sid_current_dev' },
+          { json: (body) => { singleJson = body; } },
+          (err) => { throw err; }
+        );
+        assert.equal(singleJson.success, true);
+        assert.deepEqual(updates[0].updateObj.$pull, { activeSessions: { sessionId: 'sid_current_dev' } });
+        assert.equal(updates[0].updateObj.$inc, undefined, 'Single-device logout must NOT bump global tokenVersion when sid exists');
+
+        let allJson = null;
+        await authController.logoutAllSessions(
+          { user: { _id: 'u_99', role: 'pro' }, tokenSessionId: 'sid_current_dev' },
+          { json: (body) => { allJson = body; } },
+          (err) => { throw err; }
+        );
+        assert.equal(allJson.success, true);
+        assert.deepEqual(updates[1].updateObj.$inc, { tokenVersion: 1 });
+        assert.deepEqual(updates[1].updateObj.$set, { activeSessions: [], revokedSessionIds: [] });
+      } finally {
+        User.findByIdAndUpdate = originalUpdate;
+      }
+    });
+
+    test('getLoginSessions lists active sessions and flags only the matching current sid', async () => {
+      const originalFindById = User.findById;
+      User.findById = () => ({
+        select: async () => ({
+          activeSessions: [
+            { sessionId: 'sid_laptop', device: 'Windows', browser: 'Chrome', ipMasked: '203.0.113.x', lastActiveAt: new Date('2026-12-27T05:00:00Z') },
+            { sessionId: 'sid_phone', device: 'iPhone', browser: 'Safari', ipMasked: '198.51.100.x', lastActiveAt: new Date('2026-12-26T20:00:00Z') }
+          ]
+        })
+      });
+
+      try {
+        let payload = null;
+        await authController.getLoginSessions(
+          {
+            user: { _id: 'u_99', role: 'pro' },
+            tokenSessionId: 'sid_laptop',
+            headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0) Chrome/130.0' },
+            ip: '203.0.113.42'
+          },
+          { json: (body) => { payload = body; } },
+          (err) => { throw err; }
+        );
+
+        assert.equal(payload.success, true);
+        assert.equal(payload.sessions.length, 2);
+        assert.equal(payload.sessions[0].isCurrent, true);
+        assert.equal(payload.sessions[1].isCurrent, false);
+        assert.equal(payload.sessions[0].ipMasked, '203.0.113.x');
+      } finally {
+        User.findById = originalFindById;
+      }
+    });
+  });
 });

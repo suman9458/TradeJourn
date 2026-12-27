@@ -1,12 +1,164 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Settings, Check, User, Calendar, Mail, Phone, AtSign, Sparkles, Sliders, ShieldCheck, ExternalLink, Camera, Upload, Trash2, Loader2, KeyRound } from 'lucide-react';
+import { X, Settings, Check, User, Calendar, Mail, Phone, AtSign, Sparkles, Sliders, ShieldCheck, ExternalLink, Camera, Upload, Trash2, Loader2, KeyRound, Monitor, Smartphone, LogOut, RefreshCw, AlertTriangle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { api } from '../services/api';
+import { uploadAvatarImage } from '../utils/imageHelper';
 import { MAJOR_CURRENCIES } from '../utils/currencyHelper';
 
-export const SettingsModal = ({ isOpen, onClose }) => {
-  const { user, updateUserSettings } = useAuth();
+const detectClientSessionMeta = () => {
+  const ua = typeof navigator !== 'undefined' ? String(navigator.userAgent || '') : '';
+  let device = 'Desktop / Browser';
+  if (/android/i.test(ua)) device = 'Android Device';
+  else if (/iphone|ipad|ipod/i.test(ua)) device = 'iPhone / iPad';
+  else if (/macintosh|mac os x/i.test(ua)) device = 'Mac';
+  else if (/windows/i.test(ua)) device = 'Windows PC';
+  else if (/linux/i.test(ua)) device = 'Linux PC';
+
+  let browser = 'Web Browser';
+  if (/edg(?:a|ios)?\//i.test(ua)) browser = 'Microsoft Edge';
+  else if (/opr\//i.test(ua) || /opera/i.test(ua)) browser = 'Opera';
+  else if (/samsungbrowser/i.test(ua)) browser = 'Samsung Internet';
+  else if (/firefox|fxios/i.test(ua)) browser = 'Firefox';
+  else if (/chrome|crios/i.test(ua)) browser = 'Chrome';
+  else if (/safari/i.test(ua)) browser = 'Safari';
+
+  return { device, browser };
+};
+
+export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClearData }) => {
+  const { user, updateUserSettings, logout, logoutAll } = useAuth();
+  const isDemoProfile = user?.role === 'demo' || user?.isDemo || user?.email === 'protrader@tradejourn.com';
+  const [sessions, setSessions] = useState([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsError, setSessionsError] = useState('');
+  const [revokingSessionId, setRevokingSessionId] = useState('');
+  const [pinSaving, setPinSaving] = useState(false);
+  const [pinSaved, setPinSaved] = useState(false);
+  const [pinError, setPinError] = useState('');
+  const [confirmLogoutAll, setConfirmLogoutAll] = useState(false);
+  const [signingOutAll, setSigningOutAll] = useState(false);
+  const [signingOutCurrent, setSigningOutCurrent] = useState(false);
+
+  const formatSessionTime = (iso, isCurrent = false) => {
+    if (isCurrent) return 'Active now';
+    if (!iso) return 'Recently active';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return 'Active';
+    const diffMs = Date.now() - d.getTime();
+    if (diffMs >= 0 && diffMs < 60000) return 'Active just now';
+    if (diffMs >= 60000 && diffMs < 3600000) return `Active ${Math.floor(diffMs / 60000)}m ago`;
+    return `Active ${d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
+  };
+
+  const loadLoginSessions = async () => {
+    const localMeta = detectClientSessionMeta();
+    if (isDemoProfile) {
+      setSessions([
+        {
+          sessionId: 'demo-current',
+          device: localMeta.device,
+          browser: `${localMeta.browser} (Demo)`,
+          ipMasked: 'Shared Demo',
+          lastActiveAt: new Date().toISOString(),
+          isCurrent: true
+        }
+      ]);
+      setSessionsError('');
+      setSessionsLoading(false);
+      return;
+    }
+    setSessionsLoading(true);
+    setSessionsError('');
+    try {
+      const res = await api.getLoginSessions();
+      if (Array.isArray(res?.sessions)) {
+        setSessions(res.sessions);
+      } else {
+        setSessions([]);
+      }
+    } catch (err) {
+      setSessionsError(err?.message || 'Unable to load active login sessions');
+    } finally {
+      setSessionsLoading(false);
+    }
+  };
+
+  const handleRevokeSession = async (sessionId) => {
+    if (!sessionId || isDemoProfile) return;
+    setRevokingSessionId(sessionId);
+    setSessionsError('');
+    try {
+      const res = await api.revokeLoginSession(sessionId);
+      if (Array.isArray(res?.sessions)) {
+        setSessions(res.sessions);
+      } else {
+        setSessions(prev => prev.filter(s => s.sessionId !== sessionId));
+      }
+    } catch (err) {
+      setSessionsError(err?.message || 'Failed to revoke login session');
+    } finally {
+      setRevokingSessionId('');
+    }
+  };
+
+  const handleSavePin = async () => {
+    setPinError('');
+    setPinSaved(false);
+    if (!securityPin || securityPin === '••••') {
+      setPinError('Enter a new 4-digit PIN before saving.');
+      return;
+    }
+    if (!/^\d{4}$/.test(securityPin)) {
+      setPinError('Security PIN must be exactly 4 numeric digits.');
+      return;
+    }
+    setPinSaving(true);
+    try {
+      await updateUserSettings({ securityPin });
+      setSecurityPin('••••');
+      setPinSaved(true);
+      setTimeout(() => setPinSaved(false), 3000);
+    } catch (err) {
+      setPinError(err?.message || 'Failed to update Security PIN');
+    } finally {
+      setPinSaving(false);
+    }
+  };
+
+  const handleLogoutCurrent = async () => {
+    if (signingOutCurrent) return;
+    setSigningOutCurrent(true);
+    try {
+      await logout();
+    } finally {
+      setSigningOutCurrent(false);
+    }
+  };
+
+  const handleLogoutAllSessions = async () => {
+    if (signingOutAll) return;
+    if (!confirmLogoutAll) {
+      setConfirmLogoutAll(true);
+      return;
+    }
+    setSigningOutAll(true);
+    try {
+      if (logoutAll) {
+        await logoutAll();
+      } else {
+        await logout();
+      }
+    } finally {
+      setSigningOutAll(false);
+      setConfirmLogoutAll(false);
+    }
+  };
+
+  const handleTriggerClearData = () => {
+    if (!isPage && onClose) onClose();
+    if (onClearData) onClearData();
+  };
   const { currency: globalCurrency, setCurrency: setGlobalCurrency } = useCurrency();
   const isAdmin = user?.role === 'admin';
 
@@ -71,64 +223,13 @@ export const SettingsModal = ({ isOpen, onClose }) => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isAvatarPreviewOpen]);
 
-  // Process & compress uploaded image file into centered square
-  const processImageFile = (file) => {
-    return new Promise((resolve, reject) => {
-      if (!file.type.startsWith('image/')) {
-        reject(new Error('Please select an image file (PNG, JPG, WEBP)'));
-        return;
-      }
-      if (file.size > 10 * 1024 * 1024) {
-        reject(new Error('Image is too large. Please select an image under 10MB'));
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const targetSize = 512;
-          canvas.width = targetSize;
-          canvas.height = targetSize;
-          const ctx = canvas.getContext('2d');
-
-          // Centered square crop
-          const minDim = Math.min(img.width, img.height);
-          const startX = (img.width - minDim) / 2;
-          const startY = (img.height - minDim) / 2;
-
-          ctx.drawImage(img, startX, startY, minDim, minDim, 0, 0, targetSize, targetSize);
-          const compressedDataUrl = canvas.toDataURL('image/webp', 0.88);
-          resolve(compressedDataUrl);
-        };
-        img.onerror = () => reject(new Error('Failed to load image file'));
-        img.src = e.target.result;
-      };
-      reader.onerror = () => reject(new Error('Failed to read file from disk'));
-      reader.readAsDataURL(file);
-    });
-  };
-
   const handlePhotoUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadingPhoto(true);
     setErrorMsg('');
     try {
-      const compressedDataUrl = await processImageFile(file);
-      let finalAvatarUrl = compressedDataUrl;
-
-      // Try uploading to Cloudinary CDN if configured
-      try {
-        const uploadRes = await api.uploadImage(compressedDataUrl);
-        if (uploadRes?.url) {
-          finalAvatarUrl = uploadRes.url;
-        }
-      } catch (cloudErr) {
-        // Fall back gracefully to direct base64 data URL
-        console.info('Cloudinary direct storage fallback active');
-      }
-
+      const finalAvatarUrl = await uploadAvatarImage(file);
       setAvatar(finalAvatarUrl);
       await updateUserSettings({ avatar: finalAvatarUrl });
       setPhotoSuccess(true);
@@ -156,7 +257,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
     }
   };
 
-  if (!isOpen) return null;
+  if (!isPage && !isOpen) return null;
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -214,8 +315,8 @@ export const SettingsModal = ({ isOpen, onClose }) => {
       setSaved(true);
       setTimeout(() => {
         setSaved(false);
-        onClose();
-      }, 1000);
+        if (!isPage && onClose) onClose();
+      }, isPage ? 2000 : 1000);
     } catch (err) {
       setErrorMsg(err.message || 'Failed to update settings');
     } finally {
@@ -223,70 +324,72 @@ export const SettingsModal = ({ isOpen, onClose }) => {
     }
   };
 
-  return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div
-        className="modal-content settings-modal-slate"
-        onClick={e => e.stopPropagation()}
-        style={{
-          maxWidth: '580px',
-          width: '100%',
-          height: 'min(740px, calc(100dvh - 32px))',
-          maxHeight: '90vh',
-          display: 'flex',
-          flexDirection: 'column'
-        }}
-      >
-        <div className="modal-header" style={{ paddingBottom: '14px', borderBottom: '1px solid var(--border-subtle)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div className="settings-header-badge">
-              <Settings size={18} />
-            </div>
-            <div>
-              <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: '800' }}>Trader Profile & Account Settings</h3>
-            </div>
+  const settingsCardInner = (
+    <>
+      <div className={isPage ? 'panel-header' : 'modal-header'} style={{ paddingBottom: '14px', borderBottom: '1px solid var(--border-subtle)', marginBottom: isPage ? '12px' : undefined }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div className="settings-header-badge">
+            <Settings size={18} />
           </div>
-          <button className="btn-close" onClick={onClose}><X size={20} /></button>
-        </div>
-
-        {/* Segmented Tab Navigation */}
-        <div className="settings-tabs-track">
-          <button
-            type="button"
-            onClick={() => setActiveTab('profile')}
-            className={`settings-tab-btn ${activeTab === 'profile' ? 'active' : ''}`}
-          >
-            <User size={14} />
-            <span>Profile & Identity</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('trading')}
-            className={`settings-tab-btn ${activeTab === 'trading' ? 'active' : ''}`}
-          >
-            <Sliders size={14} />
-            <span>Trading & Risk</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('ai')}
-            className={`settings-tab-btn ${activeTab === 'ai' ? 'active' : ''}`}
-          >
-            <Sparkles size={14} />
-            <span>AI Coach</span>
-          </button>
-        </div>
-
-        {errorMsg && (
-          <div style={{ padding: '10px 14px', background: 'rgba(255, 77, 77, 0.15)', border: '1px solid rgba(255, 77, 77, 0.4)', borderRadius: 'var(--radius-sm)', color: '#ff7373', fontSize: '0.84rem', marginTop: '12px' }}>
-            {errorMsg}
+          <div>
+            <h3 style={{ margin: 0, fontSize: isPage ? '1.12rem' : '1.05rem', fontWeight: '600', letterSpacing: '-0.01em' }}>Trader Profile &amp; Account Settings</h3>
           </div>
+        </div>
+        {!isPage && onClose && (
+          <button type="button" className="btn-close" onClick={onClose}><X size={20} /></button>
         )}
+      </div>
 
-        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px', padding: '16px 2px 4px 2px' }}>
+      {/* Segmented Tab Navigation */}
+      <div className="settings-tabs-track">
+        <button
+          type="button"
+          onClick={() => setActiveTab('profile')}
+          className={`settings-tab-btn ${activeTab === 'profile' ? 'active' : ''}`}
+        >
+          <User size={14} />
+          <span>Profile & Identity</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('trading')}
+          className={`settings-tab-btn ${activeTab === 'trading' ? 'active' : ''}`}
+        >
+          <Sliders size={14} />
+          <span>Trading & Risk</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('ai')}
+          className={`settings-tab-btn ${activeTab === 'ai' ? 'active' : ''}`}
+        >
+          <Sparkles size={14} />
+          <span>AI Coach</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('security');
+            setConfirmLogoutAll(false);
+            loadLoginSessions();
+          }}
+          className={`settings-tab-btn ${activeTab === 'security' ? 'active' : ''}`}
+        >
+          <ShieldCheck size={14} />
+          <span>Security</span>
+        </button>
+      </div>
+
+      {errorMsg && (
+        <div style={{ padding: '10px 14px', background: 'rgba(255, 77, 77, 0.15)', border: '1px solid rgba(255, 77, 77, 0.4)', borderRadius: 'var(--radius-sm)', color: '#ff7373', fontSize: '0.84rem', marginTop: '12px' }}>
+          {errorMsg}
+        </div>
+      )}
+
+      <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+        <div style={{ flex: 1, minHeight: 0, overflowY: isPage ? 'visible' : 'auto', display: 'flex', flexDirection: 'column', gap: '16px', padding: '16px 2px 4px 2px' }}>
           {/* TAB 1: Profile & Personal Details */}
           {activeTab === 'profile' && (
             <div style={{ display: 'grid', gap: '16px' }}>
@@ -321,15 +424,15 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                       width: '68px',
                       height: '68px',
                       borderRadius: '50%',
-                      background: 'linear-gradient(135deg, rgba(113, 113, 122, 0.14), rgba(99, 102, 241, 0.14))',
-                      border: '2px solid #d4d4d8',
+                      background: 'linear-gradient(135deg, rgba(2, 132, 199, 0.12), rgba(5, 150, 105, 0.12))',
+                      border: '2px solid var(--border-medium)',
                       display: 'grid',
                       placeItems: 'center',
                       overflow: 'hidden',
-                      boxShadow: '0 2px 10px rgba(24, 24, 27, 0.08)',
+                      boxShadow: '0 2px 10px rgba(15, 23, 42, 0.08)',
                       color: 'var(--text-primary)',
-                      fontSize: '1.6rem',
-                      fontWeight: '800',
+                      fontSize: '1.5rem',
+                      fontWeight: '600',
                       cursor: avatar ? 'pointer' : 'default'
                     }}
                   >
@@ -361,12 +464,12 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                 {/* Trader Name & Upload Action */}
                 <div style={{ flex: 1, minWidth: '180px', display: 'flex', flexDirection: 'column', gap: '8px', justifyContent: 'center' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <h4 style={{ margin: 0, fontSize: '1.05rem', fontWeight: '800', color: 'var(--text-white)' }}>
+                    <h4 style={{ margin: 0, fontSize: '1.02rem', fontWeight: '600', color: 'var(--text-white)' }}>
                       {name || user?.name || user?.username || 'Trader'}
                     </h4>
                     {photoSuccess && (
-                      <span style={{ fontSize: '0.72rem', color: '#4f46e5', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        <Check size={12} strokeWidth={3} /> Photo Updated!
+                      <span style={{ fontSize: '0.72rem', color: 'var(--profit)', fontWeight: '500', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <Check size={12} strokeWidth={2.5} /> Photo Updated!
                       </span>
                     )}
                   </div>
@@ -387,7 +490,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                       style={{
                         padding: '7px 14px',
                         fontSize: '0.78rem',
-                        fontWeight: '700',
+                        fontWeight: '500',
                         display: 'flex',
                         alignItems: 'center',
                         gap: '6px',
@@ -509,72 +612,6 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                   </select>
                 </label>
               </div>
-
-              <div className="form-grid-2">
-                <label style={{ gridColumn: 'span 2' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <KeyRound size={13} color="#64748b" />
-                      <span>4-Digit Security PIN (Password Recovery)</span>
-                    </span>
-                    {user?.hasSecurityPin ? (
-                      <span className="settings-pin-badge">
-                        <Check size={11} strokeWidth={3} /> PIN Set (••••)
-                      </span>
-                    ) : (
-                      <span
-                        style={{
-                          fontSize: '0.72rem',
-                          fontWeight: 600,
-                          color: '#64748b',
-                          background: 'rgba(100, 116, 139, 0.12)',
-                          border: '1px solid rgba(100, 116, 139, 0.25)',
-                          padding: '2px 8px',
-                          borderRadius: '12px'
-                        }}
-                      >
-                        Not Set
-                      </span>
-                    )}
-                  </div>
-                  <div style={{ position: 'relative' }}>
-                    <input
-                      type={securityPin === '••••' ? 'text' : 'password'}
-                      maxLength={4}
-                      inputMode="numeric"
-                      pattern="[0-9]{4}"
-                      value={securityPin}
-                      onFocus={() => {
-                        if (securityPin === '••••') {
-                          setSecurityPin('');
-                        }
-                      }}
-                      onChange={e => setSecurityPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                      placeholder={user?.hasSecurityPin ? "••••" : "Set 4-digit PIN (e.g. 1234)"}
-                      style={{
-                        letterSpacing: securityPin === '••••' ? '6px' : 'normal',
-                        fontFamily: securityPin === '••••' ? 'monospace' : 'inherit',
-                        fontSize: securityPin === '••••' ? '1.05rem' : 'inherit'
-                      }}
-                      autoComplete="off"
-                    />
-                    {user?.hasSecurityPin && securityPin === '••••' && (
-                      <button
-                        type="button"
-                        onClick={() => setSecurityPin('')}
-                        className="settings-inline-btn"
-                      >
-                        Change PIN
-                      </button>
-                    )}
-                  </div>
-                  <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '4px', display: 'block' }}>
-                    {user?.hasSecurityPin
-                      ? "4-digit PIN is active (shown as ••••). To change your PIN, click 'Change PIN' or type a new 4-digit PIN above."
-                      : "Used to instantly reset your password via the login screen without needing an external OTP."}
-                  </span>
-                </label>
-              </div>
             </div>
           )}
 
@@ -632,7 +669,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                 <>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', fontWeight: '700' }}>AI Provider:</span>
+                      <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', fontWeight: '500' }}>AI Provider:</span>
                       <button
                         type="button"
                         className={aiProvider === 'gemini' ? 'btn-primary' : 'btn-secondary'}
@@ -662,7 +699,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                         href="https://aistudio.google.com/app/apikey"
                         target="_blank"
                         rel="noreferrer"
-                        style={{ fontSize: '0.76rem', color: '#4f46e5', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px', textDecoration: 'none' }}
+                        style={{ fontSize: '0.76rem', color: 'var(--accent-cyan)', fontWeight: 500, display: 'inline-flex', alignItems: 'center', gap: '4px', textDecoration: 'none' }}
                       >
                         Get Free Gemini Key <ExternalLink size={11} />
                       </a>
@@ -673,7 +710,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                     <span>
                       {aiProvider === 'gemini' ? 'Google Gemini API Key (Global Admin Key)' : 'OpenAI API Key (Global Admin Key)'}
                       {((aiProvider === 'gemini' && user?.settings?.hasGeminiApiKey) || (aiProvider === 'openai' && user?.settings?.hasAiApiKey)) && (
-                        <span style={{ marginLeft: '8px', color: 'var(--profit)', fontWeight: 700, fontSize: '0.74rem' }}>
+                        <span style={{ marginLeft: '8px', color: 'var(--profit)', fontWeight: 500, fontSize: '0.74rem' }}>
                           Saved ({aiProvider === 'gemini' ? user.settings.geminiKeyMask : user.settings.aiKeyMask})
                         </span>
                       )}
@@ -711,54 +748,357 @@ export const SettingsModal = ({ isOpen, onClose }) => {
             </div>
           )}
 
-          </div>
+          {/* TAB 4: Security, Sessions & Data Controls */}
+          {activeTab === 'security' && (
+            <div className="settings-security-stack">
+              {/* 1. Active Login Sessions */}
+              <div className="settings-sec-card">
+                <div className="settings-sec-header">
+                  <div>
+                    <h4 className="settings-sec-title">
+                      <Monitor size={15} />
+                      <span>Login Sessions</span>
+                    </h4>
+                    <p className="settings-sec-subtitle">
+                      Review active devices signed into your account and revoke unfamiliar sessions.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="settings-sec-btn-outline"
+                    onClick={loadLoginSessions}
+                    disabled={sessionsLoading}
+                  >
+                    <RefreshCw size={13} className={sessionsLoading ? 'animate-spin' : ''} />
+                    <span>{sessionsLoading ? 'Refreshing...' : 'Refresh'}</span>
+                  </button>
+                </div>
 
-          <div style={{ flexShrink: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--border-subtle)' }}>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-              Logged in as <strong style={{ color: 'var(--text-white)' }}>{user?.userId || user?.name}</strong>
-            </div>
-            <div style={{ display: 'flex', gap: '10px' }}>
-              <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-              <button type="submit" className="btn-primary" disabled={saving}>
-                {saved ? <><Check size={16} /> Saved Successfully</> : saving ? 'Saving Profile...' : 'Save Changes'}
-              </button>
-            </div>
-          </div>
-        </form>
-      </div>
+                {sessionsError && (
+                  <div className="settings-sec-alert error">{sessionsError}</div>
+                )}
 
-      {/* Full-Size DP / Profile Photo Lightbox */}
-      {isAvatarPreviewOpen && avatar && (
-        <div
-          className="profile-dp-lightbox"
-          onClick={(e) => {
-            e.stopPropagation();
-            setIsAvatarPreviewOpen(false);
-          }}
-        >
-          <div className="profile-dp-lightbox-inner" onClick={e => e.stopPropagation()}>
-            <button
-              type="button"
-              className="profile-dp-lightbox-close"
-              onClick={() => setIsAvatarPreviewOpen(false)}
-              aria-label="Close photo preview"
-              title="Close (Esc)"
-            >
-              <X size={20} />
-            </button>
-            <img
-              src={avatar}
-              alt={name || 'Profile Photo'}
-              className="profile-dp-lightbox-img"
-            />
-            {(name || user?.name || user?.userId) && (
-              <div className="profile-dp-lightbox-caption">
-                <span>{name || user?.name || user?.userId}</span>
+                {sessionsLoading && sessions.length === 0 ? (
+                  <div className="settings-session-empty">
+                    <Loader2 size={15} className="animate-spin" />
+                    <span>Checking active sessions...</span>
+                  </div>
+                ) : sessions.length === 0 ? (
+                  <div className="settings-session-list">
+                    <div className="settings-session-row">
+                      <div className="settings-session-meta">
+                        <div className="settings-session-icon">
+                          <Monitor size={16} />
+                        </div>
+                        <div>
+                          <div className="settings-session-name">
+                            Current Browser Session
+                            <span className="settings-session-badge">Current</span>
+                          </div>
+                          <div className="settings-session-sub">Active right now</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="settings-session-list">
+                    {sessions.map((session) => {
+                      const isMobileDevice = /iphone|ipad|android|mobile/i.test(session.device || '');
+                      const SessionIcon = isMobileDevice ? Smartphone : Monitor;
+                      return (
+                        <div key={session.sessionId} className="settings-session-row">
+                          <div className="settings-session-meta">
+                            <div className="settings-session-icon">
+                              <SessionIcon size={16} />
+                            </div>
+                            <div>
+                              <div className="settings-session-name">
+                                <span>{session.device || 'Desktop'} &bull; {session.browser || 'Browser'}</span>
+                                {session.isCurrent && (
+                                  <span className="settings-session-badge">Current</span>
+                                )}
+                              </div>
+                              <div className="settings-session-sub">
+                                {session.ipMasked && !/^(localhost|shared demo|protected)/i.test(session.ipMasked)
+                                  ? `IP ${session.ipMasked}`
+                                  : (session.ipMasked || 'Protected Network')} &bull; {formatSessionTime(session.lastActiveAt || session.createdAt, session.isCurrent)}
+                              </div>
+                            </div>
+                          </div>
+                          {!session.isCurrent && (
+                            <button
+                              type="button"
+                              className="settings-sec-btn-warn"
+                              onClick={() => handleRevokeSession(session.sessionId)}
+                              disabled={revokingSessionId === session.sessionId}
+                            >
+                              {revokingSessionId === session.sessionId ? 'Revoking...' : 'Revoke'}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            )}
+
+              {/* 2. Change Forgot Password PIN */}
+              <div className="settings-sec-card">
+                <div className="settings-sec-header">
+                  <div>
+                    <h4 className="settings-sec-title">
+                      <KeyRound size={15} />
+                      <span>Change Forgot Password PIN</span>
+                    </h4>
+                    <p className="settings-sec-subtitle">
+                      Set or update the 4-digit recovery PIN used to reset your password from the login screen.
+                    </p>
+                  </div>
+                  {user?.hasSecurityPin ? (
+                    <span className="settings-pin-badge">
+                      <Check size={11} strokeWidth={3} /> PIN Set (••••)
+                    </span>
+                  ) : (
+                    <span className="settings-pin-badge unset">Not Set</span>
+                  )}
+                </div>
+
+                <div className="settings-pin-row">
+                  <div className="settings-pin-input-wrap">
+                    <input
+                      type={securityPin === '••••' ? 'text' : 'password'}
+                      maxLength={4}
+                      inputMode="numeric"
+                      pattern="[0-9]{4}"
+                      value={securityPin}
+                      onFocus={() => {
+                        setPinError('');
+                        setPinSaved(false);
+                        if (securityPin === '••••') {
+                          setSecurityPin('');
+                        }
+                      }}
+                      onChange={e => {
+                        setPinError('');
+                        setPinSaved(false);
+                        setSecurityPin(e.target.value.replace(/\D/g, '').slice(0, 4));
+                      }}
+                      placeholder={user?.hasSecurityPin ? '••••' : 'Enter 4-digit PIN (e.g. 1234)'}
+                      style={{
+                        letterSpacing: securityPin === '••••' ? '6px' : 'normal',
+                        fontFamily: securityPin === '••••' ? 'monospace' : 'inherit',
+                        fontSize: securityPin === '••••' ? '1.05rem' : 'inherit'
+                      }}
+                      autoComplete="off"
+                    />
+                    {user?.hasSecurityPin && securityPin === '••••' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSecurityPin('');
+                          setPinError('');
+                          setPinSaved(false);
+                        }}
+                        className="settings-inline-btn"
+                      >
+                        Change PIN
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-primary settings-pin-save-btn"
+                    onClick={handleSavePin}
+                    disabled={pinSaving || securityPin === '••••' || securityPin.length !== 4}
+                  >
+                    {pinSaving ? (
+                      <>
+                        <Loader2 size={14} className="animate-spin" />
+                        <span>Saving...</span>
+                      </>
+                    ) : pinSaved ? (
+                      <>
+                        <Check size={14} />
+                        <span>PIN Saved</span>
+                      </>
+                    ) : (
+                      <span>Save PIN</span>
+                    )}
+                  </button>
+                </div>
+
+                {pinError && <div className="settings-sec-alert error" style={{ marginTop: '8px' }}>{pinError}</div>}
+                {pinSaved && <div className="settings-sec-alert success" style={{ marginTop: '8px' }}>Forgot password PIN updated cleanly.</div>}
+              </div>
+
+              {/* 3. Account Sign-Out (Current & All Sessions) */}
+              <div className="settings-sec-card">
+                <div className="settings-sec-header">
+                  <div>
+                    <h4 className="settings-sec-title">
+                      <LogOut size={15} />
+                      <span>Account Sign-Out</span>
+                    </h4>
+                    <p className="settings-sec-subtitle">
+                      Sign out of this browser only, or invalidate every active device token across all sessions.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="settings-sec-actions">
+                  <button
+                    type="button"
+                    className="settings-sec-btn-outline"
+                    onClick={handleLogoutCurrent}
+                    disabled={signingOutCurrent || signingOutAll}
+                  >
+                    <LogOut size={14} />
+                    <span>{signingOutCurrent ? 'Logging out...' : 'Logout'}</span>
+                  </button>
+
+                  <div className="settings-logout-all-group">
+                    <button
+                      type="button"
+                      className="settings-sec-btn-warn"
+                      onClick={handleLogoutAllSessions}
+                      disabled={signingOutAll || signingOutCurrent}
+                    >
+                      <ShieldCheck size={14} />
+                      <span>
+                        {signingOutAll
+                          ? 'Signing out all...'
+                          : confirmLogoutAll
+                            ? 'Confirm Logout All Sessions'
+                            : 'Logout from All Sessions'}
+                      </span>
+                    </button>
+                    {confirmLogoutAll && !signingOutAll && (
+                      <button
+                        type="button"
+                        className="settings-sec-link-cancel"
+                        onClick={() => setConfirmLogoutAll(false)}
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. Clear Data (Danger Zone) */}
+              <div className="settings-sec-card danger">
+                <div className="settings-sec-header" style={{ marginBottom: 0 }}>
+                  <div>
+                    <h4 className="settings-sec-title danger">
+                      <AlertTriangle size={15} />
+                      <span>Clear Data</span>
+                    </h4>
+                    <p className="settings-sec-subtitle">
+                      Permanently wipe all logged trades, equity curve history, and statistics from this account.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="settings-sec-btn-danger"
+                    onClick={handleTriggerClearData}
+                    disabled={!onClearData}
+                  >
+                    <Trash2 size={14} />
+                    <span>Clear Data</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           </div>
-        </div>
-      )}
+
+          {activeTab !== 'security' ? (
+            <div style={{ flexShrink: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--border-subtle)' }}>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                Logged in as <strong style={{ color: 'var(--text-white)', fontWeight: 500 }}>{user?.userId || user?.name}</strong>
+              </div>
+              <div style={{ display: 'flex', gap: '10px' }}>
+                {!isPage && onClose && (
+                  <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+                )}
+                <button type="submit" className="btn-primary" disabled={saving}>
+                  {saved ? <><Check size={16} /> Saved Successfully</> : saving ? 'Saving Profile...' : 'Save Changes'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div style={{ flexShrink: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--border-subtle)' }}>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                Signed in as <strong style={{ color: 'var(--text-white)', fontWeight: 500 }}>{user?.userId || user?.name}</strong>
+              </div>
+              {!isPage && onClose && (
+                <button type="button" className="btn-ghost" onClick={onClose}>Close</button>
+              )}
+            </div>
+          )}
+        </form>
+      </>
+  );
+
+  const avatarLightbox = isAvatarPreviewOpen && avatar && (
+    <div
+      className="profile-dp-lightbox"
+      onClick={(e) => {
+        e.stopPropagation();
+        setIsAvatarPreviewOpen(false);
+      }}
+    >
+      <div className="profile-dp-lightbox-inner" onClick={e => e.stopPropagation()}>
+        <button
+          type="button"
+          className="profile-dp-lightbox-close"
+          onClick={() => setIsAvatarPreviewOpen(false)}
+          aria-label="Close photo preview"
+          title="Close (Esc)"
+        >
+          <X size={20} />
+        </button>
+        <img
+          src={avatar}
+          alt={name || 'Profile Photo'}
+          className="profile-dp-lightbox-img"
+        />
+        {(name || user?.name || user?.userId) && (
+          <div className="profile-dp-lightbox-caption">
+            <span>{name || user?.name || user?.userId}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  if (isPage) {
+    return (
+      <div className="dashboard-panel poppins-page settings-page-panel settings-modal-slate">
+        {settingsCardInner}
+        {avatarLightbox}
+      </div>
+    );
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div
+        className="modal-content poppins-page settings-modal-slate"
+        onClick={e => e.stopPropagation()}
+        style={{
+          maxWidth: '580px',
+          width: '100%',
+          height: 'min(740px, calc(100dvh - 32px))',
+          maxHeight: '90vh',
+          display: 'flex',
+          flexDirection: 'column'
+        }}
+      >
+        {settingsCardInner}
+      </div>
+      {avatarLightbox}
     </div>
   );
 };

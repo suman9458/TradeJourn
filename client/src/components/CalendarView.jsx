@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCurrency } from '../context/CurrencyContext';
 import { api } from '../services/api';
@@ -8,7 +8,9 @@ import {
   getTradePips,
   getLocalTodayDateString,
   buildCalendarWeekRows,
-  summarizeCalendarMonth
+  summarizeCalendarMonth,
+  computeCalendarRevealCount,
+  maskCalendarDaysForReveal
 } from '../utils/tradeClassification';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -58,7 +60,24 @@ export const CalendarView = ({
     const now = new Date();
     return `${MONTH_NAMES[now.getMonth()]} ${now.getFullYear()}`;
   });
-  const [calendarApiDays, setCalendarApiDays] = useState(null);
+  const [calendarApiState, setCalendarApiState] = useState({ month: null, days: null });
+  const [animState, setAnimState] = useState({ month: null, count: 0 });
+  const completedMonthRef = useRef(null);
+
+  const { safeMonthIdx, yearNum, mPrefix } = useMemo(() => {
+    const [mName, yStr] = String(selectedMonth || '').split(' ');
+    const idx = MONTH_NAMES.indexOf(mName);
+    const y = parseInt(yStr, 10) || new Date().getFullYear();
+    const sIdx = idx >= 0 ? idx : new Date().getMonth();
+    return {
+      safeMonthIdx: sIdx,
+      yearNum: y,
+      mPrefix: `${y}-${String(sIdx + 1).padStart(2, '0')}`
+    };
+  }, [selectedMonth]);
+
+  const needsApiFetch = Boolean(stats || breakdowns || allTrades.length > 0);
+  const isMonthDataReady = !needsApiFetch || calendarApiState.month === mPrefix;
 
   const availableMonths = useMemo(() => {
     const monthsSet = new Set();
@@ -80,26 +99,30 @@ export const CalendarView = ({
   }, [availableYears, selectedMonth]);
 
   useEffect(() => {
-    if (!stats && !breakdowns && allTrades.length === 0) {
-      setCalendarApiDays(null);
-      return;
+    if (!needsApiFetch) {
+      return undefined;
     }
-    const [mName, yStr] = String(selectedMonth || '').split(' ');
-    const mIdx = MONTH_NAMES.indexOf(mName);
-    const yNum = parseInt(yStr, 10) || new Date().getFullYear();
-    const safeM = mIdx >= 0 ? mIdx + 1 : new Date().getMonth() + 1;
-    const monthParam = `${yNum}-${String(safeM).padStart(2, '0')}`;
 
     const controller = new AbortController();
-    api.getCalendarStats({ month: monthParam }, { signal: controller.signal })
+    api.getCalendarStats({ month: mPrefix }, { signal: controller.signal })
       .then((res) => {
-        if (res?.success && res.days) {
-          setCalendarApiDays({ month: monthParam, days: res.days });
+        if (!controller.signal.aborted) {
+          setCalendarApiState({
+            month: mPrefix,
+            days: res?.success && res.days ? res.days : null
+          });
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setCalendarApiState((prev) => ({
+            month: mPrefix,
+            days: prev?.month === mPrefix ? prev.days : null
+          }));
+        }
+      });
     return () => controller.abort();
-  }, [selectedMonth, stats?.totalTrades, stats?.totalProfit, breakdowns, allTrades.length]);
+  }, [mPrefix, needsApiFetch, stats?.totalTrades, stats?.totalProfit, breakdowns, allTrades.length]);
 
   const handlePrevMonth = () => {
     const [mName, yStr] = String(selectedMonth || '').split(' ');
@@ -132,13 +155,7 @@ export const CalendarView = ({
   };
 
   const calendarDays = useMemo(() => {
-    const [monthName, yearStr] = String(selectedMonth || '').split(' ');
-    const mIdx = MONTH_NAMES.indexOf(monthName);
-    const yearNum = parseInt(yearStr, 10) || new Date().getFullYear();
-    const safeMonthIdx = mIdx >= 0 ? mIdx : new Date().getMonth();
     const daysInMonth = new Date(yearNum, safeMonthIdx + 1, 0).getDate();
-
-    const mPrefix = `${yearNum}-${String(safeMonthIdx + 1).padStart(2, '0')}`;
 
     const firstDayDate = new Date(yearNum, safeMonthIdx, 1);
     const firstDayJs = firstDayDate.getDay();
@@ -150,7 +167,7 @@ export const CalendarView = ({
     const prevPrefix = `${prevYearNum}-${String(prevMonthNum).padStart(2, '0')}`;
 
     const resolveDayCellMetrics = (dateKey) => {
-      const apiDaysForSelectedMonth = calendarApiDays?.month === mPrefix ? calendarApiDays.days : null;
+      const apiDaysForSelectedMonth = calendarApiState.month === mPrefix ? calendarApiState.days : null;
       if (apiDaysForSelectedMonth) {
         const entry = apiDaysForSelectedMonth[dateKey];
         if (!entry || entry.tradesCount === 0) {
@@ -264,11 +281,81 @@ export const CalendarView = ({
     }
 
     return days;
-  }, [calendarApiDays, allTrades, selectedMonth, formatExactPnL]);
+  }, [calendarApiState, allTrades, mPrefix, yearNum, safeMonthIdx, formatExactPnL]);
 
-  const calendarWeekRows = useMemo(() => buildCalendarWeekRows(calendarDays), [calendarDays]);
+  const totalTradedCells = useMemo(
+    () => calendarDays.reduce((acc, c) => acc + (Number(c?.tradesCount || 0) > 0 ? 1 : 0), 0),
+    [calendarDays]
+  );
 
-  const calendarMonthSummary = useMemo(() => summarizeCalendarMonth(calendarDays), [calendarDays]);
+  useEffect(() => {
+    if (!isMonthDataReady) return undefined;
+
+    if (totalTradedCells <= 0) {
+      completedMonthRef.current = mPrefix;
+      return undefined;
+    }
+
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      completedMonthRef.current = mPrefix;
+      return undefined;
+    }
+
+    const prefersReducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReducedMotion || completedMonthRef.current === mPrefix) {
+      const syncRaf = window.requestAnimationFrame(() => {
+        completedMonthRef.current = mPrefix;
+        setAnimState({ month: mPrefix, count: totalTradedCells });
+      });
+      return () => window.cancelAnimationFrame(syncRaf);
+    }
+
+    const DURATION_MS = 1000;
+    let rafId = null;
+    let startTime = null;
+    let lastCount = -1;
+
+    const step = (timestamp) => {
+      if (startTime === null) startTime = timestamp;
+      const elapsed = timestamp - startTime;
+      const nextCount = computeCalendarRevealCount(totalTradedCells, elapsed, DURATION_MS);
+
+      if (nextCount !== lastCount) {
+        lastCount = nextCount;
+        setAnimState({ month: mPrefix, count: nextCount });
+      }
+
+      if (elapsed < DURATION_MS) {
+        rafId = window.requestAnimationFrame(step);
+      } else {
+        completedMonthRef.current = mPrefix;
+        setAnimState({ month: mPrefix, count: totalTradedCells });
+      }
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [isMonthDataReady, mPrefix, totalTradedCells]);
+
+  const revealedTradedCount = !isMonthDataReady
+    ? 0
+    : animState.month === mPrefix
+      ? animState.count
+      : 0;
+
+  const visibleCalendarDays = useMemo(
+    () => maskCalendarDaysForReveal(calendarDays, revealedTradedCount),
+    [calendarDays, revealedTradedCount]
+  );
+
+  const calendarWeekRows = useMemo(() => buildCalendarWeekRows(visibleCalendarDays), [visibleCalendarDays]);
+
+  const calendarMonthSummary = useMemo(() => summarizeCalendarMonth(visibleCalendarDays), [visibleCalendarDays]);
 
   return (
     <div className="modern-dashboard-wrapper poppins-page">
@@ -335,7 +422,7 @@ export const CalendarView = ({
                     {week.days.map((c) => (
                       <div
                         key={c.id || `${c.isOtherMonth ? 'other' : 'cur'}-${c.day}`}
-                        className={`calendar-day-cell ${c.status}`}
+                        className={`calendar-day-cell ${c.status}${c.isRevealed ? ' is-filling-in' : ''}`}
                         title={c.isOtherMonth ? `${c.dateKey}: Outside ${selectedMonth}${c.profitText ? ` (${c.profitText} • ${c.tradesCount} trade${c.tradesCount !== 1 ? 's' : ''})` : ''}` : `${selectedMonth} ${c.day}: ${c.profitText ? `${c.profitText} Net P&L • ` : ''}${c.pips} Pips (${c.tradesCount} trade${c.tradesCount !== 1 ? 's' : ''})`}
                       >
                         <span className="day-number">{c.day}</span>

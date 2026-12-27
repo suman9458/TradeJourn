@@ -177,6 +177,7 @@ function getReferenceDateWindow(referenceTodayStr = null) {
   const calendarWeekStart = weekStartDate.toISOString().slice(0, 10);
 
   const calendarMonthStart = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-01`;
+  const calendarYearStart = `${String(y).padStart(4, '0')}-01-01`;
 
   const rolling7Date = new Date(utcDate);
   rolling7Date.setUTCDate(utcDate.getUTCDate() - 7);
@@ -194,6 +195,7 @@ function getReferenceDateWindow(referenceTodayStr = null) {
     todayStr,
     calendarWeekStart,
     calendarMonthStart,
+    calendarYearStart,
     rolling7Start,
     rolling30Start,
     rolling365Start

@@ -196,3 +196,55 @@ export const processAndUploadMultipleImages = async (filesOrUrls, currentCount =
 
   return results;
 };
+
+/**
+ * Center-crops an image file to a 512x512 WebP avatar data URL and uploads
+ * to Cloudinary CDN when configured, falling back to compressed data URL.
+ */
+export const cropAvatarImageFile = (file) => {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type || !file.type.startsWith('image/')) {
+      reject(new Error('Please select an image file (PNG, JPG, WEBP)'));
+      return;
+    }
+    if (typeof file.size === 'number' && file.size > MAX_RAW_IMAGE_BYTES) {
+      reject(new Error('Image is too large. Please select an image under 10MB'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const targetSize = 512;
+        canvas.width = targetSize;
+        canvas.height = targetSize;
+        const ctx = canvas.getContext('2d');
+
+        const minDim = Math.min(img.width, img.height);
+        const startX = (img.width - minDim) / 2;
+        const startY = (img.height - minDim) / 2;
+
+        ctx.drawImage(img, startX, startY, minDim, minDim, 0, 0, targetSize, targetSize);
+        resolve(canvas.toDataURL('image/webp', 0.88));
+      };
+      img.onerror = () => reject(new Error('Failed to load image file'));
+      img.src = e.target.result;
+    };
+    reader.onerror = () => reject(new Error('Failed to read file from disk'));
+    reader.readAsDataURL(file);
+  });
+};
+
+export const uploadAvatarImage = async (file) => {
+  const compressedDataUrl = await cropAvatarImageFile(file);
+  try {
+    const uploadRes = await api.uploadImage(compressedDataUrl);
+    if (uploadRes?.url) {
+      return uploadRes.url;
+    }
+  } catch {
+    // Fall back gracefully to direct compressed WebP data URL
+  }
+  return compressedDataUrl;
+};

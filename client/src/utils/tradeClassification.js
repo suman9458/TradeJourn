@@ -209,6 +209,11 @@ export const getCalendarMonthStartDate = (todayStr = getLocalTodayDateString()) 
   return `${todayStr.slice(0, 7)}-01`;
 };
 
+export const getCalendarYearStartDate = (todayStr = getLocalTodayDateString()) => {
+  if (!isValidCalendarDate(todayStr)) return `${getLocalTodayDateString().slice(0, 4)}-01-01`;
+  return `${todayStr.slice(0, 4)}-01-01`;
+};
+
 export const buildCalendarWeekRows = (calendarDays = []) => {
   if (!Array.isArray(calendarDays) || calendarDays.length === 0) return [];
   const rows = [];
@@ -315,6 +320,183 @@ export const writeStoredOption = (key, value) => {
   } catch {
     // Ignore storage access errors in restricted contexts
   }
+};
+
+const EMOTIONAL_RISK_SET = new Set([
+  'Fear', 'Greed', 'Impatient', 'Revenge', 'FOMO', 'Overconfident', 'Frustrated', 'Anxious', 'Hesitant', 'Bored'
+]);
+
+const EMOTIONAL_MISTAKE_SET = new Set([
+  'FOMO', 'Revenge Trading', 'Emotional Execution', 'Greed'
+]);
+
+export const INITIAL_LEDGER_FILTERS = {
+  timeframe: '',
+  session: '',
+  result: '',
+  setupRating: '',
+  emotion: ''
+};
+
+export const LEDGER_FILTER_GROUPS = [
+  {
+    key: 'timeframe',
+    label: 'Time frames',
+    options: [
+      { value: 'today', label: 'Today' },
+      { value: 'week', label: 'Week' },
+      { value: 'month', label: 'Month' },
+      { value: 'year', label: 'Year' }
+    ]
+  },
+  {
+    key: 'session',
+    label: 'Sessions',
+    options: [
+      { value: 'London', label: 'London' },
+      { value: 'New York', label: 'New York' },
+      { value: 'Asian', label: 'Asian' },
+      { value: 'London + New York', label: 'London + New York' },
+      { value: 'Other', label: 'Other' }
+    ]
+  },
+  {
+    key: 'result',
+    label: 'Win / Loss / BE',
+    options: [
+      { value: 'WIN', label: 'Win' },
+      { value: 'LOSS', label: 'Loss' },
+      { value: 'BE', label: 'BE' },
+      { value: 'PENDING', label: 'Pending / Draft' }
+    ]
+  },
+  {
+    key: 'setupRating',
+    label: 'Setup',
+    options: [
+      { value: 'A+', label: 'A+' },
+      { value: 'A', label: 'A' },
+      { value: 'B+', label: 'B+' },
+      { value: 'B', label: 'B' },
+      { value: 'C', label: 'C' },
+      { value: 'D', label: 'D' },
+      { value: 'No Setup', label: 'No Setup' }
+    ]
+  },
+  {
+    key: 'emotion',
+    label: 'Emotional',
+    options: [
+      { value: 'EMOTIONAL_ALL', label: 'Emotional Trades (All)' },
+      { value: 'Calm', label: 'Calm' },
+      { value: 'Confident', label: 'Confident' },
+      { value: 'Focused', label: 'Focused' },
+      { value: 'Fear', label: 'Fear' },
+      { value: 'Greed', label: 'Greed' },
+      { value: 'FOMO', label: 'FOMO' },
+      { value: 'Revenge', label: 'Revenge' },
+      { value: 'Impatient', label: 'Impatient' },
+      { value: 'Overconfident', label: 'Overconfident' },
+      { value: 'Frustrated', label: 'Frustrated' },
+      { value: 'Anxious', label: 'Anxious' },
+      { value: 'Hesitant', label: 'Hesitant' },
+      { value: 'Bored', label: 'Bored' },
+      { value: 'Other', label: 'Other' }
+    ]
+  }
+];
+
+export const matchesStructuredTradeFilters = (trade, filters = INITIAL_LEDGER_FILTERS, refTodayStr = getLocalTodayDateString()) => {
+  if (!trade) return false;
+  const f = filters || INITIAL_LEDGER_FILTERS;
+  const tradeDate = String(trade.date || '').slice(0, 10);
+
+  if (f.timeframe) {
+    if (f.timeframe === 'today' && tradeDate !== refTodayStr) return false;
+    if (f.timeframe === 'week') {
+      const weekStart = getCalendarWeekStartDate(refTodayStr);
+      if (tradeDate < weekStart || tradeDate > refTodayStr) return false;
+    }
+    if (f.timeframe === 'month') {
+      const monthStart = getCalendarMonthStartDate(refTodayStr);
+      if (tradeDate < monthStart || tradeDate > refTodayStr) return false;
+    }
+    if (f.timeframe === 'year') {
+      const yearStart = getCalendarYearStartDate(refTodayStr);
+      if (tradeDate < yearStart || tradeDate > refTodayStr) return false;
+    }
+  }
+
+  if (f.session && trade.session !== f.session) {
+    return false;
+  }
+
+  if (f.result) {
+    const normRes = normalizeTradeResult(trade);
+    if (f.result === 'PENDING') {
+      if (COMPLETED_RESULTS.has(normRes)) return false;
+    } else if (normRes !== f.result) {
+      return false;
+    }
+  }
+
+  if (f.setupRating) {
+    const grade = trade.setupRating || trade.tradeGrade || '';
+    if (grade !== f.setupRating) return false;
+  }
+
+  if (f.emotion) {
+    if (f.emotion === 'EMOTIONAL_ALL') {
+      const hasRiskyEmotion = EMOTIONAL_RISK_SET.has(trade.emotion);
+      const hasEmotionalMistake = Array.isArray(trade.mistakes) && trade.mistakes.some((m) => EMOTIONAL_MISTAKE_SET.has(m));
+      if (!hasRiskyEmotion && !hasEmotionalMistake) return false;
+    } else if (trade.emotion !== f.emotion) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+export const computeStructuredFilterCounts = (trades = [], refTodayStr = getLocalTodayDateString()) => {
+  const counts = {
+    all: Array.isArray(trades) ? trades.length : 0,
+    timeframe: { today: 0, week: 0, month: 0, year: 0 },
+    session: {},
+    result: { WIN: 0, LOSS: 0, BE: 0, PENDING: 0 },
+    setupRating: {},
+    emotion: { EMOTIONAL_ALL: 0 }
+  };
+  if (!Array.isArray(trades) || trades.length === 0) return counts;
+
+  const weekStart = getCalendarWeekStartDate(refTodayStr);
+  const monthStart = getCalendarMonthStartDate(refTodayStr);
+  const yearStart = getCalendarYearStartDate(refTodayStr);
+
+  for (const t of trades) {
+    if (!t) continue;
+    const tradeDate = String(t.date || '').slice(0, 10);
+    if (tradeDate === refTodayStr) counts.timeframe.today += 1;
+    if (tradeDate >= weekStart && tradeDate <= refTodayStr) counts.timeframe.week += 1;
+    if (tradeDate >= monthStart && tradeDate <= refTodayStr) counts.timeframe.month += 1;
+    if (tradeDate >= yearStart && tradeDate <= refTodayStr) counts.timeframe.year += 1;
+
+    if (t.session) counts.session[t.session] = (counts.session[t.session] || 0) + 1;
+
+    const normRes = normalizeTradeResult(t);
+    if (normRes === 'WIN' || normRes === 'LOSS' || normRes === 'BE') counts.result[normRes] += 1;
+    else counts.result.PENDING += 1;
+
+    const setup = t.setupRating || t.tradeGrade;
+    if (setup) counts.setupRating[setup] = (counts.setupRating[setup] || 0) + 1;
+
+    if (t.emotion) counts.emotion[t.emotion] = (counts.emotion[t.emotion] || 0) + 1;
+    const isEmoRisk = EMOTIONAL_RISK_SET.has(t.emotion)
+      || (Array.isArray(t.mistakes) && t.mistakes.some((m) => EMOTIONAL_MISTAKE_SET.has(m)));
+    if (isEmoRisk) counts.emotion.EMOTIONAL_ALL += 1;
+  }
+
+  return counts;
 };
 
 export const INSTRUMENT_OPTIONS = [
@@ -459,4 +641,62 @@ export const hasNonCanonicalTradeIdentifiers = (tradesList = []) => {
     seenNames.add(t.tradeName);
   }
   return false;
+};
+
+/**
+ * Computes how many traded day cells should be revealed at elapsedMs
+ * during the 1-second day-by-day Monthly Calendar fill sweep.
+ */
+export const computeCalendarRevealCount = (totalTradedCells, elapsedMs, durationMs = 1000) => {
+  const total = Math.max(0, Math.floor(Number(totalTradedCells) || 0));
+  if (total === 0) return 0;
+  const elapsed = Number(elapsedMs) || 0;
+  if (elapsed <= 0) return 0;
+  if (durationMs <= 0 || elapsed >= durationMs) return total;
+  const progress = Math.max(0, Math.min(1, elapsed / durationMs));
+  return Math.min(total, Math.floor(progress * total));
+};
+
+/**
+ * Masks unrevealed traded day cells back to neutral empty cells while preserving
+ * empty calendar days so added trades appear sequentially day by day.
+ */
+export const maskCalendarDaysForReveal = (calendarDays = [], revealedTradedCount = 0) => {
+  if (!Array.isArray(calendarDays) || calendarDays.length === 0) return [];
+  const cap = Math.max(0, Math.floor(Number(revealedTradedCount) || 0));
+  let seenTraded = 0;
+
+  return calendarDays.map((cell) => {
+    if (!cell) return cell;
+    const hasTrades = Number(cell.tradesCount || 0) > 0;
+    if (!hasTrades) return cell;
+
+    const myRank = seenTraded;
+    seenTraded += 1;
+
+    if (myRank < cap) {
+      return {
+        ...cell,
+        isRevealed: true
+      };
+    }
+
+    const neutralStatus = [
+      'none',
+      cell.isOtherMonth ? 'other-month' : '',
+      cell.isToday ? 'is-today' : ''
+    ].filter(Boolean).join(' ');
+
+    return {
+      ...cell,
+      dayResult: 'none',
+      status: neutralStatus,
+      pipsNum: 0,
+      pips: '0',
+      profitUSD: 0,
+      profitText: null,
+      tradesCount: 0,
+      isRevealed: false
+    };
+  });
 };

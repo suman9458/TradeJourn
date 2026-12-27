@@ -475,8 +475,21 @@ export const api = {
   forgotPasswordResetWithPin: (payload) => request('/auth/forgot-password/reset-with-pin', { method: 'POST', body: JSON.stringify(payload) }),
   getMe: (options = {}) => request('/auth/me', options),
   logout: () => request('/auth/logout', { method: 'POST', timeoutMs: 5000 }),
+  getLoginSessions: () => request('/auth/sessions'),
+  revokeLoginSession: (sessionId) => request(`/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
+  logoutAllSessions: () => request('/auth/logout-all', { method: 'POST', timeoutMs: 5000 }),
   updateSettings: (payload) => {
-    const body = (payload?.settings || payload?.name || payload?.dob || payload?.email || payload?.userId || payload?.tradingExperience || payload?.avatar !== undefined)
+    const body = (
+      payload?.settings
+      || payload?.name
+      || payload?.dob
+      || payload?.email
+      || payload?.userId
+      || payload?.tradingExperience
+      || payload?.avatar !== undefined
+      || payload?.securityPin !== undefined
+      || payload?.password !== undefined
+    )
       ? payload
       : { settings: payload };
     return request('/auth/settings', { method: 'PUT', body: JSON.stringify(body) });

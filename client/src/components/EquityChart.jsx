@@ -21,6 +21,7 @@ import { createSmoothPathD, createSmoothAreaPathD } from '../utils/smoothPath';
 import { useCurrency } from '../context/CurrencyContext';
 import { useAuth } from '../context/AuthContext';
 import { readStoredOption, writeStoredOption } from '../utils/tradeClassification';
+import { useCountUp } from '../utils/countUp';
 
 const VALID_EQUITY_TIMEFRAMES = ['1D', '7D', '30D', '90D', 'ALL'];
 const CHART_WIDTH = 880;
@@ -319,6 +320,18 @@ export const EquityChart = ({ curve = [] }) => {
 
   const processedPipsData = useMemo(() => processCurveForTimeframe(curve, pipsTimeframe), [curve, pipsTimeframe]);
   const processedProfitData = useMemo(() => processCurveForTimeframe(curve, profitTimeframe), [curve, profitTimeframe, convert]);
+  const pipsDrawProgress = useCountUp(processedPipsData.length > 0 ? 1 : 0, {
+    duration: 2000,
+    decimals: 4,
+    easing: 'chart',
+    resetKey: pipsTimeframe
+  });
+  const profitDrawProgress = useCountUp(processedProfitData.length > 0 ? 1 : 0, {
+    duration: 2000,
+    decimals: 4,
+    easing: 'chart',
+    resetKey: profitTimeframe
+  });
 
   // Baseline data points starting at 0 Pips / $0
   const pipsDataPoints = useMemo(() => [
@@ -1008,6 +1021,15 @@ export const EquityChart = ({ curve = [] }) => {
                   <stop offset="0%" stopColor="#ff3366" stopOpacity="0.1" />
                   <stop offset="100%" stopColor="#ff3366" stopOpacity="0.8" />
                 </linearGradient>
+
+                <clipPath id="pipsDrawRevealClip">
+                  <rect
+                    x={paddingX - 4}
+                    y="0"
+                    width={Math.max(0, (graphWidth + 12) * pipsDrawProgress)}
+                    height={height}
+                  />
+                </clipPath>
               </defs>
 
               {/* Faded Horizontal Grid Lines */}
@@ -1144,58 +1166,60 @@ export const EquityChart = ({ curve = [] }) => {
                 </>
               )}
 
-              {/* Per-Trade Pips Pillars */}
-              {visiblePipsDataPoints.map((p, i) => {
-                const cx = getXPips(i);
-                const isGain = p.pips > 0;
-                const maxUpH = Math.max(4, pipsZeroY - paddingY);
-                const maxDownH = Math.max(4, height - paddingY - pipsZeroY);
-                const rawBarH = (Math.abs(p.pips) / rangePips) * graphHeight;
-                const barHeight = isGain
-                  ? Math.min(maxUpH * 0.35, rawBarH)
-                  : Math.min(maxDownH * 0.72, rawBarH);
-                const pillarW = Math.max(1.2, Math.min(10, (graphWidth / Math.max(1, visiblePipsDataPoints.length)) * 0.56));
+              <g clipPath="url(#pipsDrawRevealClip)">
+                {/* Per-Trade Pips Pillars */}
+                {visiblePipsDataPoints.map((p, i) => {
+                  const cx = getXPips(i);
+                  const isGain = p.pips > 0;
+                  const maxUpH = Math.max(4, pipsZeroY - paddingY);
+                  const maxDownH = Math.max(4, height - paddingY - pipsZeroY);
+                  const rawBarH = (Math.abs(p.pips) / rangePips) * graphHeight;
+                  const barHeight = isGain
+                    ? Math.min(maxUpH * 0.35, rawBarH)
+                    : Math.min(maxDownH * 0.72, rawBarH);
+                  const pillarW = Math.max(1.2, Math.min(10, (graphWidth / Math.max(1, visiblePipsDataPoints.length)) * 0.56));
 
-                if (p.pips === 0) return null;
+                  if (p.pips === 0) return null;
 
-                return (
-                  <g key={`pips-pillar-${i}`} opacity={hoveredPipsPoint === p ? 0.85 : 0.36}>
-                    {isGain ? (
-                      <rect
-                        x={cx - pillarW / 2}
-                        y={pipsZeroY - barHeight}
-                        width={pillarW}
-                        height={barHeight}
-                        rx={Math.min(3, pillarW / 2)}
-                        fill="url(#gainBarGrad)"
-                      />
-                    ) : (
-                      <rect
-                        x={cx - pillarW / 2}
-                        y={pipsZeroY}
-                        width={pillarW}
-                        height={barHeight}
-                        rx={Math.min(3, pillarW / 2)}
-                        fill="url(#lossBarGrad)"
-                      />
-                    )}
-                  </g>
-                );
-              })}
+                  return (
+                    <g key={`pips-pillar-${i}`} opacity={hoveredPipsPoint === p ? 0.85 : 0.36}>
+                      {isGain ? (
+                        <rect
+                          x={cx - pillarW / 2}
+                          y={pipsZeroY - barHeight}
+                          width={pillarW}
+                          height={barHeight}
+                          rx={Math.min(3, pillarW / 2)}
+                          fill="url(#gainBarGrad)"
+                        />
+                      ) : (
+                        <rect
+                          x={cx - pillarW / 2}
+                          y={pipsZeroY}
+                          width={pillarW}
+                          height={barHeight}
+                          rx={Math.min(3, pillarW / 2)}
+                          fill="url(#lossBarGrad)"
+                        />
+                      )}
+                    </g>
+                  );
+                })}
 
-              {/* Shaded Area under Cumulative Pips Curve */}
-              <path d={pipsAreaPathD} fill="url(#pipsEquityFill)" />
+                {/* Shaded Area under Cumulative Pips Curve */}
+                <path d={pipsAreaPathD} fill="url(#pipsEquityFill)" />
 
-              {/* Cumulative Pips Smooth Thin Blue Curve */}
-              <path
-                className="chart-curve-path"
-                d={pipsPathD}
-                fill="none"
-                stroke="var(--accent-cyan)"
-                strokeWidth={CURVE_STROKE_WIDTH}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
+                {/* Cumulative Pips Smooth Thin Blue Curve */}
+                <path
+                  className="chart-curve-path"
+                  d={pipsPathD}
+                  fill="none"
+                  stroke="var(--accent-cyan)"
+                  strokeWidth={CURVE_STROKE_WIDTH}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </g>
 
               {/* Data Point Dots & Hover Interactivity */}
               {visiblePipsDataPoints.map((p, i) => {
@@ -1205,6 +1229,8 @@ export const EquityChart = ({ curve = [] }) => {
                 const isLast = i === visiblePipsDataPoints.length - 1;
                 if (!isHovered && !isBaseline && !isLast && i % dotStep !== 0) return null;
                 const cx = getXPips(i);
+                const pipsRevealRightX = (paddingX - 4) + (graphWidth + 12) * pipsDrawProgress;
+                if (pipsDrawProgress < 0.999 && cx > pipsRevealRightX) return null;
                 const cy = getPipsY(p.cumulativePips);
                 const isWin = p.result === 'WIN';
                 const isLoss = p.result === 'LOSS';
@@ -1215,7 +1241,7 @@ export const EquityChart = ({ curve = [] }) => {
                     onMouseEnter={() => !isBaseline && setHoveredPipsPoint(p)}
                     style={{ cursor: !isBaseline ? 'pointer' : 'default' }}
                   >
-                    {isLast && !isBaseline && (
+                    {isLast && !isBaseline && pipsDrawProgress >= 0.985 && (
                       <WavePulseMarker
                         cx={cx}
                         cy={cy}
@@ -1471,6 +1497,15 @@ export const EquityChart = ({ curve = [] }) => {
               <stop offset="0%" stopColor="#ff3366" stopOpacity="0.1" />
               <stop offset="100%" stopColor="#ff3366" stopOpacity="0.8" />
             </linearGradient>
+
+            <clipPath id="profitDrawRevealClip">
+              <rect
+                x={paddingX - 4}
+                y="0"
+                width={Math.max(0, (graphWidth + 12) * profitDrawProgress)}
+                height={height}
+              />
+            </clipPath>
           </defs>
 
           {/* Faded Horizontal Grid Lines */}
@@ -1607,58 +1642,60 @@ export const EquityChart = ({ curve = [] }) => {
             </>
           )}
 
-          {/* Per-Trade USD Pillars */}
-          {visibleProfitDataPoints.map((p, i) => {
-            const cx = getXProfit(i);
-            const isGain = p.profitUSD > 0;
-            const maxUpH = Math.max(4, profitZeroY - paddingY);
-            const maxDownH = Math.max(4, height - paddingY - profitZeroY);
-            const rawBarH = (Math.abs(p.profitUSD) / rangeProfit) * graphHeight;
-            const barHeight = isGain
-              ? Math.min(maxUpH * 0.35, rawBarH)
-              : Math.min(maxDownH * 0.72, rawBarH);
-            const pillarW = Math.max(1.2, Math.min(10, (graphWidth / Math.max(1, visibleProfitDataPoints.length)) * 0.56));
+          <g clipPath="url(#profitDrawRevealClip)">
+            {/* Per-Trade USD Pillars */}
+            {visibleProfitDataPoints.map((p, i) => {
+              const cx = getXProfit(i);
+              const isGain = p.profitUSD > 0;
+              const maxUpH = Math.max(4, profitZeroY - paddingY);
+              const maxDownH = Math.max(4, height - paddingY - profitZeroY);
+              const rawBarH = (Math.abs(p.profitUSD) / rangeProfit) * graphHeight;
+              const barHeight = isGain
+                ? Math.min(maxUpH * 0.35, rawBarH)
+                : Math.min(maxDownH * 0.72, rawBarH);
+              const pillarW = Math.max(1.2, Math.min(10, (graphWidth / Math.max(1, visibleProfitDataPoints.length)) * 0.56));
 
-            if (p.profitUSD === 0) return null;
+              if (p.profitUSD === 0) return null;
 
-            return (
-              <g key={`profit-pillar-${i}`} opacity={hoveredProfitPoint === p ? 0.85 : 0.36}>
-                {isGain ? (
-                  <rect
-                    x={cx - pillarW / 2}
-                    y={profitZeroY - barHeight}
-                    width={pillarW}
-                    height={barHeight}
-                    rx={Math.min(3, pillarW / 2)}
-                    fill="url(#profitGainBarGrad)"
-                  />
-                ) : (
-                  <rect
-                    x={cx - pillarW / 2}
-                    y={profitZeroY}
-                    width={pillarW}
-                    height={barHeight}
-                    rx={Math.min(3, pillarW / 2)}
-                    fill="url(#profitLossBarGrad)"
-                  />
-                )}
-              </g>
-            );
-          })}
+              return (
+                <g key={`profit-pillar-${i}`} opacity={hoveredProfitPoint === p ? 0.85 : 0.36}>
+                  {isGain ? (
+                    <rect
+                      x={cx - pillarW / 2}
+                      y={profitZeroY - barHeight}
+                      width={pillarW}
+                      height={barHeight}
+                      rx={Math.min(3, pillarW / 2)}
+                      fill="url(#profitGainBarGrad)"
+                    />
+                  ) : (
+                    <rect
+                      x={cx - pillarW / 2}
+                      y={profitZeroY}
+                      width={pillarW}
+                      height={barHeight}
+                      rx={Math.min(3, pillarW / 2)}
+                      fill="url(#profitLossBarGrad)"
+                    />
+                  )}
+                </g>
+              );
+            })}
 
-          {/* Shaded Area under Cumulative USD Profit Curve */}
-          <path d={profitAreaPathD} fill="url(#profitEquityFill)" />
+            {/* Shaded Area under Cumulative USD Profit Curve */}
+            <path d={profitAreaPathD} fill="url(#profitEquityFill)" />
 
-          {/* Cumulative USD Profit Smooth Thin Blue Curve */}
-          <path
-            className="chart-curve-path"
-            d={profitPathD}
-            fill="none"
-            stroke="var(--accent-cyan)"
-            strokeWidth={CURVE_STROKE_WIDTH}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
+            {/* Cumulative USD Profit Smooth Thin Blue Curve */}
+            <path
+              className="chart-curve-path"
+              d={profitPathD}
+              fill="none"
+              stroke="var(--accent-cyan)"
+              strokeWidth={CURVE_STROKE_WIDTH}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </g>
 
           {/* Data Point Dots & Hover Interactivity */}
           {visibleProfitDataPoints.map((p, i) => {
@@ -1668,6 +1705,8 @@ export const EquityChart = ({ curve = [] }) => {
             const isLast = i === visibleProfitDataPoints.length - 1;
             if (!isHovered && !isBaseline && !isLast && i % dotStep !== 0) return null;
             const cx = getXProfit(i);
+            const profitRevealRightX = (paddingX - 4) + (graphWidth + 12) * profitDrawProgress;
+            if (profitDrawProgress < 0.999 && cx > profitRevealRightX) return null;
             const cy = getProfitY(p.cumulativeProfitUSD);
             const isWin = p.result === 'WIN';
             const isLoss = p.result === 'LOSS';
@@ -1678,7 +1717,7 @@ export const EquityChart = ({ curve = [] }) => {
                 onMouseEnter={() => !isBaseline && setHoveredProfitPoint(p)}
                 style={{ cursor: !isBaseline ? 'pointer' : 'default' }}
               >
-                {isLast && !isBaseline && (
+                {isLast && !isBaseline && profitDrawProgress >= 0.985 && (
                   <WavePulseMarker
                     cx={cx}
                     cy={cy}

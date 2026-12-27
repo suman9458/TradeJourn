@@ -10,20 +10,78 @@ const { verifyOAuthIdToken } = require('../services/oauthService');
 const { sanitizeUserSettings } = require('../utils/logger');
 const { ensureDemoAccount1000Trades } = require('../utils/demoTradeGenerator');
 
-const generateToken = (id, tokenVersion = 0) => {
+const parseSessionClientInfo = (req) => {
+  const ua = String(req?.headers?.['user-agent'] || '');
+  let device = 'Desktop / Browser';
+  if (/android/i.test(ua)) device = 'Android Device';
+  else if (/iphone|ipad|ipod/i.test(ua)) device = 'iPhone / iPad';
+  else if (/mac os x|macintosh/i.test(ua)) device = 'Mac';
+  else if (/windows/i.test(ua)) device = 'Windows PC';
+  else if (/linux/i.test(ua)) device = 'Linux PC';
+
+  let browser = 'Web Browser';
+  if (/edg(?:a|ios)?\//i.test(ua)) browser = 'Microsoft Edge';
+  else if (/opr\//i.test(ua) || /opera/i.test(ua)) browser = 'Opera';
+  else if (/samsungbrowser/i.test(ua)) browser = 'Samsung Internet';
+  else if (/firefox|fxios/i.test(ua)) browser = 'Firefox';
+  else if (/chrome|crios/i.test(ua) && !/edg/i.test(ua)) browser = 'Chrome';
+  else if (/safari/i.test(ua) && !/chrome|crios/i.test(ua)) browser = 'Safari';
+  else if (/capacitor|cordova|webview/i.test(ua)) browser = 'Mobile APK';
+
+  const forwarded = String(req?.headers?.['x-forwarded-for'] || '').split(',')[0].trim();
+  const rawIp = forwarded || String(req?.ip || req?.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+  let ipMasked = 'Protected Network';
+  if (!rawIp || rawIp === '127.0.0.1' || rawIp === '::1') {
+    ipMasked = 'Localhost';
+  } else if (rawIp.includes('.')) {
+    const parts = rawIp.split('.');
+    ipMasked = parts.length === 4 ? `${parts[0]}.${parts[1]}.${parts[2]}.***` : 'IPv4 Session';
+  } else if (rawIp.includes(':')) {
+    const segs = rawIp.split(':').filter(Boolean);
+    ipMasked = segs.length >= 2 ? `${segs[0]}:${segs[1]}:***` : 'IPv6 Session';
+  }
+
+  return { device, browser, ipMasked };
+};
+
+const recordLoginSession = async (userId, req) => {
+  const sessionId = crypto.randomUUID();
+  const now = new Date();
+  const info = parseSessionClientInfo(req);
+  await User.findByIdAndUpdate(userId, {
+    $push: {
+      activeSessions: {
+        $each: [{
+          sessionId,
+          device: info.device,
+          browser: info.browser,
+          ipMasked: info.ipMasked,
+          createdAt: now,
+          lastActiveAt: now
+        }],
+        $position: 0,
+        $slice: 8
+      }
+    }
+  }).catch(() => {});
+  return sessionId;
+};
+
+const generateToken = (id, tokenVersion = 0, sessionId = null) => {
+  const payload = sessionId ? { id, tokenVersion, sid: sessionId } : { id, tokenVersion };
   const secret = process.env.JWT_SECRET;
   if (!secret) {
     if (process.env.NODE_ENV === 'production') {
       throw new Error('FATAL SECURITY CONFIGURATION: JWT_SECRET environment variable is not defined in production.');
     }
     return jwt.sign(
-      { id, tokenVersion },
+      payload,
       'super_secret_trading_command_center_jwt_token_2026_secure',
       { expiresIn: process.env.JWT_EXPIRE || '7d' }
     );
   }
   return jwt.sign(
-    { id, tokenVersion },
+    payload,
     secret,
     { expiresIn: process.env.JWT_EXPIRE || '7d' }
   );
@@ -101,7 +159,8 @@ const registerUser = async (req, res, next) => {
     await Playbook.create({ userId: user._id });
     await Goal.create({ userId: user._id });
 
-    const token = generateToken(user._id, user.tokenVersion || 0);
+    const sessionId = await recordLoginSession(user._id, req);
+    const token = generateToken(user._id, user.tokenVersion || 0, sessionId);
 
     res.status(201).json({
       success: true,
@@ -161,9 +220,9 @@ const loginUser = async (req, res, next) => {
       return res.status(401).json({ success: false, message: 'Invalid User ID or password' });
     }
 
-    const token = generateToken(user._id, user.tokenVersion || 0);
-
     const isDemo = user.role === 'demo' || user.isDemo || user.email === 'protrader@tradejourn.com' || user.userId === '@protrader' || (user.name && user.name.toLowerCase().includes('demo'));
+    const sessionId = !isDemo ? await recordLoginSession(user._id, req) : null;
+    const token = generateToken(user._id, user.tokenVersion || 0, sessionId);
 
     res.json({
       success: true,
@@ -437,7 +496,8 @@ const socialLogin = async (req, res, next) => {
       await Goal.create({ userId: user._id });
     }
 
-    const token = generateToken(user._id, user.tokenVersion || 0);
+    const sessionId = await recordLoginSession(user._id, req);
+    const token = generateToken(user._id, user.tokenVersion || 0, sessionId);
 
     res.json({
       success: true,
@@ -896,7 +956,112 @@ const forgotPasswordResetWithPin = async (req, res, next) => {
   }
 };
 
-// @desc    Logout user and invalidate active session tokens
+// @desc    Get active login sessions for the authenticated user
+// @route   GET /api/auth/sessions
+// @access  Private
+const getLoginSessions = async (req, res, next) => {
+  try {
+    const clientInfo = parseSessionClientInfo(req);
+    const isDemo = Boolean(
+      req.user?.isDemo
+      || req.user?.role === 'demo'
+      || req.user?.email === 'protrader@tradejourn.com'
+    );
+
+    if (isDemo) {
+      return res.json({
+        success: true,
+        isDemo: true,
+        sessions: [
+          {
+            sessionId: 'demo-current',
+            device: clientInfo.device,
+            browser: clientInfo.browser,
+            ipMasked: clientInfo.ipMasked,
+            createdAt: new Date(),
+            lastActiveAt: new Date(),
+            isCurrent: true,
+            isDemoSession: true
+          }
+        ]
+      });
+    }
+
+    const dbUser = await User.findById(req.user._id).select('activeSessions +revokedSessionIds');
+    const storedSessions = Array.isArray(dbUser?.activeSessions) ? dbUser.activeSessions : [];
+    const revokedSet = new Set(Array.isArray(dbUser?.revokedSessionIds) ? dbUser.revokedSessionIds : []);
+    const currentSid = req.tokenSessionId;
+    const now = new Date();
+
+    const mapped = storedSessions
+      .filter((s) => s?.sessionId && !revokedSet.has(s.sessionId))
+      .map((s) => {
+        const isCurrent = Boolean(currentSid && s.sessionId === currentSid);
+        return {
+          sessionId: s.sessionId,
+          device: s.device || 'Desktop / Browser',
+          browser: s.browser || 'Web Browser',
+          ipMasked: s.ipMasked || 'Protected Network',
+          createdAt: s.createdAt,
+          lastActiveAt: isCurrent ? now : (s.lastActiveAt || s.createdAt),
+          isCurrent
+        };
+      });
+
+    if (currentSid && mapped.some((s) => s.isCurrent) && User.db?.readyState === 1) {
+      User.updateOne(
+        { _id: req.user._id, 'activeSessions.sessionId': currentSid },
+        { $set: { 'activeSessions.$.lastActiveAt': now, 'activeSessions.$.ipMasked': clientInfo.ipMasked } }
+      ).catch(() => {});
+    }
+
+    if (!currentSid || !mapped.some((s) => s.isCurrent)) {
+      mapped.unshift({
+        sessionId: currentSid || 'current-browser',
+        device: clientInfo.device,
+        browser: clientInfo.browser,
+        ipMasked: clientInfo.ipMasked,
+        createdAt: now,
+        lastActiveAt: now,
+        isCurrent: true
+      });
+    } else {
+      mapped.sort((a, b) => (b.isCurrent ? 1 : 0) - (a.isCurrent ? 1 : 0));
+    }
+
+    res.json({
+      success: true,
+      isDemo: false,
+      sessions: mapped
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Revoke a specific login session
+// @route   DELETE /api/auth/sessions/:sessionId
+// @access  Private
+const revokeLoginSession = async (req, res, next) => {
+  try {
+    const targetSid = String(req.params.sessionId || '').trim();
+    if (!targetSid) {
+      return res.status(400).json({ success: false, message: 'Session identifier is required' });
+    }
+    await User.findByIdAndUpdate(req.user._id, {
+      $pull: { activeSessions: { sessionId: targetSid } },
+      $push: { revokedSessionIds: { $each: [targetSid], $slice: -25 } }
+    });
+    res.json({
+      success: true,
+      message: 'Session signed out cleanly.'
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Logout user from current session only (or fallback tokenVersion when no session ID)
 // @route   POST /api/auth/logout
 // @access  Private
 const logoutUser = async (req, res, next) => {
@@ -904,12 +1069,39 @@ const logoutUser = async (req, res, next) => {
     if (req.user && req.user._id) {
       const isDemo = req.user.isDemo || req.user.role === 'demo' || req.user.email === 'protrader@tradejourn.com';
       if (!isDemo) {
-        await User.findByIdAndUpdate(req.user._id, { $inc: { tokenVersion: 1 } });
+        if (req.tokenSessionId) {
+          await User.findByIdAndUpdate(req.user._id, {
+            $pull: { activeSessions: { sessionId: req.tokenSessionId } },
+            $push: { revokedSessionIds: { $each: [req.tokenSessionId], $slice: -25 } }
+          });
+        } else {
+          await User.findByIdAndUpdate(req.user._id, { $inc: { tokenVersion: 1 } });
+        }
       }
     }
     res.json({
       success: true,
-      message: 'Logged out successfully. Active sessions invalidated.'
+      message: 'Logged out of current session successfully.'
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Logout from ALL active sessions across all browsers/devices
+// @route   POST /api/auth/logout-all
+// @access  Private
+const logoutAllSessions = async (req, res, next) => {
+  try {
+    if (req.user && req.user._id) {
+      await User.findByIdAndUpdate(req.user._id, {
+        $inc: { tokenVersion: 1 },
+        $set: { activeSessions: [], revokedSessionIds: [] }
+      });
+    }
+    res.json({
+      success: true,
+      message: 'Logged out from all active sessions across every device.'
     });
   } catch (error) {
     next(error);
@@ -924,6 +1116,9 @@ module.exports = {
   demoLogin,
   socialLogin,
   logoutUser,
+  logoutAllSessions,
+  getLoginSessions,
+  revokeLoginSession,
   forgotPasswordSendOtp,
   forgotPasswordVerifyOtp,
   forgotPasswordReset,

@@ -53,8 +53,8 @@ export const Navbar = ({
   onRefresh,
   onResetDataset,
   onToggleSidebar,
+  onOpenProfile,
   onOpenSettings,
-  onOpenAuth,
   onNavigateTab,
   theme = 'dark',
   onToggleTheme
@@ -135,13 +135,13 @@ export const Navbar = ({
             <span className="pdf-btn-label">Export PDF</span>
           </button>
 
-          {(onOpenSettings || onOpenAuth) && (
+          {(onOpenProfile || onOpenSettings) && (
             <button
               type="button"
               className="btn-secondary topbar-icon-btn topbar-user-btn"
-              onClick={onOpenSettings || onOpenAuth}
-              title={user?.name ? `${user.name} - Settings & Profile` : "Trader Settings & Profile"}
-              aria-label="Trader Settings & Profile"
+              onClick={onOpenProfile || onOpenSettings}
+              title={user?.name ? `${user.name} - Profile` : "Trader Profile"}
+              aria-label="Trader Profile"
               style={{
                 width: '36px',
                 height: '36px',

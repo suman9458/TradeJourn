@@ -57,6 +57,7 @@ const getTrades = async (req, res, next) => {
       result,
       instrument,
       emotion,
+      timeframe,
       view,
       startDate,
       endDate,
@@ -87,20 +88,60 @@ const getTrades = async (req, res, next) => {
     // Explicit Filters
     const isValidParam = (v) => v && v !== 'undefined' && v !== 'null' && v !== 'All' && v.trim() !== '';
 
+    const {
+      todayStr,
+      calendarWeekStart,
+      calendarMonthStart,
+      calendarYearStart
+    } = getReferenceDateWindow(todayDate);
+
     if (isValidParam(session)) query.session = session.trim();
     if (isValidParam(setupRating)) query.setupRating = setupRating.trim();
-    if (isValidParam(result)) query.result = normalizeTradeResult(result);
+    if (isValidParam(result)) {
+      const resUpper = result.trim().toUpperCase();
+      if (resUpper === 'PENDING' || resUpper === 'DRAFT') {
+        andConditions.push({
+          $or: [
+            { result: { $in: ['PENDING', 'DRAFT', 'UNKNOWN', '', null] } },
+            { result: { $exists: false } }
+          ]
+        });
+      } else {
+        query.result = normalizeTradeResult(result);
+      }
+    }
     if (isValidParam(instrument)) query.instrument = instrument.trim();
-    if (isValidParam(emotion)) query.emotion = emotion.trim();
+    if (isValidParam(emotion)) {
+      const emTrim = emotion.trim();
+      if (emTrim === 'EMOTIONAL_ALL') {
+        andConditions.push({
+          $or: [
+            { emotion: { $in: ['Fear', 'Greed', 'Impatient', 'Revenge', 'FOMO', 'Overconfident', 'Frustrated', 'Anxious', 'Hesitant', 'Bored'] } },
+            { mistakes: { $in: ['FOMO', 'Revenge Trading', 'Emotional Execution', 'Greed'] } }
+          ]
+        });
+      } else {
+        query.emotion = emTrim;
+      }
+    }
 
-    // Explicit Date range
-    if (isValidParam(startDate) || isValidParam(endDate)) {
+    // Explicit Date range or structured timeframe (Today / Week / Month / Year)
+    if (isValidParam(timeframe)) {
+      const tfNorm = timeframe.trim().toLowerCase();
+      if (tfNorm === 'today') {
+        query.date = todayStr;
+      } else if (tfNorm === 'week') {
+        query.date = { $gte: calendarWeekStart, $lte: todayStr };
+      } else if (tfNorm === 'month') {
+        query.date = { $gte: calendarMonthStart, $lte: todayStr };
+      } else if (tfNorm === 'year') {
+        query.date = { $gte: calendarYearStart, $lte: todayStr };
+      }
+    } else if (isValidParam(startDate) || isValidParam(endDate)) {
       query.date = {};
       if (isValidParam(startDate)) query.date.$gte = startDate.trim();
       if (isValidParam(endDate)) query.date.$lte = endDate.trim();
     }
-
-    const { todayStr, calendarWeekStart, calendarMonthStart } = getReferenceDateWindow(todayDate);
 
     // Quick View Filters (strict canonical results & explicit calendar ranges)
     if (view && view !== 'undefined' && view !== 'null' && view !== 'All Trades') {
@@ -181,6 +222,7 @@ const getTrades = async (req, res, next) => {
             today: [{ $match: { date: todayStr } }, { $count: 'n' }],
             thisWeek: [{ $match: { date: { $gte: calendarWeekStart, $lte: todayStr } } }, { $count: 'n' }],
             thisMonth: [{ $match: { date: { $gte: calendarMonthStart, $lte: todayStr } } }, { $count: 'n' }],
+            thisYear: [{ $match: { date: { $gte: calendarYearStart, $lte: todayStr } } }, { $count: 'n' }],
             win: [{ $match: { result: 'WIN' } }, { $count: 'n' }],
             loss: [{ $match: { result: 'LOSS' } }, { $count: 'n' }],
             be: [{ $match: { result: 'BE' } }, { $count: 'n' }],
@@ -212,7 +254,10 @@ const getTrades = async (req, res, next) => {
             mistakes: [{ $match: { mistakes: { $elemMatch: { $nin: ['None', ''] } } } }, { $count: 'n' }],
             london: [{ $match: { session: { $in: ['London', 'London + New York'] } } }, { $count: 'n' }],
             newYork: [{ $match: { session: { $in: ['New York', 'London + New York'] } } }, { $count: 'n' }],
-            asian: [{ $match: { session: 'Asian' } }, { $count: 'n' }]
+            asian: [{ $match: { session: 'Asian' } }, { $count: 'n' }],
+            bySession: [{ $group: { _id: '$session', n: { $sum: 1 } } }],
+            bySetup: [{ $group: { _id: '$setupRating', n: { $sum: 1 } } }],
+            byEmotion: [{ $group: { _id: '$emotion', n: { $sum: 1 } } }]
           }
         }
       ])
@@ -220,12 +265,61 @@ const getTrades = async (req, res, next) => {
 
     const rawCounts = facetRows?.[0] || {};
     const getN = (arr) => (Array.isArray(arr) && arr[0]?.n ? arr[0].n : 0);
+    const toGroupMap = (arr) => {
+      const map = {};
+      if (!Array.isArray(arr)) return map;
+      for (const item of arr) {
+        if (item?._id) map[item._id] = item.n || 0;
+      }
+      return map;
+    };
+
+    const sessionMap = toGroupMap(rawCounts.bySession);
+    const setupMap = toGroupMap(rawCounts.bySetup);
+    const emotionMap = toGroupMap(rawCounts.byEmotion);
+
+    const structuredCounts = {
+      all: getN(rawCounts.all),
+      timeframe: {
+        today: getN(rawCounts.today),
+        week: getN(rawCounts.thisWeek),
+        month: getN(rawCounts.thisMonth),
+        year: getN(rawCounts.thisYear)
+      },
+      session: {
+        London: sessionMap.London || 0,
+        'New York': sessionMap['New York'] || 0,
+        Asian: sessionMap.Asian || 0,
+        'London + New York': sessionMap['London + New York'] || 0,
+        Other: sessionMap.Other || 0
+      },
+      result: {
+        WIN: getN(rawCounts.win),
+        LOSS: getN(rawCounts.loss),
+        BE: getN(rawCounts.be),
+        PENDING: getN(rawCounts.pending)
+      },
+      setupRating: {
+        'A+': setupMap['A+'] || 0,
+        A: setupMap.A || 0,
+        'B+': setupMap['B+'] || 0,
+        B: setupMap.B || 0,
+        C: setupMap.C || 0,
+        D: setupMap.D || 0,
+        'No Setup': setupMap['No Setup'] || 0
+      },
+      emotion: {
+        EMOTIONAL_ALL: getN(rawCounts.emotional),
+        ...emotionMap
+      }
+    };
 
     const filterCounts = {
       'All Trades': getN(rawCounts.all),
       Today: getN(rawCounts.today),
       'This Week': getN(rawCounts.thisWeek),
       'This Month': getN(rawCounts.thisMonth),
+      'This Year': getN(rawCounts.thisYear),
       'Winning Trades': getN(rawCounts.win),
       'Losing Trades': getN(rawCounts.loss),
       'Breakeven Trades': getN(rawCounts.be),
@@ -246,7 +340,8 @@ const getTrades = async (req, res, next) => {
       totalPages: Math.max(1, Math.ceil(totalCount / limitNum)),
       currentPage: pageNum,
       filterCounts,
-      dateBoundaries: { todayStr, calendarWeekStart, calendarMonthStart },
+      structuredCounts,
+      dateBoundaries: { todayStr, calendarWeekStart, calendarMonthStart, calendarYearStart },
       trades
     });
   } catch (error) {

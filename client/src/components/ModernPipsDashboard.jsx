@@ -400,6 +400,12 @@ export const ModernPipsDashboard = ({
   const animUnrealizedProfit = useCountUp(mt5Unrealized.floatingProfit, { duration: 2000, decimals: unrealizedDecimals });
   const animTotalPips = useCountUp(totalPipsVal, { duration: 2000, decimals: 0 });
   const revealProgress = useCountUp(totalTradesCount > 0 ? 1 : 0, { duration: 2000, decimals: 4 });
+  const perfChartDrawProgress = useCountUp(totalTradesCount > 0 ? 1 : 0, {
+    duration: 2000,
+    decimals: 4,
+    easing: 'chart',
+    resetKey: `${performancePeriod}_${selectedYear}`
+  });
 
   // Dynamic Month-over-Month Comparisons (prefer full-history server momTrends/monthly when available)
   const trends = useMemo(() => {
@@ -1575,6 +1581,14 @@ export const ModernPipsDashboard = ({
                 <clipPath id="perfClipBelow">
                   <rect x="6" y="110" width="466" height="110" />
                 </clipPath>
+                <clipPath id="perfDrawRevealClip">
+                  <rect
+                    x="8"
+                    y="0"
+                    width={Math.max(0, 464 * perfChartDrawProgress)}
+                    height="205"
+                  />
+                </clipPath>
               </defs>
 
               {/* Zero baseline */}
@@ -1649,50 +1663,54 @@ export const ModernPipsDashboard = ({
                 const currentPt = plotted[currentIdx];
                 const currentWaveColor = currentPt?.isPositive ? '#0284c7' : '#ef4444';
                 const currentWaveRingFill = currentPt?.isPositive ? 'rgba(14, 165, 233, 0.16)' : 'rgba(239, 68, 68, 0.16)';
+                const perfSweepX = 8 + 464 * perfChartDrawProgress;
+                const currentWaveVisible = Boolean(currentPt && (perfChartDrawProgress >= 0.985 || perfSweepX >= currentPt.x));
 
                 return (
                   <>
-                    {areaPath && (
-                      <>
-                        <path
-                          d={areaPath}
-                          fill="url(#perfLineBlueGrad)"
-                          clipPath="url(#perfClipAbove)"
-                          style={{ pointerEvents: 'none' }}
-                        />
-                        <path
-                          d={areaPath}
-                          fill="url(#perfAreaRedGrad)"
-                          clipPath="url(#perfClipBelow)"
-                          style={{ pointerEvents: 'none' }}
-                        />
-                      </>
-                    )}
+                    <g clipPath="url(#perfDrawRevealClip)" style={{ pointerEvents: 'none' }}>
+                      {areaPath && (
+                        <>
+                          <path
+                            d={areaPath}
+                            fill="url(#perfLineBlueGrad)"
+                            clipPath="url(#perfClipAbove)"
+                            style={{ pointerEvents: 'none' }}
+                          />
+                          <path
+                            d={areaPath}
+                            fill="url(#perfAreaRedGrad)"
+                            clipPath="url(#perfClipBelow)"
+                            style={{ pointerEvents: 'none' }}
+                          />
+                        </>
+                      )}
 
-                    {plotted.length >= 2 && (
-                      <>
-                        <path
-                          d={linePath}
-                          fill="none"
-                          stroke="#0284c7"
-                          strokeWidth="1.15"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          clipPath="url(#perfClipAbove)"
-                          style={{ pointerEvents: 'none' }}
-                        />
-                        <path
-                          d={linePath}
-                          fill="none"
-                          stroke="#ef4444"
-                          strokeWidth="1.15"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          clipPath="url(#perfClipBelow)"
-                          style={{ pointerEvents: 'none' }}
-                        />
-                      </>
-                    )}
+                      {plotted.length >= 2 && (
+                        <>
+                          <path
+                            d={linePath}
+                            fill="none"
+                            stroke="#0284c7"
+                            strokeWidth="1.15"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            clipPath="url(#perfClipAbove)"
+                            style={{ pointerEvents: 'none' }}
+                          />
+                          <path
+                            d={linePath}
+                            fill="none"
+                            stroke="#ef4444"
+                            strokeWidth="1.15"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            clipPath="url(#perfClipBelow)"
+                            style={{ pointerEvents: 'none' }}
+                          />
+                        </>
+                      )}
+                    </g>
 
                     {hoveredPerfItem && (() => {
                       const activePt = plotted.find((p) => p.d.id === hoveredPerfItem.id);
@@ -1763,7 +1781,7 @@ export const ModernPipsDashboard = ({
                     })}
 
                     {/* Single live pulsing wave point at current balance position */}
-                    {currentPt && (
+                    {currentWaveVisible && currentPt && (
                       <g style={{ pointerEvents: 'none' }}>
                         <circle
                           cx={currentPt.x}

@@ -122,6 +122,7 @@ const queryTradeSchema = z.object({
   result: z.string().trim().max(30).optional(),
   instrument: z.string().trim().max(60).optional(),
   emotion: z.string().trim().max(40).optional(),
+  timeframe: z.enum(['today', 'week', 'month', 'year']).optional(),
   view: z.string().trim().max(50).optional(),
   startDate: dateSchema.optional(),
   endDate: dateSchema.optional(),

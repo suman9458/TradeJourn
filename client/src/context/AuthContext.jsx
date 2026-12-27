@@ -148,14 +148,14 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const logout = async () => {
+  const performSignOut = async (revokeRequest) => {
     if (isLoggingOutRef.current) return;
     isLoggingOutRef.current = true;
     try {
       const isDemo = user?.role === 'demo' || user?.isDemo || user?.email === 'protrader@tradejourn.com';
       // Demo logout is strictly client-side to prevent invalidating sessions for other demo visitors
-      if (!isDemo && token) {
-        await api.logout().catch(() => {});
+      if (!isDemo && token && typeof revokeRequest === 'function') {
+        await revokeRequest().catch(() => {});
       }
     } finally {
       clearSessionClientCaches();
@@ -170,6 +170,10 @@ export const AuthProvider = ({ children }) => {
       }, 300);
     }
   };
+
+  const logout = () => performSignOut(() => api.logout());
+
+  const logoutAll = () => performSignOut(() => api.logoutAllSessions());
 
   const updateUserSettings = async (newSettings) => {
     const data = await api.updateSettings(newSettings);
@@ -192,6 +196,7 @@ export const AuthProvider = ({ children }) => {
         demoLogin: switchDemo,
         socialLogin,
         logout,
+        logoutAll,
         updateUserSettings
       }}
     >

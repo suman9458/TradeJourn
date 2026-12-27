@@ -582,9 +582,9 @@ export const QuickAddTradeModal = ({ isOpen, onClose, onTradeSaved }) => {
               <Plus size={22} />
             </div>
             <div>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: '800' }}>Execute & Log Trade</h3>
+              <h3 style={{ fontSize: '1.25rem', fontWeight: '800' }}>Add Trade</h3>
               <p style={{ color: 'var(--text-secondary)', fontSize: '0.82rem' }}>
-                Capture comprehensive execution, psychological, and market context
+                Log your trade details, setup, and notes
               </p>
             </div>
           </div>

@@ -8,6 +8,9 @@ const {
   demoLogin,
   socialLogin,
   logoutUser,
+  logoutAllSessions,
+  getLoginSessions,
+  revokeLoginSession,
   forgotPasswordSendOtp,
   forgotPasswordVerifyOtp,
   forgotPasswordReset,
@@ -45,6 +48,9 @@ router.post('/forgot-password/reset-password', passwordRecoveryLimiter, validate
 router.post('/forgot-password/reset-with-pin', passwordRecoveryLimiter, validateBody(forgotPasswordPinResetSchema), forgotPasswordResetWithPin);
 router.get('/me', protect, getMe);
 router.put('/settings', protect, preventDemoModification, updateSettings);
+router.get('/sessions', protect, getLoginSessions);
+router.delete('/sessions/:sessionId', protect, preventDemoModification, revokeLoginSession);
 router.post('/logout', protect, logoutUser);
+router.post('/logout-all', protect, preventDemoModification, logoutAllSessions);
 
 module.exports = router;

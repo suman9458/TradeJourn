@@ -480,6 +480,20 @@ describe('Phase 1-11 Full Verification: Direction, Classification, >1k Scale, Da
     assert.equal(calCheck.data.filterCounts['Today'], 1);
     assert.equal(calCheck.data.filterCounts['This Week'], 2); // Mon Aug 03 + Wed Aug 05
     assert.equal(calCheck.data.filterCounts['This Month'], 3); // Aug 01 + Aug 03 + Aug 05
+    assert.ok(calCheck.data.structuredCounts);
+    assert.equal(calCheck.data.structuredCounts.timeframe.today, 1);
+    assert.equal(calCheck.data.structuredCounts.timeframe.week, 2);
+    assert.equal(calCheck.data.structuredCounts.timeframe.month, 3);
+    assert.ok(calCheck.data.structuredCounts.timeframe.year >= 3);
+
+    const combinedRes = await jsonRequest(
+      baseUrl,
+      'GET',
+      '/api/trades?timeframe=week&setupRating=A%2B&result=WIN&todayDate=2026-08-05',
+      tokenA
+    );
+    assert.equal(combinedRes.status, 200);
+    assert.equal(combinedRes.data.totalCount, 2);
   });
 
   it('10 & 11. Prevents duplicate trade creation on idempotency retries while allowing separate legitimate identical trades and reporting suspected duplicates without deletion', async () => {

@@ -20,7 +20,12 @@ import {
   buildCalendarWeekRows,
   summarizeCalendarMonth,
   readStoredOption,
-  writeStoredOption
+  writeStoredOption,
+  LEDGER_FILTER_GROUPS,
+  matchesStructuredTradeFilters,
+  computeStructuredFilterCounts,
+  computeCalendarRevealCount,
+  maskCalendarDaysForReveal
 } from '../src/utils/tradeClassification.js';
 import { createSmoothPathD } from '../src/utils/smoothPath.js';
 import { computeCountUpValue } from '../src/utils/countUp.js';
@@ -281,6 +286,9 @@ describe('reviewMetrics quantitative formulas', () => {
     assert.equal(computeCountUpValue(0, 55.4, 1, 1), 55.4);
     assert.equal(Object.is(computeCountUpValue(0, -100, 0.0001, 0), -0), false);
     assert.equal(computeCountUpValue(0, -100, 1, 0), -100);
+    const chartMid = computeCountUpValue(0, 1, 0.5, 4, 'chart');
+    assert.ok(chartMid > 0.5 && chartMid < 0.85, `Expected smooth chart draw midpoint, got ${chartMid}`);
+    assert.equal(computeCountUpValue(0, 1, 1, 4, 'chart'), 1);
   });
 
   it('formats short weekday and month-day string cleanly', () => {
@@ -384,5 +392,80 @@ describe('reviewMetrics quantitative formulas', () => {
     } finally {
       globalThis.window = origWindow;
     }
+  });
+
+  it('filters trades and computes structured dropdown counts across all 5 categories', () => {
+    assert.equal(LEDGER_FILTER_GROUPS.length, 5);
+    assert.deepEqual(LEDGER_FILTER_GROUPS.map(g => g.key), ['timeframe', 'session', 'result', 'setupRating', 'emotion']);
+
+    const sampleTrades = [
+      { _id: '1', date: '2026-08-05', session: 'London', result: 'WIN', setupRating: 'A+', emotion: 'Calm', mistakes: ['None'] },
+      { _id: '2', date: '2026-08-03', session: 'New York', result: 'LOSS', setupRating: 'B', emotion: 'FOMO', mistakes: ['FOMO'] },
+      { _id: '3', date: '2026-08-01', session: 'Asian', result: 'BE', setupRating: 'C', emotion: 'Hesitant', mistakes: ['None'] },
+      { _id: '4', date: '2026-02-10', session: 'London + New York', result: 'PENDING', setupRating: 'D', emotion: 'Fear', mistakes: ['Early Exit'] }
+    ];
+
+    const counts = computeStructuredFilterCounts(sampleTrades, '2026-08-05');
+    assert.equal(counts.all, 4);
+    assert.equal(counts.timeframe.today, 1);
+    assert.equal(counts.timeframe.week, 2);
+    assert.equal(counts.timeframe.month, 3);
+    assert.equal(counts.timeframe.year, 4);
+    assert.equal(counts.session.London, 1);
+    assert.equal(counts.result.WIN, 1);
+    assert.equal(counts.result.PENDING, 1);
+    assert.equal(counts.setupRating['A+'], 1);
+    assert.equal(counts.setupRating.D, 1);
+    assert.equal(counts.emotion.EMOTIONAL_ALL, 3);
+
+    const monthLondonWin = sampleTrades.filter(t => matchesStructuredTradeFilters(
+      t,
+      { timeframe: 'month', session: 'London', result: 'WIN', setupRating: 'A+', emotion: '' },
+      '2026-08-05'
+    ));
+    assert.equal(monthLondonWin.length, 1);
+    assert.equal(monthLondonWin[0]._id, '1');
+
+    const emotionalSub = sampleTrades.filter(t => matchesStructuredTradeFilters(
+      t,
+      { timeframe: '', session: '', result: '', setupRating: '', emotion: 'EMOTIONAL_ALL' },
+      '2026-08-05'
+    ));
+    assert.equal(emotionalSub.length, 3);
+  });
+
+  it('reveals added calendar trades progressively day-by-day over 1000ms and masks unrevealed days cleanly', () => {
+    assert.equal(computeCalendarRevealCount(0, 500, 1000), 0);
+    assert.equal(computeCalendarRevealCount(10, 0, 1000), 0);
+    assert.equal(computeCalendarRevealCount(10, 300, 1000), 3);
+    assert.equal(computeCalendarRevealCount(10, 500, 1000), 5);
+    assert.equal(computeCalendarRevealCount(10, 1000, 1000), 10);
+
+    const sampleDays = [
+      { id: 'd1', day: 1, isOtherMonth: false, isToday: false, dayResult: 'win', status: 'win', pipsNum: 40, pips: '+40', profitUSD: 250, profitText: '+$250', tradesCount: 1 },
+      { id: 'd2', day: 2, isOtherMonth: false, isToday: false, dayResult: 'none', status: 'none', pipsNum: 0, pips: '+0', profitUSD: 0, profitText: null, tradesCount: 0 },
+      { id: 'd3', day: 3, isOtherMonth: false, isToday: true, dayResult: 'loss', status: 'loss is-today', pipsNum: -20, pips: '-20', profitUSD: -120, profitText: '-$120', tradesCount: 2 }
+    ];
+
+    const step0 = maskCalendarDaysForReveal(sampleDays, 0);
+    assert.equal(step0[0].status, 'none');
+    assert.equal(step0[0].profitText, null);
+    assert.equal(step0[0].tradesCount, 0);
+    assert.equal(step0[2].status, 'none is-today');
+
+    const step1 = maskCalendarDaysForReveal(sampleDays, 1);
+    assert.equal(step1[0].status, 'win');
+    assert.equal(step1[0].profitText, '+$250');
+    assert.equal(step1[0].isRevealed, true);
+    assert.equal(step1[2].status, 'none is-today');
+    assert.equal(step1[2].isRevealed, false);
+
+    const step2 = maskCalendarDaysForReveal(sampleDays, 2);
+    assert.equal(step2[2].status, 'loss is-today');
+    assert.equal(step2[2].profitText, '-$120');
+    assert.equal(step2[2].isRevealed, true);
+    assert.equal(summarizeCalendarMonth(step1).winDays, 1);
+    assert.equal(summarizeCalendarMonth(step1).lossDays, 0);
+    assert.equal(summarizeCalendarMonth(step2).lossDays, 1);
   });
 });

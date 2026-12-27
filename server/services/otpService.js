@@ -143,7 +143,7 @@ const sendOtp = async ({ destination, otp, userName = 'Trader', preferredChannel
   if (process.env.NODE_ENV !== 'production') {
     console.log('\n======================================================');
     console.log('🔐 [TRADEJOURN OTP SYSTEM - DEV / LOCAL PREVIEW]');
-    console.log(`Recipient: ${maskDestination(destination)} (${userName})`);
+    console.log(`Recipient: ${maskDestination(destination)}`);
     console.log(`OTP Code:  >>>  ${otp}  <<<`);
     console.log('Validity:  10 minutes');
     console.log('======================================================\n');

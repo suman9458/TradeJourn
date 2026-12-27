@@ -12,6 +12,24 @@ const mongoose = require('mongoose');
 const Trade = require('../../models/Trade');
 const Playbook = require('../../models/Playbook');
 const Goal = require('../../models/Goal');
+const { fetchEvaluatedTradesForUser } = require('../verifiedTradeService');
+const { verifyTradeIntegrity, INTEGRITY_STATUS } = require('../../utils/tradeIntegrity');
+const { reportTradeIntegrityFailure } = require('../auditService');
+
+async function fetchVerifiedAiTrades(userId, query, { sort = null, source = 'ai_journal_tool' } = {}) {
+  const evaluated = await fetchEvaluatedTradesForUser(userId, query, { sort, source });
+  return evaluated.trustedTrades;
+}
+
+async function verifySingleAiTrade(userId, trade, source = 'ai_trade_detail') {
+  if (!trade) return null;
+  const verif = verifyTradeIntegrity(trade);
+  if (verif.status === INTEGRITY_STATUS.TAMPERED || verif.status === INTEGRITY_STATUS.UNVERIFIED) {
+    await reportTradeIntegrityFailure({ trade, userId, reason: verif.reason || 'signature_mismatch', source }).catch(() => {});
+    return null;
+  }
+  return trade;
+}
 const { getUpcomingEconomicEvents, getMacroDrivers } = require('../marketData/economicCalendarService');
 const { calculatePositionSize, calculateStatisticalDistribution } = require('./statisticalAnalyticsService');
 const { retrieveKnowledgeDocuments } = require('./knowledgeBaseService');
@@ -83,7 +101,7 @@ async function getTradeStats(userId, filters = {}) {
     if (filters.endDate) query.date.$lte = filters.endDate;
   }
 
-  const trades = await Trade.find(query).lean();
+  const trades = await fetchVerifiedAiTrades(userId, query, { source: 'ai_verified_query' });
   const totalTrades = trades.length;
 
   if (totalTrades === 0) {
@@ -321,14 +339,12 @@ async function getTradeHistory(userId, options = {}) {
     if (options.endDate) query.date.$lte = options.endDate;
   }
 
-  const [totalMatchingTrades, trades] = await Promise.all([
-    Trade.countDocuments(query),
-    Trade.find(query)
-      .sort({ date: -1, time: -1, createdAt: -1 })
-      .skip(offset)
-      .limit(limit)
-      .lean()
-  ]);
+  const matchingTrusted = await fetchVerifiedAiTrades(userId, query, {
+    sort: { date: -1, time: -1, createdAt: -1 },
+    source: 'ai_get_trade_history'
+  });
+  const totalMatchingTrades = matchingTrusted.length;
+  const trades = matchingTrusted.slice(offset, offset + limit);
 
   const formatted = trades.map((t, index) => {
     const gross = getTradeGrossProfit(t);
@@ -385,9 +401,13 @@ async function getTradeDetails(userId, { tradeId, tradeName } = {}) {
   else if (tradeName) query.tradeName = new RegExp(`^${escapeRegex(tradeName.trim())}$`, 'i');
   else throw new Error('Please specify tradeId or tradeName to retrieve details.');
 
-  const trade = await Trade.findOne(query).lean();
-  if (!trade) {
+  const rawTrade = await Trade.findOne(query).lean();
+  if (!rawTrade) {
     return { found: false, message: 'Trade not found in your journal.' };
+  }
+  const trade = await verifySingleAiTrade(userId, rawTrade, 'ai_get_trade_details');
+  if (!trade) {
+    return { found: false, securityWarning: true, message: 'This trade failed cryptographic integrity verification and cannot be trusted for analysis.' };
   }
 
   const gross = getTradeGrossProfit(trade);
@@ -448,7 +468,7 @@ async function getPerformanceBySymbol(userId, options = {}) {
     if (options.endDate) query.date.$lte = options.endDate;
   }
 
-  const trades = await Trade.find(query).lean();
+  const trades = await fetchVerifiedAiTrades(userId, query, { source: 'ai_verified_query' });
   if (!trades.length) return { hasData: false, message: 'No closed trades logged matching the query.' };
 
   const map = {};
@@ -556,7 +576,7 @@ async function getPerformanceBySession(userId, options = {}) {
     if (options.endDate) query.date.$lte = options.endDate;
   }
 
-  const trades = await Trade.find(query).lean();
+  const trades = await fetchVerifiedAiTrades(userId, query, { source: 'ai_verified_query' });
   if (!trades.length) return { hasData: false, message: 'No closed trades logged matching the query.' };
 
   const map = {};
@@ -658,7 +678,7 @@ async function compareStrategies(userId, { dimension = 'setupRating', minTrades 
   }
 
   const query = { userId, result: { $in: ['WIN', 'LOSS', 'BE'] } };
-  const trades = await Trade.find(query).lean();
+  const trades = await fetchVerifiedAiTrades(userId, query, { source: 'ai_verified_query' });
 
   if (trades.length < minTrades) {
     return {
@@ -799,7 +819,7 @@ async function getDrawdownAnalysis(userId, options = {}) {
     if (options.endDate) query.date.$lte = options.endDate;
   }
 
-  const trades = await Trade.find(query).lean();
+  const trades = await fetchVerifiedAiTrades(userId, query, { source: 'ai_verified_query' });
   if (!trades.length) {
     return { hasData: false, message: 'No closed trades found to calculate drawdown.' };
   }
@@ -848,7 +868,7 @@ async function getMistakesAndEmotions(userId, filters = {}) {
     if (filters.startDate) query.date.$gte = filters.startDate;
     if (filters.endDate) query.date.$lte = filters.endDate;
   }
-  const trades = await Trade.find(query).lean();
+  const trades = await fetchVerifiedAiTrades(userId, query, { source: 'ai_verified_query' });
   if (!trades.length) return { hasData: false, message: 'No closed trades logged yet.' };
 
   const mistakeMap = {};
@@ -962,23 +982,31 @@ async function reviewTrade(userId, { tradeId, tradeName } = {}) {
     return { hasData: false, message: 'Database not ready.' };
   }
 
-  let trade = null;
+  let rawTrade = null;
   if (tradeId) {
-    trade = await Trade.findOne({ _id: tradeId, userId }).lean();
+    rawTrade = await Trade.findOne({ _id: tradeId, userId }).lean();
   } else if (tradeName) {
-    trade = await Trade.findOne({ userId, tradeName: new RegExp(`^${escapeRegex(tradeName.trim())}$`, 'i') }).lean();
+    rawTrade = await Trade.findOne({ userId, tradeName: new RegExp(`^${escapeRegex(tradeName.trim())}$`, 'i') }).lean();
   } else {
-    const trades = await Trade.find({ userId, result: { $in: ['WIN', 'LOSS', 'BE'] } })
-      .sort({ date: -1, time: -1, createdAt: -1 })
-      .limit(1)
-      .lean();
-    trade = trades[0] || null;
+    const trusted = await fetchVerifiedAiTrades(userId, { userId, result: { $in: ['WIN', 'LOSS', 'BE'] } }, {
+      sort: { date: -1, time: -1, createdAt: -1 },
+      source: 'ai_review_trade'
+    });
+    rawTrade = trusted[0] || null;
   }
 
-  if (!trade) {
+  if (!rawTrade) {
     return {
       found: false,
       message: 'No matching trade found in your journal to review. Please log a trade first!'
+    };
+  }
+  const trade = await verifySingleAiTrade(userId, rawTrade, 'ai_review_trade');
+  if (!trade) {
+    return {
+      found: false,
+      securityWarning: true,
+      message: 'Requested trade failed cryptographic integrity verification and was excluded from AI analysis.'
     };
   }
 
@@ -1074,9 +1102,10 @@ async function getPsychologyAudit(userId) {
     return { hasData: false, message: 'Database not ready.' };
   }
 
-  const trades = await Trade.find({ userId, result: { $in: ['WIN', 'LOSS', 'BE'] } })
-    .sort({ date: 1, time: 1, createdAt: 1 })
-    .lean();
+  const trades = await fetchVerifiedAiTrades(userId, { userId, result: { $in: ['WIN', 'LOSS', 'BE'] } }, {
+    sort: { date: 1, time: 1, createdAt: 1 },
+    source: 'ai_psychology_audit'
+  });
 
   if (trades.length < 3) {
     return {
@@ -1192,7 +1221,10 @@ async function getPropFirmStatus(userId) {
   }
 
   const goal = await Goal.findOne({ userId }).lean();
-  const trades = await Trade.find({ userId, result: { $in: ['WIN', 'LOSS', 'BE'] } }).sort({ date: -1 }).lean();
+  const trades = await fetchVerifiedAiTrades(userId, { userId, result: { $in: ['WIN', 'LOSS', 'BE'] } }, {
+    sort: { date: -1 },
+    source: 'ai_prop_firm_status'
+  });
 
   const accountSize = goal?.accountSize || 50000;
   const profitTarget = goal?.profitTarget || 5000;
@@ -1243,7 +1275,7 @@ async function compareTradingPeriods(userId, { type = 'SESSIONS', filter1, filte
   const query = { userId, result: { $in: ['WIN', 'LOSS', 'BE'] } };
   if (instrument) query.instrument = new RegExp(`^${escapeRegex(instrument.trim())}$`, 'i');
 
-  const trades = await Trade.find(query).lean();
+  const trades = await fetchVerifiedAiTrades(userId, query, { source: 'ai_verified_query' });
   if (trades.length < 2) {
     return { hasData: false, message: 'Need at least 2 trades to perform a comparative audit.' };
   }
@@ -1549,7 +1581,7 @@ async function executeJournalTool(toolName, args = {}, userId) {
     case 'calculate_position_size':
       return calculatePositionSize(args);
     case 'get_statistical_distribution': {
-      const allTrades = await Trade.find({ userId, result: { $in: ['WIN', 'LOSS', 'BE'] } }).lean().catch(() => []);
+      const allTrades = await fetchVerifiedAiTrades(userId, { userId, result: { $in: ['WIN', 'LOSS', 'BE'] } }, { source: 'ai_stat_distribution' }).catch(() => []);
       return calculateStatisticalDistribution(allTrades);
     }
     case 'retrieve_knowledge_documents':

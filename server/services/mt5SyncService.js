@@ -5,6 +5,21 @@ const MT5AuditLog = require('../models/MT5AuditLog');
 const Trade = require('../models/Trade');
 const { buildBaseTradeIdentifier, normalizeTimeHHmm } = require('../utils/tradeClassification');
 const { resequenceMinuteBuckets } = require('./tradeIdentifierService');
+const { recordTradeAuditEvent, reportTradeIntegrityFailure } = require('./auditService');
+
+function sanitizeDealRawPayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+  const blocked = new Set([
+    'login', 'accountLogin', 'apiKey', 'apiKeyHash', 'apiSecret', 'password',
+    'investorPassword', 'balance', 'equity', 'email', 'phone', 'phoneNumber', 'name'
+  ]);
+  const safe = {};
+  for (const [k, v] of Object.entries(payload)) {
+    if (blocked.has(k)) continue;
+    safe[k] = v;
+  }
+  return safe;
+}
 
 /**
  * Normalizes broker symbols with special suffixes (e.g., EURUSD.raw, BTCUSD.m, XAUUSD_pro)
@@ -98,7 +113,7 @@ async function processDealsBatch(account, userId, deals) {
         magic: Number(rawDeal.magic) || 0,
         comment: rawDeal.comment || '',
         reason: rawDeal.reason || '',
-        rawPayload: rawDeal.rawPayload || rawDeal
+        rawPayload: sanitizeDealRawPayload(rawDeal.rawPayload || rawDeal)
       });
       insertedCount++;
     } catch (err) {
@@ -297,12 +312,26 @@ async function ensurePendingJournalForPosition(account, userId, position) {
   });
 
   if (existingTrade) {
+    // Do not auto-overwrite or re-sign a trade flagged as compromised
+    if (existingTrade.integrityStatus === 'TAMPERED' || existingTrade.integrityStatus === 'UNVERIFIED') {
+      await reportTradeIntegrityFailure({
+        trade: existingTrade,
+        userId,
+        reason: 'mt5_sync_blocked_tampered_trade',
+        actor: { actorId: String(account._id), actorType: 'mt5_connector' },
+        source: 'mt5_sync_update',
+        forceLog: true
+      }).catch(() => {});
+      return existingTrade;
+    }
+
     // If trade already exists, check if MT5 data was corrected/changed
     const hasChanged =
       existingTrade.takeProfitUSD !== position.netProfit ||
       existingTrade.exitPrice !== position.closePrice;
 
     if (hasChanged) {
+      const prevSig = existingTrade.integritySignature || '';
       existingTrade.takeProfit = position.netProfit;
       existingTrade.takeProfitUSD = position.netProfit;
       existingTrade.exitPrice = position.closePrice;
@@ -310,6 +339,17 @@ async function ensurePendingJournalForPosition(account, userId, position) {
       existingTrade.swap = position.swap;
       existingTrade.mt5DataChanged = true;
       await existingTrade.save();
+      await recordTradeAuditEvent({
+        tradeId: existingTrade._id,
+        userId,
+        eventType: 'MT5 Trade Synced',
+        authorizedActor: { actorId: String(account._id), actorType: 'mt5_connector' },
+        previousSignature: prevSig,
+        updatedSignature: existingTrade.integritySignature || '',
+        recordVersion: existingTrade.recordVersion || 1,
+        changedFields: ['takeProfit', 'takeProfitUSD', 'exitPrice', 'commission', 'swap', 'mt5DataChanged'],
+        metadata: { mt5AccountId: String(account._id), positionId: position.positionId, action: 'updated' }
+      }).catch(() => {});
     }
     return existingTrade;
   }
@@ -372,8 +412,27 @@ async function ensurePendingJournalForPosition(account, userId, position) {
   ]);
   const canonicalName = assignedMap.get(String(newTrade._id));
   if (canonicalName && canonicalName !== newTrade.tradeName) {
-    newTrade.tradeName = canonicalName;
+    const refreshed = await Trade.findById(newTrade._id).lean();
+    if (refreshed) {
+      newTrade.tradeName = refreshed.tradeName;
+      newTrade.integritySignature = refreshed.integritySignature;
+      newTrade.recordVersion = refreshed.recordVersion;
+    } else {
+      newTrade.tradeName = canonicalName;
+    }
   }
+
+  await recordTradeAuditEvent({
+    tradeId: newTrade._id,
+    userId,
+    eventType: 'MT5 Trade Synced',
+    authorizedActor: { actorId: String(account._id), actorType: 'mt5_connector' },
+    previousSignature: '',
+    updatedSignature: newTrade.integritySignature || '',
+    recordVersion: newTrade.recordVersion || 1,
+    changedFields: ['*'],
+    metadata: { mt5AccountId: String(account._id), positionId: position.positionId, action: 'created' }
+  }).catch(() => {});
 
   // Link back to position
   position.journalId = newTrade._id;

@@ -8,6 +8,8 @@ const {
   deleteTrade,
   clearAllTrades,
   exportTradesCSV,
+  importTradesCSV,
+  getTradeAuditLogs,
   seedSampleTrades,
   checkSuspectedDuplicates,
   standardizeTrades
@@ -32,6 +34,8 @@ router.route('/')
 
 router.get('/duplicates', checkSuspectedDuplicates);
 router.get('/export/csv', exportTradesCSV);
+router.post('/import/csv', preventDemoModification, importTradesCSV);
+router.get('/audit-logs', getTradeAuditLogs);
 
 router.route('/:id')
   .get(getTradeById)

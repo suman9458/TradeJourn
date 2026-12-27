@@ -6,6 +6,7 @@ const {
   getOrCreateConversation,
   deleteConversation
 } = require('../services/ai/conversationContextManager');
+const { fetchEvaluatedTradesForUser } = require('../services/verifiedTradeService');
 const {
   normalizeTradeResult,
   isCompletedResult,
@@ -24,17 +25,18 @@ const formatR = (value) => {
 const getRuleBasedCoachAnalysis = async (req, res, next) => {
   try {
     const userId = req.user._id;
-    const rawTrades = await Trade.find({ userId })
-      .select('date time result rr rResult pips takeProfit takeProfitUSD setupRating session disciplineScore mistakes emotion earlyExitFlag confirmation')
-      .sort({ date: -1, time: -1 })
-      .lean();
+    const evaluated = await fetchEvaluatedTradesForUser(userId, { userId }, {
+      sort: { date: -1, time: -1 },
+      source: 'ai_rule_coach'
+    });
 
-    const trades = rawTrades.filter(isCompletedResult);
+    const trades = evaluated.trustedTrades.filter(isCompletedResult);
 
     if (!trades.length) {
       return res.json({
         success: true,
         hasData: false,
+        integritySummary: evaluated.integritySummary,
         message: 'No completed trades yet. Log completed executions to unlock the AI review.'
       });
     }
@@ -116,6 +118,7 @@ const getRuleBasedCoachAnalysis = async (req, res, next) => {
     res.json({
       success: true,
       hasData: true,
+      integritySummary: evaluated.integritySummary,
       data: {
         summary: {
           totalTrades,

@@ -27,6 +27,7 @@ client/.env.local
 connectors/**/config.json
 !connectors/**/config.example.json
 
-# Temporary browser profiles
+# Temporary browser profiles & migration resume cursors
 screenshots/chrome_profile/
+server/migrations/.migration-state-*.json
 

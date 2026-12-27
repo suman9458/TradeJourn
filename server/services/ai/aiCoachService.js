@@ -11,6 +11,7 @@
 
 const mongoose = require('mongoose');
 const User = require('../../models/User');
+const { fetchEvaluatedTradesForUser } = require('../verifiedTradeService');
 const { classifyIntent, stripSuggestedSections, MARKET_SYMBOLS_MAP } = require('./intentClassifier');
 const {
   JOURNAL_FUNCTION_DECLARATIONS,
@@ -667,7 +668,11 @@ async function processAiCoachChat({
     }
   } else if (effectiveIntent === 'PLAYBOOK_QUERY') {
     try {
-      const recentTrades = await Trade.find({ userId }).sort({ date: -1, time: -1 }).limit(1).lean().catch(() => []);
+      const evaluated = await fetchEvaluatedTradesForUser(userId, { userId }, {
+        sort: { date: -1, time: -1 },
+        source: 'ai_coach_playbook'
+      }).catch(() => ({ trustedTrades: [] }));
+      const recentTrades = evaluated.trustedTrades;
       const playbook = await getPlaybookRules(userId);
       journalContext = {
         ...playbook,
@@ -715,8 +720,10 @@ async function processAiCoachChat({
     });
   } else if (effectiveIntent === 'STATISTICAL_ANALYSIS') {
     try {
-      const allTrades = await Trade.find({ userId }).lean().catch(() => []);
-      journalContext = calculateStatisticalDistribution(allTrades);
+      const evaluated = await fetchEvaluatedTradesForUser(userId, { userId }, {
+        source: 'ai_coach_statistics'
+      }).catch(() => ({ trustedTrades: [] }));
+      journalContext = calculateStatisticalDistribution(evaluated.trustedTrades);
     } catch (e) {
       journalContext = calculateStatisticalDistribution([]);
     }

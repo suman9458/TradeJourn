@@ -3,6 +3,7 @@
  * Run with: node --test server/tests/mt5.test.js
  */
 
+require('./helpers/testSecurityEnv');
 const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');

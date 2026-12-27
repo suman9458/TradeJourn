@@ -1,4 +1,5 @@
 const Trade = require('../models/Trade');
+const { fetchEvaluatedTradesForUser } = require('../services/verifiedTradeService');
 const {
   normalizeTradeResult,
   isCompletedResult,
@@ -253,16 +254,17 @@ const computeServerReviewMatrices = (completedList) => {
 const getReviews = async (req, res, next) => {
   try {
     const userId = req.user._id;
-    const rawTrades = await Trade.find({ userId })
-      .select('tradeName date time instrument session setupRating result rr rResult pips takeProfit takeProfitUSD emotion reasonEarlyExit earlyExitFlag mistakes disciplineScore')
-      .sort({ date: -1, time: -1, _id: -1 })
-      .lean();
+    const evaluated = await fetchEvaluatedTradesForUser(userId, { userId }, {
+      sort: { date: -1, time: -1, _id: -1 },
+      source: 'performance_reviews'
+    });
 
-    const completedTrades = rawTrades.filter((t) => isCompletedResult(t));
+    const completedTrades = evaluated.trustedTrades.filter((t) => isCompletedResult(t));
 
     if (!completedTrades.length) {
       return res.json({
         success: true,
+        integritySummary: evaluated.integritySummary,
         reviews: {
           daily: { hasData: false, message: 'No trades recorded yet for review.' },
           weekly: { hasData: false, message: 'No trades recorded yet for review.' },
@@ -342,6 +344,7 @@ const getReviews = async (req, res, next) => {
 
     res.json({
       success: true,
+      integritySummary: evaluated.integritySummary,
       reviews: {
         daily: buildReviewStats(dailyTrades),
         weekly: buildReviewStats(weeklyTrades),

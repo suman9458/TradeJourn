@@ -7,8 +7,14 @@ const Goal = require('../models/Goal');
 const OtpToken = require('../models/OtpToken');
 const { generateOtp, sendOtp } = require('../services/otpService');
 const { verifyOAuthIdToken } = require('../services/oauthService');
-const { sanitizeUserSettings } = require('../utils/logger');
+const { sanitizeUserSettings, logEvent } = require('../utils/logger');
 const { ensureDemoAccount1000Trades } = require('../utils/demoTradeGenerator');
+const {
+  findUserByIdentifier,
+  findUserByEmail,
+  findUserByHandle,
+  stripSensitiveUserFields
+} = require('../utils/userLookup');
 
 const parseSessionClientInfo = (req) => {
   const ua = String(req?.headers?.['user-agent'] || '');
@@ -114,13 +120,8 @@ const registerUser = async (req, res, next) => {
     const formattedUserId = cleanRaw.startsWith('@') ? cleanRaw.toLowerCase() : `@${cleanRaw.toLowerCase()}`;
     const cleanWithoutAt = formattedUserId.slice(1);
 
-    // Check if user ID is already taken
-    const userExists = await User.findOne({
-      $or: [
-        { userId: formattedUserId },
-        { userId: cleanWithoutAt }
-      ]
-    });
+    // Check if user ID is already taken (via keyed blind index)
+    const userExists = await findUserByHandle(formattedUserId);
 
     if (userExists) {
       return res.status(400).json({
@@ -133,7 +134,7 @@ const registerUser = async (req, res, next) => {
       ? email.trim().toLowerCase()
       : `${cleanWithoutAt}@tradejourn.local`;
 
-    const emailInUse = await User.findOne({ email: userEmail });
+    const emailInUse = await findUserByEmail(userEmail);
     if (emailInUse) {
       return res.status(400).json({ success: false, message: 'Account with this email already exists' });
     }
@@ -200,15 +201,7 @@ const loginUser = async (req, res, next) => {
     const withAt = clean.startsWith('@') ? clean : `@${clean}`;
     const withoutAt = clean.startsWith('@') ? clean.slice(1) : clean;
 
-    const user = await User.findOne({
-      $or: [
-        { userId: withAt },
-        { userId: withoutAt },
-        { email: clean }
-      ]
-    })
-      .select('+password +securityPin')
-      .maxTimeMS(5000);
+    const user = await findUserByIdentifier(clean, { select: '+password +securityPin' });
 
     if (!user) {
       await bcrypt.compare(password, '$2a$12$e8O6nB55N3l3sA7Hj2z79e5Z0u4U9i0k4W7y3Q5e7u1I3o5q7y9W2').catch(() => {});
@@ -336,8 +329,8 @@ const updateSettings = async (req, res, next) => {
 
     if (email !== undefined && email.trim()) {
       const cleanEmail = email.trim().toLowerCase();
-      // Check if email is used by another user
-      const existingEmail = await User.findOne({ email: cleanEmail, _id: { $ne: req.user.id } });
+      // Check if email is used by another user via blind index
+      const existingEmail = await findUserByEmail(cleanEmail, { excludeUserId: req.user.id });
       if (existingEmail) {
         return res.status(400).json({ success: false, message: 'This email is already associated with another account' });
       }
@@ -359,8 +352,8 @@ const updateSettings = async (req, res, next) => {
     if (userId && userId.trim()) {
       const cleanUserId = userId.trim().toLowerCase();
       const withAt = cleanUserId.startsWith('@') ? cleanUserId : `@${cleanUserId}`;
-      // Check if userId is taken by another user
-      const existingUserId = await User.findOne({ userId: withAt, _id: { $ne: req.user.id } });
+      // Check if userId is taken by another user via blind index
+      const existingUserId = await findUserByHandle(withAt, { excludeUserId: req.user.id });
       if (existingUserId) {
         return res.status(400).json({ success: false, message: 'This User ID / Handle is already taken' });
       }
@@ -378,10 +371,9 @@ const updateSettings = async (req, res, next) => {
 
     await user.save();
 
-    const userObj = user.toObject();
-    userObj.hasSecurityPin = Boolean(user.securityPin);
-    delete userObj.securityPin;
-    delete userObj.password;
+    const rawUserObj = user.toObject();
+    rawUserObj.hasSecurityPin = Boolean(user.hasSecurityPin || user.securityPin);
+    const userObj = stripSensitiveUserFields(rawUserObj);
     userObj.settings = sanitizeUserSettings(user.settings);
 
     res.json({
@@ -399,7 +391,7 @@ const updateSettings = async (req, res, next) => {
 const demoLogin = async (req, res, next) => {
   try {
     const demoEmail = 'protrader@tradejourn.com';
-    let user = await User.findOne({ email: demoEmail }).maxTimeMS(5000);
+    let user = await findUserByEmail(demoEmail, { select: '+securityPin' });
 
     if (!user) {
       user = await User.create({
@@ -439,7 +431,7 @@ const demoLogin = async (req, res, next) => {
         isDemo: true,
         avatar: user.avatar || '',
         settings: sanitizeUserSettings(user.settings),
-        hasSecurityPin: true
+        hasSecurityPin: Boolean(user.hasSecurityPin || user.securityPin)
       }
     });
   } catch (error) {
@@ -476,7 +468,7 @@ const socialLogin = async (req, res, next) => {
     const { email: verifiedEmail, name: verifiedName, sub } = verifiedProfile;
 
     // Securely find user by cryptographically verified email
-    let user = await User.findOne({ email: verifiedEmail }).select('+securityPin').maxTimeMS(5000);
+    let user = await findUserByEmail(verifiedEmail, { select: '+securityPin' });
 
     if (!user) {
       const providerTag = (provider || 'google').toLowerCase();
@@ -570,25 +562,9 @@ const forgotPasswordSendOtp = async (req, res, next) => {
     }
 
     const clean = identifier.trim().toLowerCase();
-    const withAt = clean.startsWith('@') ? clean : `@${clean}`;
     const withoutAt = clean.startsWith('@') ? clean.slice(1) : clean;
-    const cleanDigits = clean.replace(/[^0-9+]/g, '');
-    const lastDigits = clean.replace(/[^0-9]/g, '').slice(-10);
 
-    const user = await User.findOne({
-      $or: [
-        { userId: withAt },
-        { userId: withoutAt },
-        { email: clean },
-        ...(cleanDigits.length >= 7 ? [
-          { phoneNumber: cleanDigits },
-          { phoneNumber: clean },
-          { phoneNumber: cleanDigits.replace(/^\+/, '') },
-          { phoneNumber: `+${cleanDigits.replace(/^\+/, '')}` },
-          ...(lastDigits.length >= 7 ? [{ phoneNumber: { $regex: `${lastDigits}$` } }] : [])
-        ] : [])
-      ]
-    });
+    const user = await findUserByIdentifier(clean);
 
     if (!user) {
       return res.status(404).json({
@@ -687,26 +663,7 @@ const forgotPasswordVerifyOtp = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Please provide both User ID/Email/Phone and the 6-digit OTP' });
     }
 
-    const clean = identifier.trim().toLowerCase();
-    const withAt = clean.startsWith('@') ? clean : `@${clean}`;
-    const withoutAt = clean.startsWith('@') ? clean.slice(1) : clean;
-    const cleanDigits = clean.replace(/[^0-9+]/g, '');
-    const lastDigits = clean.replace(/[^0-9]/g, '').slice(-10);
-
-    const user = await User.findOne({
-      $or: [
-        { userId: withAt },
-        { userId: withoutAt },
-        { email: clean },
-        ...(cleanDigits.length >= 7 ? [
-          { phoneNumber: cleanDigits },
-          { phoneNumber: clean },
-          { phoneNumber: cleanDigits.replace(/^\+/, '') },
-          { phoneNumber: `+${cleanDigits.replace(/^\+/, '')}` },
-          ...(lastDigits.length >= 7 ? [{ phoneNumber: { $regex: `${lastDigits}$` } }] : [])
-        ] : [])
-      ]
-    });
+    const user = await findUserByIdentifier(identifier);
 
     if (!user) {
       return res.status(404).json({ success: false, message: 'Account not found' });
@@ -804,6 +761,13 @@ const forgotPasswordReset = async (req, res, next) => {
 
     // Mandatory PIN verification: If this user has a 4-digit Security PIN configured, PIN verification is mandatory
     if (user.hasSecurityPin || user.securityPin) {
+      if (user.pinLockedUntil && user.pinLockedUntil > new Date()) {
+        const waitMinutes = Math.ceil((user.pinLockedUntil - new Date()) / 60000);
+        return res.status(429).json({
+          success: false,
+          message: `Too many incorrect PIN attempts. Try again in ${waitMinutes} minute${waitMinutes === 1 ? '' : 's'}.`
+        });
+      }
       if (!securityPin || !/^\d{4}$/.test(securityPin.toString().trim())) {
         return res.status(400).json({
           success: false,
@@ -813,11 +777,22 @@ const forgotPasswordReset = async (req, res, next) => {
       }
       const isPinValid = await user.comparePin(securityPin.toString().trim());
       if (!isPinValid) {
-        return res.status(400).json({
+        user.pinAttempts = (user.pinAttempts || 0) + 1;
+        if (user.pinAttempts >= 5) {
+          user.pinLockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+          user.pinAttempts = 0;
+        }
+        await user.save();
+        logEvent('warn', 'otp_reset_pin_failed', { userId: String(user._id) });
+        return res.status(user.pinLockedUntil ? 429 : 400).json({
           success: false,
-          message: 'Incorrect 4-digit Security PIN. Password reset failed.'
+          message: user.pinLockedUntil
+            ? 'Too many incorrect PIN attempts. Your PIN verification is locked for 15 minutes.'
+            : 'Incorrect 4-digit Security PIN. Password reset failed.'
         });
       }
+      user.pinAttempts = 0;
+      user.pinLockedUntil = null;
     }
 
     // Set new password (pre-save hook will hash it with 12 rounds)
@@ -866,25 +841,7 @@ const forgotPasswordResetWithPin = async (req, res, next) => {
       });
     }
 
-    const cleanIdent = identifier.trim().toLowerCase();
-    const withAt = cleanIdent.startsWith('@') ? cleanIdent : `@${cleanIdent}`;
-    const withoutAt = cleanIdent.startsWith('@') ? cleanIdent.slice(1) : cleanIdent;
-    const cleanDigits = identifier.replace(/[^0-9+]/g, '');
-
-    const queryOr = [
-      { userId: withAt },
-      { userId: withoutAt },
-      { email: cleanIdent }
-    ];
-    if (cleanDigits.length >= 7) {
-      queryOr.push(
-        { phoneNumber: cleanDigits },
-        { phoneNumber: `+${cleanDigits.replace(/^\+/, '')}` },
-        { phoneNumber: cleanDigits.replace(/^\+/, '') }
-      );
-    }
-
-    const user = await User.findOne({ $or: queryOr }).select('+password +securityPin');
+    const user = await findUserByIdentifier(identifier, { select: '+password +securityPin' });
     if (!user) {
       return res.status(404).json({
         success: false,

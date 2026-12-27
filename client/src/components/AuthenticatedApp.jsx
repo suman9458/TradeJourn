@@ -87,6 +87,7 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
   const [dashboardLoading, setDashboardLoading] = useState(false);
   const [dashboardError, setDashboardError] = useState(null);
   const [dashboardWarning, setDashboardWarning] = useState(null);
+  const [securityIntegrityWarning, setSecurityIntegrityWarning] = useState(null);
   const [showNotifPermissionBanner, setShowNotifPermissionBanner] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const fetchSeqRef = useRef(0);
@@ -250,6 +251,7 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
     setRecentTrades([]);
     setDashboardError(null);
     setDashboardWarning(null);
+    setSecurityIntegrityWarning(null);
   }, []);
 
   // Ensure cached data never leaks across logouts or user account switches
@@ -287,12 +289,19 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
       const [kpiRes, breakdownRes, earlyRes, curveRes, reviewRes, recentRes] = results;
       let successCount = 0;
 
+      let nextSecurityWarning = null;
       if (kpiRes.status === 'fulfilled' && kpiRes.value?.success) {
         setStats(kpiRes.value.stats);
+        if (kpiRes.value?.integritySummary?.hasSecurityWarning) {
+          nextSecurityWarning = kpiRes.value.integritySummary.warningMessage;
+        }
         successCount += 1;
       }
       if (breakdownRes.status === 'fulfilled' && breakdownRes.value?.success) {
         setBreakdowns(breakdownRes.value.data);
+        if (!nextSecurityWarning && breakdownRes.value?.integritySummary?.hasSecurityWarning) {
+          nextSecurityWarning = breakdownRes.value.integritySummary.warningMessage;
+        }
         successCount += 1;
       }
       if (earlyRes.status === 'fulfilled' && earlyRes.value?.success) {
@@ -309,8 +318,12 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
       }
       if (recentRes.status === 'fulfilled' && recentRes.value?.success) {
         setRecentTrades(Array.isArray(recentRes.value.trades) ? recentRes.value.trades : []);
+        if (!nextSecurityWarning && recentRes.value?.integritySummary?.hasSecurityWarning) {
+          nextSecurityWarning = recentRes.value.integritySummary.warningMessage;
+        }
         successCount += 1;
       }
+      setSecurityIntegrityWarning(nextSecurityWarning);
 
       if (successCount === results.length) {
         setDashboardError(null);
@@ -526,6 +539,15 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
           theme={theme}
           onToggleTheme={toggleTheme}
         />
+
+        {securityIntegrityWarning && (
+          <div className="tj-data-banner tj-data-banner-error" role="alert">
+            <div className="tj-data-banner-left">
+              <AlertTriangle size={17} style={{ flexShrink: 0 }} />
+              <span>{securityIntegrityWarning}</span>
+            </div>
+          </div>
+        )}
 
         {(dashboardError || dashboardWarning) && (
           <div

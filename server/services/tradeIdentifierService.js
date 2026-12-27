@@ -38,9 +38,7 @@ async function resequenceMinuteBuckets(userId, bucketSpecs = []) {
   const bulkOps = [];
 
   for (const [dateStr, targetBases] of datesToBases.entries()) {
-    const dayTrades = await Trade.find({ userId, date: dateStr })
-      .select('_id tradeName instrument date time createdAt')
-      .lean();
+    const dayTrades = await Trade.find({ userId, date: dateStr }).lean();
 
     if (!dayTrades || dayTrades.length === 0) continue;
 
@@ -61,6 +59,9 @@ async function resequenceMinuteBuckets(userId, bucketSpecs = []) {
         const idStr = String(trade._id);
         resultMap.set(idStr, expectedName);
         if (trade.tradeName !== expectedName) {
+          if (trade.integrityStatus === 'TAMPERED' || trade.integrityStatus === 'UNVERIFIED') {
+            return;
+          }
           bulkOps.push({
             updateOne: {
               filter: { _id: trade._id, userId },
@@ -86,9 +87,7 @@ async function resequenceMinuteBuckets(userId, bucketSpecs = []) {
 async function standardizeUserTradeIdentifiers(userId) {
   if (!userId) return { totalTrades: 0, updatedCount: 0 };
 
-  const trades = await Trade.find({ userId })
-    .select('_id tradeName instrument date time createdAt')
-    .lean();
+  const trades = await Trade.find({ userId }).lean();
 
   if (!trades || trades.length === 0) {
     return { totalTrades: 0, updatedCount: 0 };
@@ -101,6 +100,9 @@ async function standardizeUserTradeIdentifiers(userId) {
     const current = trades[i];
     const nextName = standardized[i].tradeName;
     if (current.tradeName !== nextName) {
+      if (current.integrityStatus === 'TAMPERED' || current.integrityStatus === 'UNVERIFIED') {
+        continue;
+      }
       bulkOps.push({
         updateOne: {
           filter: { _id: current._id, userId },

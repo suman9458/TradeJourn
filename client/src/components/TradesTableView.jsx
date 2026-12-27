@@ -1404,6 +1404,22 @@ export const TradesTableView = ({
                                 Adjusted
                               </span>
                             )}
+                            {(trade.integrityStatus === 'TAMPERED' || trade.integrityStatus === 'UNVERIFIED') && (
+                              <span
+                                title="Cryptographic integrity verification failed. Excluded from trusted analytics."
+                                style={{
+                                  fontSize: '0.60rem',
+                                  fontWeight: '600',
+                                  padding: '1px 5px',
+                                  borderRadius: '4px',
+                                  background: 'rgba(239, 68, 68, 0.16)',
+                                  color: '#ef4444',
+                                  border: '1px solid rgba(239, 68, 68, 0.38)'
+                                }}
+                              >
+                                {trade.integrityStatus === 'TAMPERED' ? 'Tampered' : 'Unverified'}
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td style={{ color: 'var(--text-secondary)', fontSize: '0.82rem' }}>{trade.date} {trade.time}</td>

@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const Trade = require('../models/Trade');
+const { fetchEvaluatedTradesForUser } = require('../services/verifiedTradeService');
 const {
   normalizeDirection,
   normalizeTradeResult,
@@ -19,8 +20,12 @@ const toObjectId = (id) => (
  * signed USD profit, signed pips, R-multiple, and direction inside MongoDB
  * so large ledgers (10k–100k+ trades) aggregate cleanly without transferring full docs.
  */
-const buildNormalizedMatchAndProjectStages = (ownerId) => [
-  { $match: { userId: ownerId } },
+const buildNormalizedMatchAndProjectStages = (ownerId, excludedIds = []) => [
+  {
+    $match: excludedIds.length > 0
+      ? { userId: ownerId, _id: { $nin: excludedIds } }
+      : { userId: ownerId }
+  },
   {
     $addFields: {
       normResult: {
@@ -210,9 +215,8 @@ const getKPIs = async (req, res, next) => {
   try {
     const userId = req.user._id;
 
-    const allDocs = await Trade.find({ userId })
-      .select('date time result rr rResult pips takeProfit takeProfitUSD setupRating session emotion confirmation reasonEarlyExit earlyExitFlag emotionalTradeFlag disciplineScore direction bias')
-      .lean();
+    const evaluated = await fetchEvaluatedTradesForUser(userId, { userId }, { source: 'analytics_kpis' });
+    const allDocs = evaluated.trustedTrades;
 
     const completedTrades = allDocs.filter((t) => isCompletedResult(t));
     const pendingOrUnknownTrades = allDocs.length - completedTrades.length;
@@ -221,6 +225,7 @@ const getKPIs = async (req, res, next) => {
     if (totalTrades === 0) {
       return res.json({
         success: true,
+        integritySummary: evaluated.integritySummary,
         stats: {
           totalTrades: 0,
           pendingOrUnknownTrades,
@@ -353,6 +358,7 @@ const getKPIs = async (req, res, next) => {
 
     res.json({
       success: true,
+      integritySummary: evaluated.integritySummary,
       stats: {
         totalTrades,
         pendingOrUnknownTrades,
@@ -407,7 +413,8 @@ const getKPIs = async (req, res, next) => {
 const getBreakdowns = async (req, res, next) => {
   try {
     const ownerId = toObjectId(req.user._id);
-    const baseStages = buildNormalizedMatchAndProjectStages(ownerId);
+    const evaluated = await fetchEvaluatedTradesForUser(req.user._id, { userId: req.user._id }, { source: 'analytics_breakdowns' });
+    const baseStages = buildNormalizedMatchAndProjectStages(ownerId, evaluated.excludedIds);
     const completedOnlyStage = { $match: { normResult: { $in: ['WIN', 'LOSS', 'BE'] } } };
 
     const refWindow = getReferenceDateWindow(req.query.todayDate);
@@ -749,6 +756,7 @@ const getBreakdowns = async (req, res, next) => {
 
     res.json({
       success: true,
+      integritySummary: evaluated.integritySummary,
       data: {
         setups: raw.setups || [],
         sessions: raw.sessions || [],
@@ -790,6 +798,7 @@ const getBreakdowns = async (req, res, next) => {
 const getCalendarStats = async (req, res, next) => {
   try {
     const ownerId = toObjectId(req.user._id);
+    const evaluated = await fetchEvaluatedTradesForUser(req.user._id, { userId: req.user._id }, { source: 'analytics_calendar' });
     const monthParam = /^\d{4}-\d{2}$/.test(req.query.month || '')
       ? req.query.month
       : new Date().toISOString().slice(0, 7);
@@ -803,7 +812,7 @@ const getCalendarStats = async (req, res, next) => {
     const startStr = startPad.toISOString().slice(0, 10);
     const endStr = endPad.toISOString().slice(0, 10);
 
-    const baseStages = buildNormalizedMatchAndProjectStages(ownerId);
+    const baseStages = buildNormalizedMatchAndProjectStages(ownerId, evaluated.excludedIds);
     const rows = await Trade.aggregate([
       ...baseStages,
       {
@@ -840,6 +849,7 @@ const getCalendarStats = async (req, res, next) => {
 
     res.json({
       success: true,
+      integritySummary: evaluated.integritySummary,
       month: monthParam,
       days
     });
@@ -854,21 +864,21 @@ const getCalendarStats = async (req, res, next) => {
 const getEarlyExitAnalytics = async (req, res, next) => {
   try {
     const userId = req.user._id;
+    const evaluated = await fetchEvaluatedTradesForUser(userId, {
+      userId,
+      result: { $in: ['WIN', 'LOSS', 'BE'] }
+    }, { source: 'analytics_early_exits' });
 
-    const [totalTrades, earlyTrades] = await Promise.all([
-      Trade.countDocuments({ userId, result: { $in: ['WIN', 'LOSS', 'BE'] } }),
-      Trade.find({
-        userId,
-        result: { $in: ['WIN', 'LOSS', 'BE'] },
-        reasonEarlyExit: { $exists: true, $nin: ['None', '', null] }
-      })
-        .select('reasonEarlyExit emotion setupRating result rr rResult')
-        .lean()
-    ]);
+    const trustedCompleted = evaluated.trustedTrades.filter((t) => isCompletedResult(t));
+    const totalTrades = trustedCompleted.length;
+    const earlyTrades = trustedCompleted.filter(
+      (t) => t.reasonEarlyExit && t.reasonEarlyExit !== 'None' && String(t.reasonEarlyExit).trim() !== ''
+    );
 
     if (totalTrades === 0 || earlyTrades.length === 0) {
       return res.json({
         success: true,
+        integritySummary: evaluated.integritySummary,
         data: {
           totalTrades,
           earlyExitCount: 0,
@@ -919,6 +929,7 @@ const getEarlyExitAnalytics = async (req, res, next) => {
 
     res.json({
       success: true,
+      integritySummary: evaluated.integritySummary,
       data: {
         totalTrades,
         earlyExitCount,
@@ -943,12 +954,11 @@ const getEquityCurve = async (req, res, next) => {
   try {
     const userId = req.user._id;
 
-    const trades = await Trade.find({ userId })
-      .select('date time rResult pips takeProfit takeProfitUSD tradeName result instrument rr')
-      .sort({ date: 1, time: 1, _id: 1 })
-      .lean();
-
-    const completed = trades.filter((t) => isCompletedResult(t));
+    const evaluated = await fetchEvaluatedTradesForUser(userId, { userId }, {
+      sort: { date: 1, time: 1, _id: 1 },
+      source: 'analytics_equity_curve'
+    });
+    const completed = evaluated.trustedTrades.filter((t) => isCompletedResult(t));
 
     let cumulativeR = 0;
     let cumulativePips = 0;
@@ -983,6 +993,7 @@ const getEquityCurve = async (req, res, next) => {
 
     res.json({
       success: true,
+      integritySummary: evaluated.integritySummary,
       curve
     });
   } catch (error) {

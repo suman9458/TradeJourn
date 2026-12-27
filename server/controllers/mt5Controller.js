@@ -13,6 +13,9 @@ const {
   normalizeTimeHHmm
 } = require('../utils/tradeClassification');
 const { AppError, errorHandler } = require('../middleware/errorHandler');
+const { computeMt5LoginHash } = require('../utils/blindIndex');
+const { fetchEvaluatedTradesForUser } = require('../services/verifiedTradeService');
+const { recordTradeAuditEvent, reportTradeIntegrityFailure } = require('../services/auditService');
 const {
   connectCloudAccount,
   syncCloudAccount,
@@ -34,6 +37,7 @@ const sanitizeMt5Account = (acc) => {
   const obj = typeof acc.toObject === 'function' ? acc.toObject() : { ...acc };
   delete obj.apiKeyHash;
   delete obj.investorPassword;
+  delete obj.loginHash;
   return obj;
 };
 
@@ -80,7 +84,6 @@ exports.connectDirectCloudAccount = async (req, res, next) => {
       event: 'cloud_account_connected',
       details: {
         serverName: result.account.serverName,
-        login: result.account.login,
         method: 'cloud'
       },
       ipAddress: req.ip
@@ -242,10 +245,18 @@ exports.getAccounts = async (req, res, next) => {
   try {
     const userId = req.user._id;
     // Exclude pre-provisioned VPS bridge placeholders until the connector sends its first heartbeat
+    const zeroLoginHash = computeMt5LoginHash(0);
     const accounts = await MT5Account.find({
       userId,
       isActive: true,
       $nor: [
+        {
+          connectionMethod: 'vps',
+          serverName: 'MT5 Terminal (Local)',
+          loginHash: zeroLoginHash,
+          lastHeartbeat: null,
+          status: 'standby'
+        },
         {
           connectionMethod: 'vps',
           serverName: 'MT5 Terminal (Local)',
@@ -372,16 +383,20 @@ exports.getPendingJournals = async (req, res, next) => {
   try {
     const userId = req.user._id;
 
-    const pendingTrades = await Trade.find({
+    const evaluated = await fetchEvaluatedTradesForUser(userId, {
       userId,
       isFromMT5: true,
       journalStatus: { $in: ['pending', 'draft'] }
-    }).sort({ date: -1, time: -1 });
+    }, {
+      sort: { date: -1, time: -1 },
+      source: 'mt5_pending_journals'
+    });
 
     res.status(200).json({
       success: true,
-      count: pendingTrades.length,
-      trades: pendingTrades
+      count: evaluated.trustedTrades.length,
+      trades: evaluated.trustedTrades,
+      integritySummary: evaluated.integritySummary
     });
   } catch (err) {
     return forwardMt5Error(err, req, res, next);
@@ -400,6 +415,22 @@ exports.updateJournal = async (req, res, next) => {
     if (!trade) {
       return res.status(404).json({ success: false, message: 'Trade record not found' });
     }
+    if (trade.integrityStatus === 'TAMPERED' || trade.integrityStatus === 'UNVERIFIED') {
+      await reportTradeIntegrityFailure({
+        trade,
+        userId,
+        reason: 'mt5_journal_update_blocked_tampered',
+        actor: { actorId: String(userId), actorType: 'user', role: req.user?.role || '' },
+        source: 'mt5_update_journal',
+        forceLog: true
+      }).catch(() => {});
+      return res.status(409).json({
+        success: false,
+        code: 'TRADE_TAMPERED',
+        message: 'This trade failed cryptographic integrity verification and cannot be modified.'
+      });
+    }
+    const prevSignature = trade.integritySignature || '';
 
     const {
       instrument,
@@ -479,9 +510,28 @@ exports.updateJournal = async (req, res, next) => {
       ]);
       const finalName = assignedMap.get(String(trade._id));
       if (finalName && finalName !== trade.tradeName) {
-        trade.tradeName = finalName;
+        const refreshed = await Trade.findById(trade._id).lean();
+        if (refreshed) {
+          trade.tradeName = refreshed.tradeName;
+          trade.integritySignature = refreshed.integritySignature;
+          trade.recordVersion = refreshed.recordVersion;
+        } else {
+          trade.tradeName = finalName;
+        }
       }
     }
+
+    await recordTradeAuditEvent({
+      tradeId: trade._id,
+      userId,
+      eventType: 'Trade Updated',
+      authorizedActor: { actorId: String(userId), actorType: 'user', role: req.user?.role || '' },
+      previousSignature: prevSignature,
+      updatedSignature: trade.integritySignature || '',
+      recordVersion: trade.recordVersion || 1,
+      changedFields: Object.keys(req.body || {}).filter((k) => req.body[k] !== undefined),
+      metadata: { source: 'mt5_update_journal', journalStatus: trade.journalStatus }
+    }).catch(() => {});
 
     // If trade completed, sync position record
     if (trade.mt5PositionId && trade.mt5AccountId) {
@@ -515,11 +565,29 @@ exports.linkManualTrade = async (req, res, next) => {
     if (!mt5Trade) {
       return res.status(404).json({ success: false, message: 'MT5 trade record not found' });
     }
+    if (mt5Trade.integrityStatus === 'TAMPERED' || mt5Trade.integrityStatus === 'UNVERIFIED') {
+      return res.status(409).json({
+        success: false,
+        code: 'TRADE_TAMPERED',
+        message: 'MT5 trade failed cryptographic integrity verification and cannot be linked.'
+      });
+    }
 
     const manualTrade = await Trade.findOne({ _id: manualTradeId, userId, isFromMT5: false });
     if (!manualTrade) {
       return res.status(404).json({ success: false, message: 'Manual trade not found to link' });
     }
+    if (manualTrade.integrityStatus === 'TAMPERED' || manualTrade.integrityStatus === 'UNVERIFIED') {
+      return res.status(409).json({
+        success: false,
+        code: 'TRADE_TAMPERED',
+        message: 'Manual trade failed cryptographic integrity verification and cannot be modified.'
+      });
+    }
+
+    const manualPrevSig = manualTrade.integritySignature || '';
+    const deletedMt5Sig = mt5Trade.integritySignature || '';
+    const deletedMt5Ver = mt5Trade.recordVersion || 1;
 
     // Merge MT5 execution data into manual trade
     manualTrade.mt5PositionId = mt5Trade.mt5PositionId;
@@ -537,6 +605,30 @@ exports.linkManualTrade = async (req, res, next) => {
 
     // Remove the duplicate MT5 entry
     await Trade.findByIdAndDelete(mt5Trade._id);
+
+    await recordTradeAuditEvent({
+      tradeId: manualTrade._id,
+      userId,
+      eventType: 'Trade Updated',
+      authorizedActor: { actorId: String(userId), actorType: 'user', role: req.user?.role || '' },
+      previousSignature: manualPrevSig,
+      updatedSignature: manualTrade.integritySignature || '',
+      recordVersion: manualTrade.recordVersion || 1,
+      changedFields: ['mt5PositionId', 'mt5AccountId', 'isFromMT5', 'lotSize', 'commission', 'swap', 'entryPrice', 'exitPrice', 'takeProfitUSD', 'takeProfit', 'journalStatus'],
+      metadata: { source: 'link_manual_trade', mergedFromTradeId: String(mt5Trade._id) }
+    }).catch(() => {});
+
+    await recordTradeAuditEvent({
+      tradeId: mt5Trade._id,
+      userId,
+      eventType: 'Trade Deleted',
+      authorizedActor: { actorId: String(userId), actorType: 'user', role: req.user?.role || '' },
+      previousSignature: deletedMt5Sig,
+      updatedSignature: '',
+      recordVersion: deletedMt5Ver,
+      changedFields: [],
+      metadata: { source: 'link_manual_trade_merged_into', targetTradeId: String(manualTrade._id) }
+    }).catch(() => {});
 
     // Update position link
     await MT5Position.findOneAndUpdate(
@@ -620,11 +712,15 @@ exports.getConnectorConfig = async (req, res, next) => {
     }
 
     if (!account) {
-      // Reuse any previously disconnected local bridge placeholder to satisfy unique (userId, serverName, login) index
+      // Reuse any previously disconnected local bridge placeholder to satisfy unique (userId, serverName, loginHash) index
+      const zeroLoginHash = computeMt5LoginHash(0);
       account = await MT5Account.findOne({
         userId,
         serverName: 'MT5 Terminal (Local)',
-        login: 0
+        $or: [
+          { loginHash: zeroLoginHash },
+          { $and: [{ $or: [{ loginHash: { $exists: false } }, { loginHash: null }] }, { login: 0 }] }
+        ]
       }).select('+apiKeyHash');
     }
 
@@ -651,10 +747,14 @@ exports.getConnectorConfig = async (req, res, next) => {
         });
       } catch (createErr) {
         if (createErr?.code === 11000) {
+          const zeroLoginHash = computeMt5LoginHash(0);
           account = await MT5Account.findOne({
             userId,
             serverName: 'MT5 Terminal (Local)',
-            login: 0
+            $or: [
+              { loginHash: zeroLoginHash },
+              { $and: [{ $or: [{ loginHash: { $exists: false } }, { loginHash: null }] }, { login: 0 }] }
+            ]
           }).select('+apiKeyHash');
         }
         if (!account) throw createErr;

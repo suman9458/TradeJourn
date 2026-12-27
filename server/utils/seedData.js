@@ -4,19 +4,28 @@ const Playbook = require('../models/Playbook');
 const Goal = require('../models/Goal');
 const Trade = require('../models/Trade');
 const { ensureDemoAccount1000Trades } = require('./demoTradeGenerator');
+const { buildHandleOrClauses, buildEmailOrClauses } = require('./userLookup');
 
 const seedDemoData = async () => {
+  const configuredAdminPin = /^\d{4}$/.test(String(process.env.ADMIN_SECURITY_PIN || '').trim())
+    ? String(process.env.ADMIN_SECURITY_PIN).trim()
+    : '';
+  const configuredDemoPin = /^\d{4}$/.test(String(process.env.DEMO_SECURITY_PIN || '').trim())
+    ? String(process.env.DEMO_SECURITY_PIN).trim()
+    : '';
+
   // SEC-04 Hardening: In production, skip mock credentials seeding, but ensure admin identity & email stay synchronized
   if (process.env.NODE_ENV === 'production' && process.env.ALLOW_PROD_SEED !== 'true') {
     try {
       const adminEmail = process.env.ADMIN_EMAIL || 'sumantd9458@gmail.com';
       const adminUser = await User.findOne({
         $or: [
-          { userId: '@sumansingh9458' },
+          ...buildHandleOrClauses('@sumansingh9458'),
           { role: 'admin' },
-          { email: 'sumantd9458@gmail.com' },
-          { email: 'sumansingh9458@tradejourn.com' },
-          { email: 'suman9458@tradejourn.com' }
+          ...buildEmailOrClauses('sumantd9458@gmail.com'),
+          ...buildEmailOrClauses('sumansingh9458@tradejourn.com'),
+          ...buildEmailOrClauses('suman9458@tradejourn.com'),
+          ...buildEmailOrClauses(adminEmail)
         ]
       }).select('+password +securityPin');
       if (adminUser) {
@@ -33,8 +42,8 @@ const seedDemoData = async () => {
           adminUser.userId = '@sumansingh9458';
           changed = true;
         }
-        if (!adminUser.securityPin) {
-          adminUser.securityPin = '1234';
+        if (!adminUser.securityPin && configuredAdminPin) {
+          adminUser.securityPin = configuredAdminPin;
           changed = true;
         }
         if (process.env.ADMIN_PASSWORD || process.env.ADMIN_SEED_PASSWORD) {
@@ -48,15 +57,17 @@ const seedDemoData = async () => {
         }
         if (changed) {
           await adminUser.save();
-          console.log(`✅ Production Admin account synchronized to ${adminUser.userId} (${adminUser.email}).`);
+          console.log('✅ Production Admin account synchronized.');
         }
       }
-      // Sync existing read-only @protrader demo sample trades (never touches user/admin credentials)
-      const existingDemo = await User.findOne({ email: 'protrader@tradejourn.com' }).select('_id');
+      // Sync existing read-only demo sample trades (never touches user/admin credentials)
+      const existingDemo = await User.findOne({
+        $or: buildEmailOrClauses('protrader@tradejourn.com')
+      }).select('_id');
       if (existingDemo) {
         const seeded = await ensureDemoAccount1000Trades(existingDemo._id);
         if (seeded && seeded.length) {
-          console.log(`✅ Production @protrader demo sample refreshed (${seeded.length} trades).`);
+          console.log(`✅ Production demo sample refreshed (${seeded.length} trades).`);
         }
       }
     } catch (prodErr) {
@@ -67,7 +78,7 @@ const seedDemoData = async () => {
   }
 
   try {
-    // 1. Seed or Ensure Single Authoritative Admin User (@sumansingh9458)
+    // 1. Seed or Ensure Single Authoritative Admin User
     const adminUserId = '@sumansingh9458';
     const adminEmail = process.env.ADMIN_EMAIL || 'sumantd9458@gmail.com';
     const adminName = 'Suman Singh (Admin)';
@@ -75,14 +86,12 @@ const seedDemoData = async () => {
 
     let adminUser = await User.findOne({
       $or: [
-        { userId: '@sumansingh9458' },
-        { userId: 'sumansingh9458' },
-        { email: 'sumantd9458@gmail.com' },
-        { email: 'sumansingh9458@tradejourn.com' },
-        { userId: '@suman9458' },
-        { userId: 'suman9458' },
-        { email: 'suman9458@tradejourn.com' },
-        { email: adminEmail },
+        ...buildHandleOrClauses('@sumansingh9458'),
+        ...buildHandleOrClauses('@suman9458'),
+        ...buildEmailOrClauses('sumantd9458@gmail.com'),
+        ...buildEmailOrClauses('sumansingh9458@tradejourn.com'),
+        ...buildEmailOrClauses('suman9458@tradejourn.com'),
+        ...buildEmailOrClauses(adminEmail),
         { role: 'admin' }
       ]
     }).select('+password +securityPin');
@@ -95,12 +104,12 @@ const seedDemoData = async () => {
         tradingExperience: 'Expert',
         email: adminEmail,
         password: adminPassword,
-        securityPin: '1234',
+        securityPin: configuredAdminPin,
         role: 'admin'
       });
       await Playbook.create({ userId: adminUser._id });
       await Goal.create({ userId: adminUser._id });
-      console.log('✅ Created Admin user (@sumansingh9458).');
+      console.log('✅ Created Admin user.');
     } else {
       let needsSave = false;
       if (adminUser.role !== 'admin') {
@@ -119,8 +128,8 @@ const seedDemoData = async () => {
         adminUser.name = adminName;
         needsSave = true;
       }
-      if (!adminUser.securityPin) {
-        adminUser.securityPin = '1234';
+      if (!adminUser.securityPin && configuredAdminPin) {
+        adminUser.securityPin = configuredAdminPin;
         needsSave = true;
       }
       // Ensure admin password matches configured password so admin is never locked out
@@ -133,24 +142,25 @@ const seedDemoData = async () => {
       if (needsSave) {
         await adminUser.save();
       }
-      console.log(`✅ Admin user (@sumansingh9458) verified with admin privileges (${adminUser.email}).`);
+      console.log('✅ Admin account verified with admin privileges.');
     }
 
     // 1b. Purge any duplicate legacy accounts to guarantee strictly ONE admin exists
     await User.deleteMany({
       _id: { $ne: adminUser._id },
       $or: [
-        { userId: '@suman9458' },
-        { userId: 'suman9458' },
-        { email: 'suman9458@tradejourn.com' },
-        { email: 'sumansingh9458@tradejourn.com' }
+        ...buildHandleOrClauses('@suman9458'),
+        ...buildEmailOrClauses('suman9458@tradejourn.com'),
+        ...buildEmailOrClauses('sumansingh9458@tradejourn.com')
       ]
     });
 
     // 2. Seed Demo User
     const demoEmail = 'protrader@tradejourn.com';
     const demoPassword = process.env.DEMO_SEED_PASSWORD || 'Password123!';
-    let user = await User.findOne({ email: demoEmail }).select('+securityPin');
+    let user = await User.findOne({
+      $or: buildEmailOrClauses(demoEmail)
+    }).select('+securityPin');
 
     if (!user) {
       user = await User.create({
@@ -160,7 +170,7 @@ const seedDemoData = async () => {
         tradingExperience: 'Expert',
         email: demoEmail,
         password: demoPassword,
-        securityPin: '1234',
+        securityPin: configuredDemoPin,
         role: 'demo'
       });
       await Playbook.create({ userId: user._id });
@@ -171,8 +181,8 @@ const seedDemoData = async () => {
         user.role = 'demo';
         needsDemoSave = true;
       }
-      if (!user.securityPin) {
-        user.securityPin = '1234';
+      if (!user.securityPin && configuredDemoPin) {
+        user.securityPin = configuredDemoPin;
         needsDemoSave = true;
       }
       if (needsDemoSave) {
@@ -183,7 +193,7 @@ const seedDemoData = async () => {
     if (user) {
       const seeded = await ensureDemoAccount1000Trades(user._id);
       if (seeded && seeded.length) {
-        console.log(`✅ Demo trades for ${demoEmail} refreshed (${seeded.length} sample trades).`);
+        console.log(`✅ Demo account trades refreshed (${seeded.length} sample trades).`);
       }
     }
 

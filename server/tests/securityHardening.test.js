@@ -1,3 +1,4 @@
+require('./helpers/testSecurityEnv');
 const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');

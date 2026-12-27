@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { applyEncryptedFieldsPlugin } = require('../utils/mongooseCryptoHooks');
 
 const otpTokenSchema = new mongoose.Schema(
   {
@@ -10,7 +11,6 @@ const otpTokenSchema = new mongoose.Schema(
     identifier: {
       type: String,
       required: true,
-      lowercase: true,
       trim: true
     },
     channel: {
@@ -49,5 +49,13 @@ const otpTokenSchema = new mongoose.Schema(
     timestamps: true
   }
 );
+
+applyEncryptedFieldsPlugin(otpTokenSchema, {
+  domain: 'otp',
+  fields: [
+    { field: 'identifier', label: 'OTP Identifier', preNormalize: (v) => v.trim().toLowerCase() },
+    { field: 'destination', label: 'OTP Destination', preNormalize: (v) => v.trim() }
+  ]
+});
 
 module.exports = mongoose.model('OtpToken', otpTokenSchema);

@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { applyEncryptedFieldsPlugin } = require('../utils/mongooseCryptoHooks');
 
 const feedbackSchema = new mongoose.Schema(
   {
@@ -56,6 +57,17 @@ const feedbackSchema = new mongoose.Schema(
     timestamps: true
   }
 );
+
+feedbackSchema.index({ createdAt: -1 });
+
+applyEncryptedFieldsPlugin(feedbackSchema, {
+  domain: 'feedback',
+  fields: [
+    { field: 'userName', label: 'Feedback User Name', preNormalize: (v) => v.trim() },
+    { field: 'userHandle', label: 'Feedback User Handle', preNormalize: (v) => v.trim() },
+    { field: 'userEmail', label: 'Feedback User Email', preNormalize: (v) => v.trim().toLowerCase() }
+  ]
+});
 
 module.exports = mongoose.model('Feedback', feedbackSchema);
 

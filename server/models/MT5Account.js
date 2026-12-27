@@ -1,4 +1,6 @@
 const mongoose = require('mongoose');
+const { applyEncryptedFieldsPlugin } = require('../utils/mongooseCryptoHooks');
+const { computeMt5LoginHash } = require('../utils/blindIndex');
 
 const mt5AccountSchema = new mongoose.Schema(
   {
@@ -14,8 +16,12 @@ const mt5AccountSchema = new mongoose.Schema(
       trim: true
     },
     login: {
-      type: Number,
+      type: mongoose.Schema.Types.Mixed,
       required: [true, 'MT5 account login number is required']
+    },
+    loginHash: {
+      type: String,
+      index: true
     },
     accountName: {
       type: String,
@@ -43,11 +49,11 @@ const mt5AccountSchema = new mongoose.Schema(
       default: 100
     },
     balance: {
-      type: Number,
+      type: mongoose.Schema.Types.Mixed,
       default: 0
     },
     equity: {
-      type: Number,
+      type: mongoose.Schema.Types.Mixed,
       default: 0
     },
     margin: {
@@ -117,7 +123,44 @@ const mt5AccountSchema = new mongoose.Schema(
   }
 );
 
-// Account identity is strictly (userId + serverName + login)
-mt5AccountSchema.index({ userId: 1, serverName: 1, login: 1 }, { unique: true });
+// Account identity is strictly (userId + serverName + loginHash) without storing plaintext searchable login
+mt5AccountSchema.index(
+  { userId: 1, serverName: 1, loginHash: 1 },
+  { unique: true, partialFilterExpression: { loginHash: { $type: 'string' } } }
+);
+
+mt5AccountSchema.set('toJSON', {
+  transform: (_doc, ret) => {
+    delete ret.apiKeyHash;
+    delete ret.investorPassword;
+    delete ret.loginHash;
+    return ret;
+  }
+});
+
+function syncMt5BlindIndexes(plaintextSnapshot, _doc, { isPartialUpdate }) {
+  const updates = {};
+  if (!isPartialUpdate || Object.prototype.hasOwnProperty.call(plaintextSnapshot, 'login')) {
+    const loginVal = plaintextSnapshot.login;
+    if (loginVal !== undefined && loginVal !== null && loginVal !== '') {
+      const lHash = computeMt5LoginHash(loginVal);
+      if (lHash) updates.loginHash = lHash;
+    } else if (isPartialUpdate) {
+      updates.loginHash = null;
+    }
+  }
+  return updates;
+}
+
+applyEncryptedFieldsPlugin(mt5AccountSchema, {
+  domain: 'mt5',
+  fields: [
+    { field: 'login', label: 'MT5 Login', type: 'number', integerOnly: true, encryptEmpty: true },
+    { field: 'balance', label: 'MT5 Balance', type: 'number', encryptEmpty: true },
+    { field: 'equity', label: 'MT5 Equity', type: 'number', encryptEmpty: true },
+    { field: 'apiKeyHash', label: 'MT5 Connector Secret', preNormalize: (v) => v.trim() }
+  ],
+  syncHashes: syncMt5BlindIndexes
+});
 
 module.exports = mongoose.model('MT5Account', mt5AccountSchema);

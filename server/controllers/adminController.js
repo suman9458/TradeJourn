@@ -5,13 +5,32 @@ const Playbook = require('../models/Playbook');
 const Feedback = require('../models/Feedback');
 const MT5Account = require('../models/MT5Account');
 const { sanitizeUserSettings } = require('../utils/logger');
+const { evaluateTradeCollectionIntegrity } = require('../utils/tradeIntegrity');
+const { computeUserIdHash, computeEmailHash, computePhoneHashes } = require('../utils/blindIndex');
 
 // @desc    Get all users with live profile metadata, telemetry, and trade aggregates (Admin only)
 // @route   GET /api/admin/users
 // @access  Private / Admin
 const getAllUsers = async (req, res, next) => {
   try {
-    const users = await User.find({})
+    const rawSearch = typeof req.query?.search === 'string' ? req.query.search.trim() : '';
+    const lowerSearch = rawSearch.toLowerCase();
+
+    let mongoFilter = {};
+    if (rawSearch && (rawSearch.includes('@') || /^\+?\d{7,}$/.test(rawSearch.replace(/[\s\-()]/g, '')))) {
+      const exactOr = [];
+      const uHash = computeUserIdHash(rawSearch);
+      const eHash = computeEmailHash(rawSearch);
+      const { phoneHash, phoneLast10Hash } = computePhoneHashes(rawSearch);
+      if (uHash) exactOr.push({ userIdHash: uHash });
+      if (eHash) exactOr.push({ emailHash: eHash });
+      if (phoneHash) exactOr.push({ phoneHash });
+      if (phoneLast10Hash) exactOr.push({ phoneLast10Hash });
+      // Allow exact blind-index lookup or fall back safely to encrypted full scan below
+      void exactOr;
+    }
+
+    const users = await User.find(mongoFilter)
       .select('-password +securityPin')
       .sort({ createdAt: -1 })
       .lean();
@@ -89,16 +108,24 @@ const getAllUsers = async (req, res, next) => {
       };
     });
 
-    const totalPlatformTrades = formattedUsers.reduce((sum, u) => sum + u.totalTrades, 0);
-    const totalPlatformPnL = Math.round(formattedUsers.reduce((sum, u) => sum + u.totalPnL, 0) * 100) / 100;
-    const activeTradersCount = formattedUsers.filter(u => u.totalTrades > 0).length;
+    const filteredFormattedUsers = lowerSearch
+      ? formattedUsers.filter((u) => {
+          const hay = [u.name, u.userId, u.email, u.phoneNumber, u.role]
+            .map((v) => String(v || '').toLowerCase());
+          return hay.some((field) => field.includes(lowerSearch));
+        })
+      : formattedUsers;
+
+    const totalPlatformTrades = filteredFormattedUsers.reduce((sum, u) => sum + u.totalTrades, 0);
+    const totalPlatformPnL = Math.round(filteredFormattedUsers.reduce((sum, u) => sum + u.totalPnL, 0) * 100) / 100;
+    const activeTradersCount = filteredFormattedUsers.filter(u => u.totalTrades > 0).length;
 
     const stats = {
-      totalUsers: formattedUsers.length,
-      adminCount: formattedUsers.filter(u => u.role === 'admin').length,
-      proCount: formattedUsers.filter(u => u.role === 'pro').length,
-      userCount: formattedUsers.filter(u => u.role === 'user').length,
-      demoCount: formattedUsers.filter(u => u.role === 'demo').length,
+      totalUsers: filteredFormattedUsers.length,
+      adminCount: filteredFormattedUsers.filter(u => u.role === 'admin').length,
+      proCount: filteredFormattedUsers.filter(u => u.role === 'pro').length,
+      userCount: filteredFormattedUsers.filter(u => u.role === 'user').length,
+      demoCount: filteredFormattedUsers.filter(u => u.role === 'demo').length,
       activeTradersCount,
       totalTradesAcrossAll: totalPlatformTrades,
       totalPlatformPnL
@@ -107,7 +134,7 @@ const getAllUsers = async (req, res, next) => {
     res.json({
       success: true,
       stats,
-      users: formattedUsers
+      users: filteredFormattedUsers
     });
   } catch (error) {
     next(error);
@@ -129,16 +156,18 @@ const getUserDeepDetails = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
-    // 1. Fetch user's recent logged trades (up to 30)
-    const recentTrades = await Trade.find({ userId: id })
+    // 1. Fetch user trades and verify cryptographic integrity
+    const allUserTrades = await Trade.find({ userId: id })
       .sort({ date: -1, createdAt: -1 })
-      .limit(30)
-      .select('tradeName date time instrument direction session result pips takeProfitUSD setupRating rr emotion notes')
       .lean();
 
-    // 2. Aggregate instrument performance breakdown
+    const evaluated = evaluateTradeCollectionIntegrity(allUserTrades);
+    const trustedIds = evaluated.trustedTrades.map((t) => t._id);
+    const recentTrades = allUserTrades.slice(0, 30);
+
+    // 2. Aggregate instrument performance breakdown (excluding tampered/unverified records)
     const instrumentBreakdown = await Trade.aggregate([
-      { $match: { userId: user._id } },
+      { $match: { userId: user._id, _id: { $in: trustedIds } } },
       {
         $group: {
           _id: '$instrument',
@@ -152,9 +181,9 @@ const getUserDeepDetails = async (req, res, next) => {
       { $limit: 8 }
     ]);
 
-    // 3. Aggregate session performance breakdown
+    // 3. Aggregate session performance breakdown (excluding tampered/unverified records)
     const sessionBreakdown = await Trade.aggregate([
-      { $match: { userId: user._id } },
+      { $match: { userId: user._id, _id: { $in: trustedIds } } },
       {
         $group: {
           _id: '$session',
@@ -166,9 +195,9 @@ const getUserDeepDetails = async (req, res, next) => {
       { $sort: { tradesCount: -1 } }
     ]);
 
-    // 4. Lifetime stats
+    // 4. Lifetime stats (excluding tampered/unverified records)
     const lifetimeAgg = await Trade.aggregate([
-      { $match: { userId: user._id } },
+      { $match: { userId: user._id, _id: { $in: trustedIds } } },
       {
         $group: {
           _id: null,
@@ -210,7 +239,7 @@ const getUserDeepDetails = async (req, res, next) => {
     // 5. Fetch Auxiliaries: Playbook, MT5 Accounts, Feedbacks
     const [playbook, mt5Accounts, feedbacks] = await Promise.all([
       Playbook.findOne({ userId: id }).lean(),
-      MT5Account.find({ userId: id }).select('-password -investorPassword').lean(),
+      MT5Account.find({ userId: id }).select('-password -investorPassword -apiKeyHash -loginHash').lean(),
       Feedback.find({ userId: id }).sort({ createdAt: -1 }).limit(10).lean()
     ]);
 
@@ -231,6 +260,7 @@ const getUserDeepDetails = async (req, res, next) => {
         createdAt: user.createdAt,
         updatedAt: user.updatedAt
       },
+      integritySummary: evaluated.integritySummary,
       performance: {
         totalTrades: lt.totalTrades,
         wins: lt.wins,

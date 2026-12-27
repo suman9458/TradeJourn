@@ -11,6 +11,7 @@ const MT5Deal = require('../models/MT5Deal');
 const MT5Position = require('../models/MT5Position');
 const { processDealsBatch } = require('./mt5SyncService');
 const { logEvent } = require('../utils/logger');
+const { computeMt5LoginHash } = require('../utils/blindIndex');
 
 const META_API_TOKEN = process.env.META_API_TOKEN || '';
 const META_API_PROVISIONING_URL = 'https://mt-provisioning-api-v1.agiliumtrade.agiliumtrade.ai';
@@ -38,9 +39,17 @@ async function connectCloudAccount(userId, { serverName, login, password, accoun
 
   const cleanServer = serverName.trim();
   const cleanLogin = Number(login);
+  const loginHash = computeMt5LoginHash(cleanLogin);
 
-  // Check if account already registered by this user
-  let account = await MT5Account.findOne({ userId, serverName: cleanServer, login: cleanLogin });
+  // Check if account already registered by this user via blind index (plus pre-migration fallback)
+  let account = await MT5Account.findOne({
+    userId,
+    serverName: cleanServer,
+    $or: [
+      ...(loginHash ? [{ loginHash }] : []),
+      { $and: [{ $or: [{ loginHash: { $exists: false } }, { loginHash: null }] }, { login: cleanLogin }] }
+    ]
+  });
 
   const isLive = tradeMode === 'live' || cleanServer.toLowerCase().includes('real') || cleanServer.toLowerCase().includes('live');
   const isTestAccount = cleanLogin === 98765432 || tradeMode === 'test_demo';

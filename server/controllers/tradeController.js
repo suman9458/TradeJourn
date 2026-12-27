@@ -1,10 +1,19 @@
 const mongoose = require('mongoose');
 const Trade = require('../models/Trade');
+const TradeAuditLog = require('../models/TradeAuditLog');
 const {
   resequenceMinuteBuckets,
   standardizeUserTradeIdentifiers
 } = require('../services/tradeIdentifierService');
 const { AppError } = require('../middleware/errorHandler');
+const { fetchEvaluatedTradesForUser, recordIntegrityFailuresForEvaluated } = require('../services/verifiedTradeService');
+const { verifyTradeIntegrity, evaluateTradeCollectionIntegrity, INTEGRITY_STATUS } = require('../utils/tradeIntegrity');
+const {
+  recordTradeAuditEvent,
+  reportTradeIntegrityFailure,
+  verifyAuditLogChain
+} = require('../services/auditService');
+const { IntegrityViolationError } = require('../utils/cryptoErrors');
 const {
   normalizeDirection,
   normalizeTradeResult,
@@ -211,7 +220,7 @@ const getTrades = async (req, res, next) => {
       facetMatch.$and = searchAndConditions;
     }
 
-    const [trades, totalCount, facetRows] = await Promise.all([
+    const [trades, totalCount, facetRows, integrityEval] = await Promise.all([
       Trade.find(query).sort(sortOptions).skip(skip).limit(limitNum).lean(),
       Trade.countDocuments(query),
       Trade.aggregate([
@@ -260,8 +269,14 @@ const getTrades = async (req, res, next) => {
             byEmotion: [{ $group: { _id: '$emotion', n: { $sum: 1 } } }]
           }
         }
-      ])
+      ]),
+      fetchEvaluatedTradesForUser(req.user._id, { userId: req.user._id }, { source: 'trades_list' })
     ]);
+
+    const evaluatedPage = evaluateTradeCollectionIntegrity(trades);
+    if (evaluatedPage.tamperedTrades.length > 0 || evaluatedPage.unverifiedTrades.length > 0) {
+      await recordIntegrityFailuresForEvaluated(evaluatedPage, { userId: req.user._id, source: 'trades_list_page' });
+    }
 
     const rawCounts = facetRows?.[0] || {};
     const getN = (arr) => (Array.isArray(arr) && arr[0]?.n ? arr[0].n : 0);
@@ -342,6 +357,7 @@ const getTrades = async (req, res, next) => {
       filterCounts,
       structuredCounts,
       dateBoundaries: { todayStr, calendarWeekStart, calendarMonthStart, calendarYearStart },
+      integritySummary: integrityEval.integritySummary,
       trades
     });
   } catch (error) {
@@ -367,7 +383,24 @@ const getTradeById = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Trade not found' });
     }
 
-    res.json({ success: true, trade });
+    const verif = verifyTradeIntegrity(trade);
+    trade.integrityStatus = verif.status;
+    trade.isHistoricalBaseline = Boolean(trade.integrityBaseline);
+    if (verif.status === INTEGRITY_STATUS.TAMPERED || verif.status === INTEGRITY_STATUS.UNVERIFIED) {
+      await reportTradeIntegrityFailure({
+        trade,
+        userId: req.user._id,
+        reason: verif.reason || 'signature_mismatch',
+        actor: { actorId: String(req.user._id), actorType: 'user', role: req.user.role || '' },
+        source: 'get_trade_by_id'
+      }).catch(() => {});
+    }
+
+    res.json({
+      success: true,
+      securityWarning: verif.status === INTEGRITY_STATUS.TAMPERED || verif.status === INTEGRITY_STATUS.UNVERIFIED,
+      trade
+    });
   } catch (error) {
     next(error);
   }
@@ -438,9 +471,32 @@ const createTrade = async (req, res, next) => {
       ]);
       const finalName = assignedMap.get(String(trade._id));
       if (finalName && finalName !== trade.tradeName) {
-        trade.tradeName = finalName;
+        const refreshed = await Trade.findById(trade._id).lean();
+        if (refreshed) {
+          trade.tradeName = refreshed.tradeName;
+          trade.integritySignature = refreshed.integritySignature;
+          trade.recordVersion = refreshed.recordVersion;
+        } else {
+          trade.tradeName = finalName;
+        }
       }
     }
+
+    await recordTradeAuditEvent({
+      tradeId: trade._id,
+      userId: req.user._id,
+      eventType: 'Trade Created',
+      authorizedActor: {
+        actorId: String(req.user._id),
+        actorType: 'user',
+        role: req.user.role || ''
+      },
+      previousSignature: '',
+      updatedSignature: trade.integritySignature || '',
+      recordVersion: trade.recordVersion || 1,
+      changedFields: Object.keys(tradeData),
+      metadata: { source: 'manual_create', instrument: trade.instrument }
+    }).catch(() => {});
 
     res.status(201).json({ success: true, trade });
   } catch (error) {
@@ -482,6 +538,24 @@ const updateTrade = async (req, res, next) => {
     if (!trade) {
       return res.status(404).json({ success: false, message: 'Trade not found' });
     }
+
+    if (trade.integrityStatus === INTEGRITY_STATUS.TAMPERED || trade.integrityStatus === INTEGRITY_STATUS.UNVERIFIED) {
+      await reportTradeIntegrityFailure({
+        trade,
+        userId: req.user._id,
+        reason: 'update_blocked_compromised_trade',
+        actor: { actorId: String(req.user._id), actorType: 'user', role: req.user.role || '' },
+        source: 'update_trade',
+        forceLog: true
+      }).catch(() => {});
+      return res.status(409).json({
+        success: false,
+        code: 'TRADE_TAMPERED',
+        message: 'Security Violation: This trade failed cryptographic integrity verification and cannot be modified. Original database evidence is preserved.'
+      });
+    }
+
+    const previousSignature = trade.integritySignature || '';
 
     if (req.body.direction !== undefined) {
       const normalizedDir = normalizeDirection(req.body.direction);
@@ -538,8 +612,10 @@ const updateTrade = async (req, res, next) => {
       req.body.autoIdentifier === true ||
       (!hasExplicitManualTradeName && (didKeyFieldsChange || !String(trade.tradeName || '').trim()));
 
+    const changedFields = [];
     allowedUpdateFields.forEach((field) => {
       if (req.body[field] !== undefined) {
+        changedFields.push(field);
         trade[field] = req.body[field];
       }
     });
@@ -547,6 +623,7 @@ const updateTrade = async (req, res, next) => {
     if (shouldAutoReidentify) {
       trade.time = normalizeTimeHHmm(trade.time || '00:00');
       trade.tradeName = buildBaseTradeIdentifier(trade.instrument, trade.date, trade.time);
+      if (!changedFields.includes('tradeName')) changedFields.push('tradeName');
     }
 
     await trade.save();
@@ -558,12 +635,42 @@ const updateTrade = async (req, res, next) => {
       ]);
       const finalName = assignedMap.get(String(trade._id));
       if (finalName && finalName !== trade.tradeName) {
-        trade.tradeName = finalName;
+        const refreshed = await Trade.findById(trade._id).lean();
+        if (refreshed) {
+          trade.tradeName = refreshed.tradeName;
+          trade.integritySignature = refreshed.integritySignature;
+          trade.recordVersion = refreshed.recordVersion;
+        } else {
+          trade.tradeName = finalName;
+        }
       }
     }
 
+    await recordTradeAuditEvent({
+      tradeId: trade._id,
+      userId: req.user._id,
+      eventType: 'Trade Updated',
+      authorizedActor: {
+        actorId: String(req.user._id),
+        actorType: 'user',
+        role: req.user.role || ''
+      },
+      previousSignature,
+      updatedSignature: trade.integritySignature || '',
+      recordVersion: trade.recordVersion || 1,
+      changedFields,
+      metadata: { source: 'manual_update' }
+    }).catch(() => {});
+
     res.json({ success: true, trade });
   } catch (error) {
+    if (error instanceof IntegrityViolationError || error?.code === 'TRADE_TAMPERED') {
+      return res.status(409).json({
+        success: false,
+        code: 'TRADE_TAMPERED',
+        message: error.message
+      });
+    }
     next(error);
   }
 };
@@ -586,6 +693,22 @@ const deleteTrade = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Trade not found' });
     }
 
+    await recordTradeAuditEvent({
+      tradeId: trade._id,
+      userId: req.user._id,
+      eventType: 'Trade Deleted',
+      authorizedActor: {
+        actorId: String(req.user._id),
+        actorType: 'user',
+        role: req.user.role || ''
+      },
+      previousSignature: trade.integritySignature || '',
+      updatedSignature: '',
+      recordVersion: trade.recordVersion || 1,
+      changedFields: [],
+      metadata: { source: 'manual_delete', instrument: trade.instrument || '' }
+    }).catch(() => {});
+
     await resequenceMinuteBuckets(req.user._id, [
       { instrument: trade.instrument, date: trade.date, time: trade.time }
     ]);
@@ -601,7 +724,27 @@ const deleteTrade = async (req, res, next) => {
 // @access  Private
 const clearAllTrades = async (req, res, next) => {
   try {
+    const existingTrades = await Trade.find({ userId: req.user._id })
+      .select('_id integritySignature recordVersion')
+      .lean();
     await Trade.deleteMany({ userId: req.user._id });
+    for (const item of existingTrades.slice(0, 200)) {
+      await recordTradeAuditEvent({
+        tradeId: item._id,
+        userId: req.user._id,
+        eventType: 'Trade Deleted',
+        authorizedActor: {
+          actorId: String(req.user._id),
+          actorType: 'user',
+          role: req.user.role || ''
+        },
+        previousSignature: item.integritySignature || '',
+        updatedSignature: '',
+        recordVersion: item.recordVersion || 1,
+        changedFields: [],
+        metadata: { source: 'clear_all_trades' }
+      }).catch(() => {});
+    }
     res.json({ success: true, message: 'All trades cleared successfully' });
   } catch (error) {
     next(error);
@@ -613,8 +756,12 @@ const clearAllTrades = async (req, res, next) => {
 // @access  Private
 const exportTradesCSV = async (req, res, next) => {
   try {
-    const queryObj = Trade.find({ userId: req.user._id }).sort({ date: -1, time: -1, _id: -1 });
-    const trades = typeof queryObj.lean === 'function' ? await queryObj.lean() : await queryObj;
+    const evaluated = await fetchEvaluatedTradesForUser(
+      req.user._id,
+      { userId: req.user._id },
+      { sort: { date: -1, time: -1, _id: -1 }, source: 'csv_export' }
+    );
+    const trades = evaluated.allTrades || [];
 
     const headers = [
       'Trade Name',
@@ -638,35 +785,46 @@ const exportTradesCSV = async (req, res, next) => {
       'Mistakes',
       'Discipline Score',
       'Grade',
+      'Integrity Status',
       'Notes',
       'Chart Image / Screenshot'
     ];
 
-    const rows = trades.map(t => [
-      sanitizeCsvCell(t.tradeName || ''),
-      sanitizeCsvCell(t.date || ''),
-      sanitizeCsvCell(t.time || ''),
-      sanitizeCsvCell(t.instrument || ''),
-      sanitizeCsvCell(normalizeDirection(t.direction) || (t.bias === 'Bearish' ? 'Sell' : 'Buy')),
-      sanitizeCsvCell(t.session || ''),
-      sanitizeCsvCell(t.setupRating || ''),
-      sanitizeCsvCell(t.bias || ''),
-      sanitizeCsvCell(normalizeTradeResult(t)),
-      t.rr !== undefined && t.rr !== null ? t.rr : 0,
-      getEffectiveR(t),
-      getEffectivePips(t),
-      getEffectiveProfitUSD(t),
-      sanitizeCsvCell(t.entryType || ''),
-      sanitizeCsvCell(t.confirmation || ''),
-      sanitizeCsvCell(t.emotion || ''),
-      sanitizeCsvCell(t.reasonEarlyExit || ''),
-      sanitizeCsvCell(t.marketCondition || ''),
-      sanitizeCsvCell((t.mistakes || []).join('; ')),
-      t.disciplineScore !== undefined && t.disciplineScore !== null ? t.disciplineScore : '',
-      sanitizeCsvCell(t.tradeGrade || ''),
-      sanitizeCsvCell(t.notes || ''),
-      sanitizeCsvCell(Array.isArray(t.images) && t.images.length > 0 ? t.images.join('; ') : t.screenshotUrl || t.imageUrl || '')
-    ]);
+    const rows = trades.map(t => {
+      const isCompromised =
+        t.integrityStatus === INTEGRITY_STATUS.TAMPERED ||
+        t.integrityStatus === INTEGRITY_STATUS.UNVERIFIED;
+      return [
+        sanitizeCsvCell(t.tradeName || ''),
+        sanitizeCsvCell(t.date || ''),
+        sanitizeCsvCell(t.time || ''),
+        sanitizeCsvCell(t.instrument || ''),
+        sanitizeCsvCell(normalizeDirection(t.direction) || (t.bias === 'Bearish' ? 'Sell' : 'Buy')),
+        sanitizeCsvCell(t.session || ''),
+        sanitizeCsvCell(t.setupRating || ''),
+        sanitizeCsvCell(t.bias || ''),
+        sanitizeCsvCell(isCompromised ? 'TAMPERED_EXCLUDED' : normalizeTradeResult(t)),
+        isCompromised ? '' : (t.rr !== undefined && t.rr !== null ? t.rr : 0),
+        isCompromised ? '' : getEffectiveR(t),
+        isCompromised ? '' : getEffectivePips(t),
+        isCompromised ? '' : getEffectiveProfitUSD(t),
+        sanitizeCsvCell(t.entryType || ''),
+        sanitizeCsvCell(t.confirmation || ''),
+        sanitizeCsvCell(t.emotion || ''),
+        sanitizeCsvCell(t.reasonEarlyExit || ''),
+        sanitizeCsvCell(t.marketCondition || ''),
+        sanitizeCsvCell((t.mistakes || []).join('; ')),
+        isCompromised ? '' : (t.disciplineScore !== undefined && t.disciplineScore !== null ? t.disciplineScore : ''),
+        sanitizeCsvCell(t.tradeGrade || ''),
+        sanitizeCsvCell(t.integrityStatus || INTEGRITY_STATUS.LEGACY_PENDING_VERIFICATION),
+        sanitizeCsvCell(t.notes || ''),
+        sanitizeCsvCell(Array.isArray(t.images) && t.images.length > 0 ? t.images.join('; ') : t.screenshotUrl || t.imageUrl || '')
+      ];
+    });
+
+    if (evaluated.integritySummary?.hasSecurityWarning) {
+      res.setHeader('X-TradeJourn-Integrity-Warning', String(evaluated.integritySummary.warningMessage || 'Tampered records excluded'));
+    }
 
     const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
 
@@ -734,6 +892,154 @@ const seedTradesForUser = async (userId, count = DEMO_TRADE_COUNT) => {
   return createdTrades;
 };
 
+function parseCsvLines(csvText) {
+  const lines = String(csvText || '').split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length < 2) return [];
+  const parseLine = (line) => {
+    const out = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        out.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  };
+  const headers = parseLine(lines[0]).map((h) => h.toLowerCase());
+  const rows = [];
+  for (let i = 1; i < lines.length; i++) {
+    const cells = parseLine(lines[i]);
+    const row = {};
+    headers.forEach((h, idx) => {
+      row[h] = cells[idx] ?? '';
+    });
+    rows.push(row);
+  }
+  return rows;
+}
+
+// @desc    Import trades from CSV or validated JSON rows with backend integrity signing
+// @route   POST /api/trades/import/csv
+// @access  Private
+const importTradesCSV = async (req, res, next) => {
+  try {
+    const { csv, rows: inputRows } = req.body || {};
+    const parsedRows = Array.isArray(inputRows)
+      ? inputRows
+      : (typeof csv === 'string' && csv.trim() ? parseCsvLines(csv) : []);
+
+    if (!parsedRows.length) {
+      return next(new AppError('Provide non-empty CSV text or rows array for import.', 400, 'EMPTY_IMPORT'));
+    }
+    if (parsedRows.length > 500) {
+      return next(new AppError('CSV import is limited to 500 rows per batch.', 400, 'IMPORT_LIMIT_EXCEEDED'));
+    }
+
+    const docs = parsedRows.map((r) => {
+      const dateVal = String(r.date || r.Date || new Date().toISOString().slice(0, 10)).trim();
+      const timeVal = normalizeTimeHHmm(String(r.time || r.Time || '00:00').trim());
+      const instrumentVal = String(r.instrument || r.Instrument || 'EURUSD').trim().toUpperCase();
+      const dirVal = normalizeDirection(r.direction || r.Direction || 'Buy') || 'Buy';
+      const tpVal = Number(r['take profit (usd)'] ?? r.takeProfitUSD ?? r.takeProfit ?? 0) || 0;
+      const rrVal = Number(r.rr ?? r.RR ?? 1) || 1;
+      const pipsVal = Number(r.pips ?? r.Pips ?? 0) || 0;
+      const rawRes = r.result || r.Result || (tpVal > 0 ? 'WIN' : tpVal < 0 ? 'LOSS' : 'BE');
+      const resultVal = normalizeTradeResult(rawRes);
+      const baseName = buildBaseTradeIdentifier(instrumentVal, dateVal, timeVal);
+
+      return {
+        userId: req.user._id,
+        tradeName: String(r.tradeName || r['trade name'] || '').trim() || baseName,
+        date: dateVal,
+        time: timeVal,
+        instrument: instrumentVal,
+        direction: dirVal,
+        session: String(r.session || r.Session || 'London').trim() || 'London',
+        setupRating: String(r.setupRating || r['setup rating'] || 'A+').trim() || 'A+',
+        bias: String(r.bias || r.Bias || (dirVal === 'Sell' ? 'Bearish' : 'Bullish')).trim(),
+        result: resultVal,
+        rr: rrVal,
+        rResult: Number(r.rResult ?? r['r result'] ?? (resultVal === 'WIN' ? rrVal : resultVal === 'LOSS' ? -1 : 0)) || 0,
+        pips: pipsVal,
+        takeProfit: tpVal,
+        takeProfitUSD: tpVal,
+        entryPrice: Number(r.entryPrice || 0) || 0,
+        exitPrice: Number(r.exitPrice || 0) || 0,
+        stopLoss: Number(r.stopLoss || 0) || 0,
+        lotSize: Number(r.lotSize || 0) || 0,
+        commission: Number(r.commission || 0) || 0,
+        swap: Number(r.swap || 0) || 0,
+        emotion: String(r.emotion || r.Emotion || 'Calm').trim() || 'Calm',
+        notes: String(r.notes || r.Notes || '').trim(),
+        journalStatus: 'completed'
+      };
+    });
+
+    const createdTrades = await Trade.insertMany(docs, { ordered: true });
+    const buckets = createdTrades.map((t) => ({ instrument: t.instrument, date: t.date, time: t.time }));
+    await resequenceMinuteBuckets(req.user._id, buckets);
+
+    const refreshed = await Trade.find({ _id: { $in: createdTrades.map((t) => t._id) } }).lean();
+    for (const tr of refreshed) {
+      await recordTradeAuditEvent({
+        tradeId: tr._id,
+        userId: req.user._id,
+        eventType: 'Trade Imported',
+        authorizedActor: { actorId: String(req.user._id), actorType: 'user', role: req.user.role || '' },
+        previousSignature: '',
+        updatedSignature: tr.integritySignature || '',
+        recordVersion: tr.recordVersion || 1,
+        changedFields: ['*'],
+        metadata: { source: 'csv_import', instrument: tr.instrument }
+      }).catch(() => {});
+    }
+
+    res.status(201).json({
+      success: true,
+      count: refreshed.length,
+      trades: refreshed
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Fetch tamper-evident TradeAuditLog entries & chain verification for user
+// @route   GET /api/trades/audit-logs
+// @access  Private
+const getTradeAuditLogs = async (req, res, next) => {
+  try {
+    const filter = { userId: req.user._id };
+    if (req.query?.tradeId && mongoose.Types.ObjectId.isValid(req.query.tradeId)) {
+      filter.tradeId = req.query.tradeId;
+    }
+    const [logs, chainVerification] = await Promise.all([
+      TradeAuditLog.find(filter).sort({ sequenceNumber: -1 }).limit(100).lean(),
+      verifyAuditLogChain(req.user._id)
+    ]);
+    res.json({
+      success: true,
+      chainVerification,
+      logs
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // @desc    Seed realistic sample trades for the currently logged in user
 // @route   POST /api/trades/seed
 // @access  Private
@@ -778,6 +1084,8 @@ module.exports = {
   deleteTrade,
   clearAllTrades,
   exportTradesCSV,
+  importTradesCSV,
+  getTradeAuditLogs,
   seedSampleTrades,
   seedTradesForUser,
   checkSuspectedDuplicates,

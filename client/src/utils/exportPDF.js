@@ -28,20 +28,28 @@ export const exportTradeHistoryPDF = ({ trades = [], user = {}, stats = null, op
   } = options || {};
 
   // Filter trades by timeframe if specified
-  let filteredTrades = Array.isArray(trades) ? [...trades] : [];
-  if (timeframe !== 'ALL') {
+  const rawFiltered = (() => {
+    const base = Array.isArray(trades) ? [...trades] : [];
+    if (timeframe === 'ALL') return base;
     const now = Date.now();
     let cutoff = 0;
     if (timeframe === '7D') cutoff = now - 7 * 86400000;
     else if (timeframe === '30D') cutoff = now - 30 * 86400000;
     else if (timeframe === '90D') cutoff = now - 90 * 86400000;
 
-    filteredTrades = trades.filter(t => {
+    return base.filter(t => {
       if (!t?.date) return false;
       const ts = new Date(t.date).getTime();
       return !isNaN(ts) && ts >= cutoff;
     });
-  }
+  })();
+
+  const compromisedTrades = rawFiltered.filter(
+    (t) => t?.integrityStatus === 'TAMPERED' || t?.integrityStatus === 'UNVERIFIED'
+  );
+  const filteredTrades = rawFiltered.filter(
+    (t) => t?.integrityStatus !== 'TAMPERED' && t?.integrityStatus !== 'UNVERIFIED'
+  );
 
   // Active currency resolution and real-time conversion
   const activeCurrency = options?.currency || localStorage.getItem('tradejourn_currency') || user?.settings?.currency || 'USD';
@@ -120,8 +128,24 @@ export const exportTradeHistoryPDF = ({ trades = [], user = {}, stats = null, op
   // 2. METRICS SUMMARY BAR (Optional)
   let tableStartY = 74;
 
+  if (compromisedTrades.length > 0) {
+    doc.setFillColor(254, 242, 242); // #fef2f2
+    doc.setDrawColor(239, 68, 68);
+    doc.roundedRect(28, 70, pageWidth - 56, 20, 3, 3, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(185, 28, 28);
+    doc.text(
+      `SECURITY WARNING: ${compromisedTrades.length} trade record(s) failed cryptographic integrity verification and were excluded from this report.`,
+      36,
+      83
+    );
+    tableStartY = 98;
+  }
+
   if (includeSummary) {
-    tableStartY = 118;
+    const summaryY = compromisedTrades.length > 0 ? 96 : 74;
+    tableStartY = summaryY + 44;
     const completedTrades = filteredTrades.filter((t) => {
       const r = normalizeTradeResult(t);
       return r === 'WIN' || r === 'LOSS' || r === 'BE';
@@ -142,10 +166,10 @@ export const exportTradeHistoryPDF = ({ trades = [], user = {}, stats = null, op
       totalR += getTradeR(t);
     });
 
-    const summaryY = 74;
+    const summaryYCopy = compromisedTrades.length > 0 ? 96 : 74;
     doc.setFillColor(248, 250, 252); // #f8fafc
     doc.setDrawColor(226, 232, 240); // #e2e8f0
-    doc.roundedRect(28, summaryY, pageWidth - 56, 34, 4, 4, 'FD');
+    doc.roundedRect(28, summaryYCopy, pageWidth - 56, 34, 4, 4, 'FD');
 
     const statItems = [
       { label: 'TOTAL TRADES', val: `${totalTrades}` },
@@ -162,7 +186,7 @@ export const exportTradeHistoryPDF = ({ trades = [], user = {}, stats = null, op
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7);
       doc.setTextColor(100, 116, 139);
-      doc.text(item.label, itemX, summaryY + 13, { align: 'center' });
+      doc.text(item.label, itemX, summaryYCopy + 13, { align: 'center' });
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9.5);
@@ -173,7 +197,7 @@ export const exportTradeHistoryPDF = ({ trades = [], user = {}, stats = null, op
       } else {
         doc.setTextColor(15, 23, 42);
       }
-      doc.text(item.val, itemX, summaryY + 27, { align: 'center' });
+      doc.text(item.val, itemX, summaryYCopy + 27, { align: 'center' });
     });
   }
 

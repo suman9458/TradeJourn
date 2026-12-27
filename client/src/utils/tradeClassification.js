@@ -700,3 +700,29 @@ export const maskCalendarDaysForReveal = (calendarDays = [], revealedTradedCount
     };
   });
 };
+
+export const formatCalendarDateHeading = (dateStr) => {
+  if (!isValidCalendarDate(dateStr)) return String(dateStr || '');
+  const [y, m, d] = dateStr.trim().split('-').map(Number);
+  const utcDate = new Date(Date.UTC(y, m - 1, d));
+  const weekday = SHORT_WEEKDAYS[utcDate.getUTCDay()];
+  const month = SHORT_MONTHS[utcDate.getUTCMonth()];
+  return `${weekday}, ${month} ${utcDate.getUTCDate()}, ${utcDate.getUTCFullYear()}`;
+};
+
+export const filterAndSortTradesForDate = (tradesList = [], dateKey = '') => {
+  if (!Array.isArray(tradesList) || !dateKey) return [];
+  const seen = new Set();
+  const matched = [];
+  for (const trade of tradesList) {
+    if (!trade || trade.date !== dateKey) continue;
+    const dedupeKey = trade._id || trade.id;
+    if (dedupeKey) {
+      const idStr = String(dedupeKey);
+      if (seen.has(idStr)) continue;
+      seen.add(idStr);
+    }
+    matched.push(trade);
+  }
+  return matched.sort(compareTradesChronologicalAsc);
+};

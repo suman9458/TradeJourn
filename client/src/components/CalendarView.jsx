@@ -1,19 +1,46 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  X,
+  Image as ImageIcon,
+  Maximize2,
+  ZoomIn,
+  ZoomOut
+} from 'lucide-react';
 import { useCurrency } from '../context/CurrencyContext';
 import { api } from '../services/api';
+import { getTradeImages } from '../utils/imageHelper';
 import {
   isCompletedTrade,
   getTradeProfitUSD,
   getTradePips,
+  getTradeDisplaySide,
+  normalizeTradeResult,
   getLocalTodayDateString,
   buildCalendarWeekRows,
   summarizeCalendarMonth,
   computeCalendarRevealCount,
-  maskCalendarDaysForReveal
+  maskCalendarDaysForReveal,
+  formatCalendarDateHeading,
+  filterAndSortTradesForDate
 } from '../utils/tradeClassification';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const BubbleWaveLoader = ({ inline = false, label = '' }) => (
+  <div className={inline ? 'calendar-bubble-wave-inline' : 'calendar-bubble-wave-wrap'} role="status" aria-live="polite">
+    <div className={`calendar-bubble-wave${inline ? ' is-inline' : ''}`} aria-hidden="true">
+      <span className="calendar-bubble-dot" />
+      <span className="calendar-bubble-dot" />
+      <span className="calendar-bubble-dot" />
+      <span className="calendar-bubble-dot" />
+      <span className="calendar-bubble-dot" />
+    </div>
+    {label && <span className="calendar-bubble-wave-label">{label}</span>}
+  </div>
+);
 
 export const CalendarView = ({
   stats = null,
@@ -63,6 +90,144 @@ export const CalendarView = ({
   const [calendarApiState, setCalendarApiState] = useState({ month: null, days: null });
   const [animState, setAnimState] = useState({ month: null, count: 0 });
   const completedMonthRef = useRef(null);
+
+  const [dayModal, setDayModal] = useState({
+    open: false,
+    dateKey: '',
+    loading: false,
+    error: '',
+    trades: []
+  });
+  const [lightbox, setLightbox] = useState(null);
+  const [lightboxZoom, setLightboxZoom] = useState(1);
+  const [lightboxLoading, setLightboxLoading] = useState(false);
+  const dayModalFetchRef = useRef(null);
+  const lightboxImgRef = useRef(null);
+
+  useEffect(() => {
+    if (lightbox && lightboxImgRef.current?.complete && lightboxImgRef.current?.naturalWidth > 0) {
+      setLightboxLoading(false);
+    }
+  }, [lightbox]);
+
+  useEffect(() => {
+    return () => {
+      if (dayModalFetchRef.current) {
+        dayModalFetchRef.current.abort();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!dayModal.open && !lightbox) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (lightbox) {
+          setLightbox(null);
+          setLightboxZoom(1);
+        } else {
+          if (dayModalFetchRef.current) dayModalFetchRef.current.abort();
+          setDayModal((prev) => ({ ...prev, open: false }));
+        }
+      } else if (lightbox && lightbox.images.length > 1) {
+        if (e.key === 'ArrowRight') {
+          setLightbox((prev) => prev ? { ...prev, index: (prev.index + 1) % prev.images.length } : null);
+          setLightboxZoom(1);
+          setLightboxLoading(true);
+        } else if (e.key === 'ArrowLeft') {
+          setLightbox((prev) => prev ? { ...prev, index: (prev.index - 1 + prev.images.length) % prev.images.length } : null);
+          setLightboxZoom(1);
+          setLightboxLoading(true);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [dayModal.open, lightbox]);
+
+  const closeDayModal = useCallback(() => {
+    if (dayModalFetchRef.current) {
+      dayModalFetchRef.current.abort();
+      dayModalFetchRef.current = null;
+    }
+    setLightbox(null);
+    setLightboxZoom(1);
+    setDayModal({ open: false, dateKey: '', loading: false, error: '', trades: [] });
+  }, []);
+
+  const openDayTrades = useCallback(async (cell) => {
+    const dateKey = cell?.dateKey;
+    if (!dateKey) return;
+
+    if (dayModalFetchRef.current) {
+      dayModalFetchRef.current.abort();
+    }
+    const controller = new AbortController();
+    dayModalFetchRef.current = controller;
+
+    const fallbackTrades = filterAndSortTradesForDate(allTrades, dateKey);
+    setLightbox(null);
+    setLightboxZoom(1);
+    setDayModal({
+      open: true,
+      dateKey,
+      loading: true,
+      error: '',
+      trades: fallbackTrades
+    });
+
+    try {
+      const res = await api.getTrades(
+        { startDate: dateKey, endDate: dateKey, limit: 500, sortBy: 'date', order: 'asc' },
+        { signal: controller.signal }
+      );
+      if (controller.signal.aborted) return;
+
+      let loadedTrades = Array.isArray(res?.trades) ? res.trades : fallbackTrades;
+      if (Number(res?.totalPages || 1) > 1 && typeof api.getAllTradesForExport === 'function') {
+        const fullList = await api.getAllTradesForExport(
+          { startDate: dateKey, endDate: dateKey, sortBy: 'date', order: 'asc' },
+          { signal: controller.signal }
+        );
+        if (controller.signal.aborted) return;
+        if (Array.isArray(fullList) && fullList.length > 0) {
+          loadedTrades = fullList;
+        }
+      }
+
+      setDayModal({
+        open: true,
+        dateKey,
+        loading: false,
+        error: '',
+        trades: filterAndSortTradesForDate(loadedTrades, dateKey)
+      });
+    } catch (err) {
+      if (controller.signal.aborted || err?.isAborted || err?.name === 'AbortError') return;
+      setDayModal({
+        open: true,
+        dateKey,
+        loading: false,
+        error: fallbackTrades.length > 0 ? '' : (err?.message || 'Unable to load trades for this date.'),
+        trades: fallbackTrades
+      });
+    }
+  }, [allTrades]);
+
+  const openFullImageLightbox = useCallback((trade, images, initialIndex = 0) => {
+    if (!Array.isArray(images) || images.length === 0) return;
+    const side = getTradeDisplaySide(trade);
+    setLightboxZoom(1);
+    setLightboxLoading(true);
+    setLightbox({
+      images,
+      index: Math.max(0, Math.min(initialIndex, images.length - 1)),
+      tradeName: trade?.tradeName || 'Trade Chart',
+      instrument: trade?.instrument || '',
+      side,
+      time: trade?.time || ''
+    });
+  }, []);
 
   const { safeMonthIdx, yearNum, mPrefix } = useMemo(() => {
     const [mName, yStr] = String(selectedMonth || '').split(' ');
@@ -419,18 +584,39 @@ export const CalendarView = ({
                 const weekRangeLabel = firstDate && lastDate ? `${firstDate} to ${lastDate}` : `Week ${week.weekIndex}`;
                 return (
                   <React.Fragment key={`week-row-${week.weekIndex}`}>
-                    {week.days.map((c) => (
-                      <div
-                        key={c.id || `${c.isOtherMonth ? 'other' : 'cur'}-${c.day}`}
-                        className={`calendar-day-cell ${c.status}${c.isRevealed ? ' is-filling-in' : ''}`}
-                        title={c.isOtherMonth ? `${c.dateKey}: Outside ${selectedMonth}${c.profitText ? ` (${c.profitText} • ${c.tradesCount} trade${c.tradesCount !== 1 ? 's' : ''})` : ''}` : `${selectedMonth} ${c.day}: ${c.profitText ? `${c.profitText} Net P&L • ` : ''}${c.pips} Pips (${c.tradesCount} trade${c.tradesCount !== 1 ? 's' : ''})`}
-                      >
-                        <span className="day-number">{c.day}</span>
-                        {c.profitText && (
-                          <span className="day-profit-text">{c.profitText}</span>
-                        )}
-                      </div>
-                    ))}
+                    {week.days.map((c) => {
+                      const isSelectedDay = dayModal.open && dayModal.dateKey === c.dateKey;
+                      const cellClasses = [
+                        'calendar-day-cell',
+                        c.status,
+                        c.isRevealed ? 'is-filling-in' : '',
+                        Number(c.tradesCount || 0) > 0 ? 'has-trades' : '',
+                        isSelectedDay ? 'is-selected' : ''
+                      ].filter(Boolean).join(' ');
+
+                      return (
+                        <div
+                          key={c.id || `${c.isOtherMonth ? 'other' : 'cur'}-${c.day}`}
+                          role="button"
+                          tabIndex={0}
+                          className={cellClasses}
+                          onClick={() => openDayTrades(c)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              openDayTrades(c);
+                            }
+                          }}
+                          aria-label={`View trades for ${formatCalendarDateHeading(c.dateKey)}`}
+                          title={c.isOtherMonth ? `${c.dateKey}: Outside ${selectedMonth}${c.profitText ? ` (${c.profitText} • ${c.tradesCount} trade${c.tradesCount !== 1 ? 's' : ''})` : ''} • Click to view trades` : `${selectedMonth} ${c.day}: ${c.profitText ? `${c.profitText} Net P&L • ` : ''}${c.pips} Pips (${c.tradesCount} trade${c.tradesCount !== 1 ? 's' : ''}) • Click to view trades`}
+                        >
+                          <span className="day-number">{c.day}</span>
+                          {c.profitText && (
+                            <span className="day-profit-text">{c.profitText}</span>
+                          )}
+                        </div>
+                      );
+                    })}
                     <div
                       className={`calendar-week-cell ${week.status}`}
                       title={week.tradesCount > 0 ? `${weekRangeLabel}: ${weekProfitText} (${week.tradesCount} trade${week.tradesCount !== 1 ? 's' : ''})` : `${weekRangeLabel}: No trades`}
@@ -473,6 +659,380 @@ export const CalendarView = ({
           </div>
         </div>
       </div>
+
+      {/* Day Trades Modal */}
+      {dayModal.open && (() => {
+        const completedDayTrades = dayModal.trades.filter(isCompletedTrade);
+        const dayNetProfit = Number(
+          completedDayTrades.reduce((sum, t) => sum + getTradeProfitUSD(t), 0).toFixed(2)
+        );
+        const dayPips = Number(
+          completedDayTrades.reduce((sum, t) => sum + getTradePips(t), 0).toFixed(1)
+        );
+        let dayStatus = 'be';
+        if (dayModal.trades.length === 0) dayStatus = 'none';
+        else if (dayNetProfit > 0 || (dayNetProfit === 0 && dayPips > 0)) dayStatus = 'win';
+        else if (dayNetProfit < 0 || (dayNetProfit === 0 && dayPips < 0)) dayStatus = 'loss';
+
+        return (
+          <div
+            className="calendar-day-modal-backdrop"
+            onClick={closeDayModal}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Trades on ${formatCalendarDateHeading(dayModal.dateKey)}`}
+          >
+            <div
+              className="calendar-day-modal-card poppins-page"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="calendar-day-modal-header">
+                <div className="calendar-day-modal-title-wrap">
+                  <h3>{formatCalendarDateHeading(dayModal.dateKey)}</h3>
+                  <div className="calendar-day-modal-meta">
+                    {dayModal.loading ? (
+                      <span className="calendar-day-count-pill">
+                        <BubbleWaveLoader inline label={dayModal.trades.length > 0 ? 'Updating...' : 'Loading...'} />
+                      </span>
+                    ) : (
+                      <span className="calendar-day-count-pill">
+                        {dayModal.trades.length} {dayModal.trades.length === 1 ? 'Trade' : 'Trades'}
+                      </span>
+                    )}
+                    {dayModal.trades.length > 0 && (
+                      <span className={`calendar-day-pnl-pill ${dayStatus}`}>
+                        Net P&amp;L {formatExactPnL(dayNetProfit)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="calendar-day-modal-close"
+                  onClick={closeDayModal}
+                  aria-label="Close trades list"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="calendar-day-modal-body">
+                {dayModal.loading && dayModal.trades.length === 0 ? (
+                  <BubbleWaveLoader label={`Loading trades for ${formatCalendarDateHeading(dayModal.dateKey)}...`} />
+                ) : dayModal.error ? (
+                  <div className="calendar-day-modal-state is-error">
+                    {dayModal.error}
+                  </div>
+                ) : dayModal.trades.length === 0 ? (
+                  <div className="calendar-day-modal-state">
+                    No trades recorded on {formatCalendarDateHeading(dayModal.dateKey)}.
+                  </div>
+                ) : (
+                  <>
+                    {/* Desktop / Tablet Table */}
+                    <div className="calendar-day-trades-table-wrap">
+                      <table className="calendar-day-trades-table">
+                        <thead>
+                          <tr>
+                            <th>Image</th>
+                            <th>ID</th>
+                            <th>Pair</th>
+                            <th>Buy / Sell</th>
+                            <th style={{ textAlign: 'right' }}>P&amp;L</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {dayModal.trades.map((trade, idx) => {
+                            const imgs = getTradeImages(trade);
+                            const hasImg = imgs.length > 0;
+                            const side = getTradeDisplaySide(trade);
+                            const normRes = normalizeTradeResult(trade);
+                            const completed = isCompletedTrade(trade);
+                            const pnlVal = getTradeProfitUSD(trade);
+                            const pnlClass = !completed
+                              ? 'pending'
+                              : (pnlVal > 0 || normRes === 'WIN')
+                                ? 'win'
+                                : (pnlVal < 0 || normRes === 'LOSS')
+                                  ? 'loss'
+                                  : 'be';
+
+                            return (
+                              <tr key={trade._id || trade.id || `${trade.tradeName}-${idx}`}>
+                                <td>
+                                  {hasImg ? (
+                                    <button
+                                      type="button"
+                                      className="calendar-trade-thumb-btn"
+                                      onClick={() => openFullImageLightbox(trade, imgs, 0)}
+                                      title="Click to open full image"
+                                    >
+                                      <img
+                                        src={imgs[0]}
+                                        alt={`${trade.instrument || 'Trade'} thumbnail`}
+                                        className="calendar-trade-thumb-img"
+                                      />
+                                      <span className="calendar-trade-thumb-hover">
+                                        <Maximize2 size={12} />
+                                      </span>
+                                      {imgs.length > 1 && (
+                                        <span className="calendar-trade-thumb-count">{imgs.length}</span>
+                                      )}
+                                    </button>
+                                  ) : (
+                                    <span className="calendar-trade-no-image" title="No image attached">
+                                      <ImageIcon size={13} />
+                                      <span>None</span>
+                                    </span>
+                                  )}
+                                </td>
+                                <td>
+                                  <div className="calendar-trade-id-cell">
+                                    <span className="calendar-trade-id-text">{trade.tradeName || '—'}</span>
+                                    {(trade.time || trade.isFromMT5) && (
+                                      <span className="calendar-trade-sub-text">
+                                        {trade.time || ''}
+                                        {trade.isFromMT5 && trade.mt5PositionId ? `${trade.time ? ' • ' : ''}MT5 #${trade.mt5PositionId}` : ''}
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td>
+                                  <span className="calendar-trade-pair-text">{trade.instrument || '—'}</span>
+                                </td>
+                                <td>
+                                  <span className={`calendar-trade-side-pill ${side === 'Sell' ? 'sell' : 'buy'}`}>
+                                    {side === 'Sell' ? '▼ Sell' : '▲ Buy'}
+                                  </span>
+                                </td>
+                                <td style={{ textAlign: 'right' }}>
+                                  <span className={`calendar-trade-pnl-text ${pnlClass}`}>
+                                    {completed ? formatExactPnL(pnlVal) : normRes}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Mobile Compact Cards */}
+                    <div className="calendar-day-mobile-list">
+                      {dayModal.trades.map((trade, idx) => {
+                        const imgs = getTradeImages(trade);
+                        const hasImg = imgs.length > 0;
+                        const side = getTradeDisplaySide(trade);
+                        const normRes = normalizeTradeResult(trade);
+                        const completed = isCompletedTrade(trade);
+                        const pnlVal = getTradeProfitUSD(trade);
+                        const pnlClass = !completed
+                          ? 'pending'
+                          : (pnlVal > 0 || normRes === 'WIN')
+                            ? 'win'
+                            : (pnlVal < 0 || normRes === 'LOSS')
+                              ? 'loss'
+                              : 'be';
+
+                        return (
+                          <div
+                            key={trade._id || trade.id || `m-${trade.tradeName}-${idx}`}
+                            className="calendar-day-mobile-card"
+                          >
+                            <div className="calendar-day-mobile-left">
+                              {hasImg ? (
+                                <button
+                                  type="button"
+                                  className="calendar-trade-thumb-btn"
+                                  onClick={() => openFullImageLightbox(trade, imgs, 0)}
+                                  title="Open full image"
+                                >
+                                  <img
+                                    src={imgs[0]}
+                                    alt={`${trade.instrument || 'Trade'} thumbnail`}
+                                    className="calendar-trade-thumb-img"
+                                  />
+                                  <span className="calendar-trade-thumb-hover">
+                                    <Maximize2 size={12} />
+                                  </span>
+                                  {imgs.length > 1 && (
+                                    <span className="calendar-trade-thumb-count">{imgs.length}</span>
+                                  )}
+                                </button>
+                              ) : (
+                                <span className="calendar-trade-no-image">
+                                  <ImageIcon size={13} />
+                                </span>
+                              )}
+                              <div className="calendar-day-mobile-info">
+                                <div className="calendar-day-mobile-top">
+                                  <span className="calendar-trade-pair-text">{trade.instrument || '—'}</span>
+                                  <span className={`calendar-trade-side-pill ${side === 'Sell' ? 'sell' : 'buy'}`}>
+                                    {side === 'Sell' ? '▼ Sell' : '▲ Buy'}
+                                  </span>
+                                </div>
+                                <span className="calendar-trade-id-text">{trade.tradeName || '—'}</span>
+                                {trade.time && (
+                                  <span className="calendar-trade-sub-text">{trade.time}</span>
+                                )}
+                              </div>
+                            </div>
+                            <span className={`calendar-trade-pnl-text ${pnlClass}`}>
+                              {completed ? formatExactPnL(pnlVal) : normRes}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Full Image Lightbox (Only renders when user opens an image) */}
+      {lightbox && (
+        <div
+          className="calendar-day-lightbox-backdrop"
+          onClick={() => {
+            setLightbox(null);
+            setLightboxZoom(1);
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Full trade screenshot"
+        >
+          <div
+            className="calendar-day-lightbox-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="calendar-day-lightbox-header">
+              <div className="calendar-day-lightbox-caption">
+                <span className="calendar-trade-pair-text">{lightbox.instrument || 'Chart'}</span>
+                <span className={`calendar-trade-side-pill ${lightbox.side === 'Sell' ? 'sell' : 'buy'}`}>
+                  {lightbox.side === 'Sell' ? '▼ Sell' : '▲ Buy'}
+                </span>
+                <span className="calendar-trade-id-text">{lightbox.tradeName}</span>
+                {lightbox.images.length > 1 && (
+                  <span className="calendar-day-count-pill">
+                    {lightbox.index + 1} / {lightbox.images.length}
+                  </span>
+                )}
+              </div>
+              <div className="calendar-day-lightbox-controls">
+                <button
+                  type="button"
+                  onClick={() => setLightboxZoom((z) => Math.max(0.75, Number((z - 0.25).toFixed(2))))}
+                  title="Zoom Out"
+                  aria-label="Zoom Out"
+                >
+                  <ZoomOut size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxZoom(1)}
+                  title="Reset Zoom"
+                  className="zoom-reset-btn"
+                >
+                  {Math.round(lightboxZoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))}
+                  title="Zoom In"
+                  aria-label="Zoom In"
+                >
+                  <ZoomIn size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="lightbox-close-btn"
+                  onClick={() => {
+                    setLightbox(null);
+                    setLightboxZoom(1);
+                  }}
+                  title="Close Image"
+                  aria-label="Close Image"
+                >
+                  <X size={17} />
+                </button>
+              </div>
+            </div>
+
+            <div className="calendar-day-lightbox-stage">
+              {lightboxLoading && (
+                <div className="calendar-day-lightbox-loader">
+                  <BubbleWaveLoader label="Loading full image..." />
+                </div>
+              )}
+
+              {lightbox.images.length > 1 && (
+                <button
+                  type="button"
+                  className="calendar-day-lightbox-nav prev"
+                  onClick={() => {
+                    setLightbox((prev) => prev ? { ...prev, index: (prev.index - 1 + prev.images.length) % prev.images.length } : null);
+                    setLightboxZoom(1);
+                    setLightboxLoading(true);
+                  }}
+                  aria-label="Previous image"
+                >
+                  <ChevronLeft size={20} />
+                </button>
+              )}
+
+              <img
+                ref={lightboxImgRef}
+                src={lightbox.images[lightbox.index]}
+                alt={`${lightbox.tradeName} full view`}
+                className="calendar-day-lightbox-img"
+                onLoad={() => setLightboxLoading(false)}
+                onError={() => setLightboxLoading(false)}
+                style={{
+                  opacity: lightboxLoading ? 0 : 1,
+                  transform: lightboxZoom !== 1 ? `scale(${lightboxZoom})` : undefined
+                }}
+              />
+
+              {lightbox.images.length > 1 && (
+                <button
+                  type="button"
+                  className="calendar-day-lightbox-nav next"
+                  onClick={() => {
+                    setLightbox((prev) => prev ? { ...prev, index: (prev.index + 1) % prev.images.length } : null);
+                    setLightboxZoom(1);
+                    setLightboxLoading(true);
+                  }}
+                  aria-label="Next image"
+                >
+                  <ChevronRight size={20} />
+                </button>
+              )}
+            </div>
+
+            {lightbox.images.length > 1 && (
+              <div className="calendar-day-lightbox-strip">
+                {lightbox.images.map((imgSrc, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    className={`calendar-day-lightbox-dot${idx === lightbox.index ? ' active' : ''}`}
+                    onClick={() => {
+                      if (idx !== lightbox.index) setLightboxLoading(true);
+                      setLightbox((prev) => prev ? { ...prev, index: idx } : null);
+                      setLightboxZoom(1);
+                    }}
+                  >
+                    <img src={imgSrc} alt={`Thumbnail ${idx + 1}`} />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

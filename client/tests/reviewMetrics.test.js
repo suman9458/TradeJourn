@@ -25,7 +25,9 @@ import {
   matchesStructuredTradeFilters,
   computeStructuredFilterCounts,
   computeCalendarRevealCount,
-  maskCalendarDaysForReveal
+  maskCalendarDaysForReveal,
+  formatCalendarDateHeading,
+  filterAndSortTradesForDate
 } from '../src/utils/tradeClassification.js';
 import { createSmoothPathD } from '../src/utils/smoothPath.js';
 import { computeCountUpValue } from '../src/utils/countUp.js';
@@ -467,5 +469,22 @@ describe('reviewMetrics quantitative formulas', () => {
     assert.equal(summarizeCalendarMonth(step1).winDays, 1);
     assert.equal(summarizeCalendarMonth(step1).lossDays, 0);
     assert.equal(summarizeCalendarMonth(step2).lossDays, 1);
+  });
+
+  it('formats calendar date heading accurately and filters/sorts clicked-day trades chronologically without duplicates', () => {
+    assert.equal(formatCalendarDateHeading('2026-12-28'), 'Mon, Dec 28, 2026');
+    assert.equal(formatCalendarDateHeading('2026-11-30'), 'Mon, Nov 30, 2026');
+
+    const dayTrades = filterAndSortTradesForDate([
+      { _id: 'b', tradeName: 'gold281220261630', date: '2026-12-28', time: '16:30', instrument: 'XAUUSD', direction: 'Sell', result: 'LOSS', takeProfit: -80 },
+      { _id: 'c', tradeName: 'eur271220260900', date: '2026-12-27', time: '09:00', instrument: 'EURUSD', direction: 'Buy', result: 'WIN', takeProfit: 120 },
+      { _id: 'a', tradeName: 'gold281220260915', date: '2026-12-28', time: '09:15', instrument: 'XAUUSD', direction: 'Buy', result: 'WIN', takeProfit: 200 },
+      { _id: 'a', tradeName: 'gold281220260915', date: '2026-12-28', time: '09:15', instrument: 'XAUUSD', direction: 'Buy', result: 'WIN', takeProfit: 200 }
+    ], '2026-12-28');
+
+    assert.equal(dayTrades.length, 2);
+    assert.equal(dayTrades[0]._id, 'a');
+    assert.equal(dayTrades[1]._id, 'b');
+    assert.deepEqual(filterAndSortTradesForDate([], '2026-12-28'), []);
   });
 });

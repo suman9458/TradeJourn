@@ -70,7 +70,8 @@ const getTrades = async (req, res, next) => {
       view,
       startDate,
       endDate,
-      todayDate
+      todayDate,
+      includeFacets
     } = req.query;
 
     const ownerId = toObjectId(req.user._id);
@@ -220,57 +221,60 @@ const getTrades = async (req, res, next) => {
       facetMatch.$and = searchAndConditions;
     }
 
-    const [trades, totalCount, facetRows, integrityEval] = await Promise.all([
+    const shouldIncludeFacets = includeFacets !== 'false';
+
+    const [trades, totalCount, facetRows] = await Promise.all([
       Trade.find(query).sort(sortOptions).skip(skip).limit(limitNum).lean(),
       Trade.countDocuments(query),
-      Trade.aggregate([
-        { $match: facetMatch },
-        {
-          $facet: {
-            all: [{ $count: 'n' }],
-            today: [{ $match: { date: todayStr } }, { $count: 'n' }],
-            thisWeek: [{ $match: { date: { $gte: calendarWeekStart, $lte: todayStr } } }, { $count: 'n' }],
-            thisMonth: [{ $match: { date: { $gte: calendarMonthStart, $lte: todayStr } } }, { $count: 'n' }],
-            thisYear: [{ $match: { date: { $gte: calendarYearStart, $lte: todayStr } } }, { $count: 'n' }],
-            win: [{ $match: { result: 'WIN' } }, { $count: 'n' }],
-            loss: [{ $match: { result: 'LOSS' } }, { $count: 'n' }],
-            be: [{ $match: { result: 'BE' } }, { $count: 'n' }],
-            pending: [{
-              $match: {
-                $or: [
-                  { result: { $in: ['PENDING', 'DRAFT', 'UNKNOWN', '', null] } },
-                  { result: { $exists: false } }
-                ]
+      shouldIncludeFacets
+        ? Trade.aggregate([
+            { $match: facetMatch },
+            {
+              $facet: {
+                all: [{ $count: 'n' }],
+                today: [{ $match: { date: todayStr } }, { $count: 'n' }],
+                thisWeek: [{ $match: { date: { $gte: calendarWeekStart, $lte: todayStr } } }, { $count: 'n' }],
+                thisMonth: [{ $match: { date: { $gte: calendarMonthStart, $lte: todayStr } } }, { $count: 'n' }],
+                thisYear: [{ $match: { date: { $gte: calendarYearStart, $lte: todayStr } } }, { $count: 'n' }],
+                win: [{ $match: { result: 'WIN' } }, { $count: 'n' }],
+                loss: [{ $match: { result: 'LOSS' } }, { $count: 'n' }],
+                be: [{ $match: { result: 'BE' } }, { $count: 'n' }],
+                pending: [{
+                  $match: {
+                    $or: [
+                      { result: { $in: ['PENDING', 'DRAFT', 'UNKNOWN', '', null] } },
+                      { result: { $exists: false } }
+                    ]
+                  }
+                }, { $count: 'n' }],
+                aPlus: [{ $match: { setupRating: 'A+' } }, { $count: 'n' }],
+                earlyExits: [{
+                  $match: {
+                    $or: [
+                      { reasonEarlyExit: { $nin: ['None', '', null] } },
+                      { mistakes: { $in: ['Early Exit', 'Moved SL', 'Cut Winner Early'] } }
+                    ]
+                  }
+                }, { $count: 'n' }],
+                emotional: [{
+                  $match: {
+                    $or: [
+                      { emotion: { $in: ['Fear', 'Greed', 'Impatient', 'Revenge', 'FOMO', 'Overconfident', 'Frustrated', 'Anxious', 'Hesitant', 'Bored'] } },
+                      { mistakes: { $in: ['FOMO', 'Revenge Trading', 'Emotional Execution', 'Greed'] } }
+                    ]
+                  }
+                }, { $count: 'n' }],
+                mistakes: [{ $match: { mistakes: { $elemMatch: { $nin: ['None', ''] } } } }, { $count: 'n' }],
+                london: [{ $match: { session: { $in: ['London', 'London + New York'] } } }, { $count: 'n' }],
+                newYork: [{ $match: { session: { $in: ['New York', 'London + New York'] } } }, { $count: 'n' }],
+                asian: [{ $match: { session: 'Asian' } }, { $count: 'n' }],
+                bySession: [{ $group: { _id: '$session', n: { $sum: 1 } } }],
+                bySetup: [{ $group: { _id: '$setupRating', n: { $sum: 1 } } }],
+                byEmotion: [{ $group: { _id: '$emotion', n: { $sum: 1 } } }]
               }
-            }, { $count: 'n' }],
-            aPlus: [{ $match: { setupRating: 'A+' } }, { $count: 'n' }],
-            earlyExits: [{
-              $match: {
-                $or: [
-                  { reasonEarlyExit: { $nin: ['None', '', null] } },
-                  { mistakes: { $in: ['Early Exit', 'Moved SL', 'Cut Winner Early'] } }
-                ]
-              }
-            }, { $count: 'n' }],
-            emotional: [{
-              $match: {
-                $or: [
-                  { emotion: { $in: ['Fear', 'Greed', 'Impatient', 'Revenge', 'FOMO', 'Overconfident', 'Frustrated', 'Anxious', 'Hesitant', 'Bored'] } },
-                  { mistakes: { $in: ['FOMO', 'Revenge Trading', 'Emotional Execution', 'Greed'] } }
-                ]
-              }
-            }, { $count: 'n' }],
-            mistakes: [{ $match: { mistakes: { $elemMatch: { $nin: ['None', ''] } } } }, { $count: 'n' }],
-            london: [{ $match: { session: { $in: ['London', 'London + New York'] } } }, { $count: 'n' }],
-            newYork: [{ $match: { session: { $in: ['New York', 'London + New York'] } } }, { $count: 'n' }],
-            asian: [{ $match: { session: 'Asian' } }, { $count: 'n' }],
-            bySession: [{ $group: { _id: '$session', n: { $sum: 1 } } }],
-            bySetup: [{ $group: { _id: '$setupRating', n: { $sum: 1 } } }],
-            byEmotion: [{ $group: { _id: '$emotion', n: { $sum: 1 } } }]
-          }
-        }
-      ]),
-      fetchEvaluatedTradesForUser(req.user._id, { userId: req.user._id }, { source: 'trades_list' })
+            }
+          ])
+        : Promise.resolve([])
     ]);
 
     const evaluatedPage = evaluateTradeCollectionIntegrity(trades);
@@ -354,10 +358,10 @@ const getTrades = async (req, res, next) => {
       totalCount,
       totalPages: Math.max(1, Math.ceil(totalCount / limitNum)),
       currentPage: pageNum,
-      filterCounts,
-      structuredCounts,
+      filterCounts: shouldIncludeFacets ? filterCounts : null,
+      structuredCounts: shouldIncludeFacets ? structuredCounts : null,
       dateBoundaries: { todayStr, calendarWeekStart, calendarMonthStart, calendarYearStart },
-      integritySummary: integrityEval.integritySummary,
+      integritySummary: evaluatedPage.integritySummary,
       trades
     });
   } catch (error) {

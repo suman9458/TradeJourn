@@ -13,6 +13,7 @@ const {
   normalizeTimeHHmm
 } = require('../utils/tradeClassification');
 const { AppError, errorHandler } = require('../middleware/errorHandler');
+const { isDemoAccount } = require('../middleware/auth');
 const { computeMt5LoginHash } = require('../utils/blindIndex');
 const { fetchEvaluatedTradesForUser } = require('../services/verifiedTradeService');
 const { recordTradeAuditEvent, reportTradeIntegrityFailure } = require('../services/auditService');
@@ -38,7 +39,30 @@ const sanitizeMt5Account = (acc) => {
   delete obj.apiKeyHash;
   delete obj.investorPassword;
   delete obj.loginHash;
+  delete obj.demoSessionKey;
   return obj;
+};
+
+const resolveMt5DemoScope = (req) => {
+  if (!isDemoAccount(req?.user)) {
+    return { isDemoUser: false, demoSessionKey: null, scopeFilter: {} };
+  }
+  const rawToken = typeof req.authToken === 'string' && req.authToken.trim()
+    ? req.authToken.trim()
+    : '';
+  const sessionBasis = req.tokenSessionId
+    || rawToken
+    || String(req.user?._id || 'demo');
+  const demoSessionKey = crypto
+    .createHash('sha256')
+    .update(`mt5_demo_scope:${sessionBasis}`)
+    .digest('hex');
+
+  return {
+    isDemoUser: true,
+    demoSessionKey,
+    scopeFilter: { demoSessionKey }
+  };
 };
 
 /**
@@ -58,6 +82,7 @@ const activeOpenPositionsCache = new Map();
 exports.connectDirectCloudAccount = async (req, res, next) => {
   try {
     const userId = req.user._id;
+    const { isDemoUser, demoSessionKey } = resolveMt5DemoScope(req);
     const { serverName, login, password, accountName, tradeMode, initialBalance, currency, leverage } = req.body;
 
     if (!serverName || !login || !password) {
@@ -75,8 +100,17 @@ exports.connectDirectCloudAccount = async (req, res, next) => {
       tradeMode,
       initialBalance,
       currency,
-      leverage
+      leverage,
+      demoSessionKey,
+      isDemoUser
     });
+
+    if (Array.isArray(result.positions)) {
+      activeOpenPositionsCache.set(result.account._id.toString(), {
+        updatedAt: new Date(),
+        positions: result.positions
+      });
+    }
 
     await MT5AuditLog.create({
       userId,
@@ -89,9 +123,12 @@ exports.connectDirectCloudAccount = async (req, res, next) => {
       ipAddress: req.ip
     });
 
+    const sanitizedAccount = sanitizeMt5Account(result.account);
+    sanitizedAccount.hasLiveBrokerData = true;
     res.status(200).json({
       success: true,
-      account: sanitizeMt5Account(result.account),
+      account: sanitizedAccount,
+      hasLiveBrokerData: true,
       message: result.message
     });
   } catch (err) {
@@ -244,11 +281,13 @@ exports.reconcileHistory = async (req, res, next) => {
 exports.getAccounts = async (req, res, next) => {
   try {
     const userId = req.user._id;
+    const { scopeFilter } = resolveMt5DemoScope(req);
     // Exclude pre-provisioned VPS bridge placeholders until the connector sends its first heartbeat
     const zeroLoginHash = computeMt5LoginHash(0);
     const accounts = await MT5Account.find({
       userId,
       isActive: true,
+      ...scopeFilter,
       $nor: [
         {
           connectionMethod: 'vps',
@@ -273,13 +312,33 @@ exports.getAccounts = async (req, res, next) => {
 
     const accountsWithLiveStatus = await Promise.all(accounts.map(async acc => {
       // Sync cloud account state if direct cloud connection
-      if (acc.connectionMethod === 'cloud' && acc.status === 'connected') {
-        try {
-          await syncCloudAccount(acc);
-        } catch (e) {}
+      let cloudSyncResult = null;
+      if (acc.connectionMethod === 'cloud') {
+        cloudSyncResult = await syncCloudAccount(acc, activeOpenPositionsCache);
       }
 
       const accObj = acc.toObject();
+      if (acc.connectionMethod === 'cloud') {
+        const hasLive = Boolean(cloudSyncResult?.hasLiveBrokerData && acc.status === 'connected');
+        accObj.hasLiveBrokerData = hasLive;
+        if (!hasLive) {
+          accObj.status = 'error';
+          accObj.syncError = cloudSyncResult?.error || acc.syncError || 'Live Cloud MT5 data unavailable.';
+          accObj.balance = null;
+          accObj.equity = null;
+          accObj.floatingProfit = null;
+          accObj.margin = null;
+          accObj.freeMargin = null;
+          accObj.marginLevel = null;
+          accObj.openPositionsCount = 0;
+          accObj.liveFloatingProfit = 0;
+          accObj.secondsSinceHeartbeat = null;
+          return sanitizeMt5Account(accObj);
+        }
+      } else {
+        accObj.hasLiveBrokerData = Boolean(acc.lastHeartbeat);
+      }
+
       if (acc.lastHeartbeat) {
         const diffSec = (now - new Date(acc.lastHeartbeat).getTime()) / 1000;
         if (diffSec > timeoutSec) {
@@ -296,7 +355,7 @@ exports.getAccounts = async (req, res, next) => {
         let livePositions = cached && Array.isArray(cached.positions) ? cached.positions : null;
         if ((!livePositions || livePositions.length === 0) && acc.connectionMethod === 'cloud') {
           try {
-            const cloudPos = getCloudOpenPositions(acc);
+            const cloudPos = getCloudOpenPositions(acc, activeOpenPositionsCache);
             if (Array.isArray(cloudPos) && cloudPos.length > 0) {
               livePositions = cloudPos;
             }
@@ -324,7 +383,7 @@ exports.getAccounts = async (req, res, next) => {
         accObj.liveFloatingProfit = 0;
       }
 
-      return accObj;
+      return sanitizeMt5Account(accObj);
     }));
 
     res.status(200).json({ success: true, accounts: accountsWithLiveStatus });
@@ -340,8 +399,9 @@ exports.getAccounts = async (req, res, next) => {
 exports.getOpenPositions = async (req, res, next) => {
   try {
     const userId = req.user._id;
+    const { scopeFilter } = resolveMt5DemoScope(req);
     assertValidObjectId(req.params.id, 'MT5 account');
-    const account = await MT5Account.findOne({ _id: req.params.id, userId });
+    const account = await MT5Account.findOne({ _id: req.params.id, userId, ...scopeFilter });
     if (!account) {
       return res.status(404).json({ success: false, message: 'Account not found' });
     }
@@ -350,13 +410,35 @@ exports.getOpenPositions = async (req, res, next) => {
     let positions = cached ? cached.positions : [];
     let updatedAt = cached ? cached.updatedAt : null;
 
-    if (positions.length === 0 && account.connectionMethod === 'cloud' && account.status === 'connected') {
-      positions = getCloudOpenPositions(account);
+    if (account.connectionMethod === 'cloud') {
+      const cloudSync = await syncCloudAccount(account, activeOpenPositionsCache);
+      if (!cloudSync?.hasLiveBrokerData) {
+        return res.status(200).json({
+          success: true,
+          hasLiveBrokerData: false,
+          syncError: cloudSync?.error || 'Live Cloud MT5 data unavailable.',
+          account: {
+            serverName: account.serverName,
+            login: account.login,
+            balance: null,
+            equity: null,
+            floatingProfit: null,
+            margin: null,
+            freeMargin: null,
+            status: 'error',
+            syncError: cloudSync?.error || 'Live Cloud MT5 data unavailable.'
+          },
+          updatedAt: null,
+          positions: []
+        });
+      }
+      positions = cloudSync.positions || getCloudOpenPositions(account, activeOpenPositionsCache);
       updatedAt = new Date();
     }
 
     res.status(200).json({
       success: true,
+      hasLiveBrokerData: true,
       account: {
         serverName: account.serverName,
         login: account.login,
@@ -653,10 +735,11 @@ exports.linkManualTrade = async (req, res, next) => {
 exports.disconnectAccount = async (req, res, next) => {
   try {
     const userId = req.user._id;
+    const { scopeFilter } = resolveMt5DemoScope(req);
     const { deleteData } = req.query;
     assertValidObjectId(req.params.id, 'MT5 account');
 
-    const account = await MT5Account.findOne({ _id: req.params.id, userId });
+    const account = await MT5Account.findOne({ _id: req.params.id, userId, ...scopeFilter });
     if (!account) {
       return res.status(404).json({ success: false, message: 'Account not found' });
     }
@@ -701,14 +784,15 @@ exports.disconnectAccount = async (req, res, next) => {
 exports.getConnectorConfig = async (req, res, next) => {
   try {
     const userId = req.user._id;
+    const { demoSessionKey, scopeFilter } = resolveMt5DemoScope(req);
     let account = null;
 
     if (req.params.id && mongoose.Types.ObjectId.isValid(req.params.id)) {
-      account = await MT5Account.findOne({ _id: req.params.id, userId }).select('+apiKeyHash');
+      account = await MT5Account.findOne({ _id: req.params.id, userId, ...scopeFilter }).select('+apiKeyHash');
     }
 
     if (!account) {
-      account = await MT5Account.findOne({ userId, connectionMethod: 'vps', isActive: true }).select('+apiKeyHash');
+      account = await MT5Account.findOne({ userId, connectionMethod: 'vps', isActive: true, ...scopeFilter }).select('+apiKeyHash');
     }
 
     if (!account) {
@@ -717,6 +801,7 @@ exports.getConnectorConfig = async (req, res, next) => {
       account = await MT5Account.findOne({
         userId,
         serverName: 'MT5 Terminal (Local)',
+        ...scopeFilter,
         $or: [
           { loginHash: zeroLoginHash },
           { $and: [{ $or: [{ loginHash: { $exists: false } }, { loginHash: null }] }, { login: 0 }] }
@@ -743,6 +828,7 @@ exports.getConnectorConfig = async (req, res, next) => {
           connectionMethod: 'vps',
           apiKeyId,
           apiKeyHash,
+          demoSessionKey: demoSessionKey || null,
           isActive: true
         });
       } catch (createErr) {
@@ -762,6 +848,16 @@ exports.getConnectorConfig = async (req, res, next) => {
     }
 
     let needsSave = false;
+    if (demoSessionKey && account.demoSessionKey !== demoSessionKey) {
+      // Rotate connector credentials when claiming a demo VPS slot from another session
+      account.demoSessionKey = demoSessionKey;
+      account.apiKeyId = 'mt5_key_' + crypto.randomBytes(8).toString('hex');
+      account.apiKeyHash = crypto.randomBytes(32).toString('hex');
+      account.status = 'standby';
+      account.lastHeartbeat = null;
+      account.isActive = true;
+      needsSave = true;
+    }
     if (!account.isActive) {
       account.isActive = true;
       account.status = 'standby';
@@ -815,10 +911,11 @@ exports.getConnectorConfig = async (req, res, next) => {
 exports.updateAccount = async (req, res, next) => {
   try {
     const userId = req.user._id;
+    const { scopeFilter } = resolveMt5DemoScope(req);
     const { balance, currency, leverage, serverName, accountName, tradeMode } = req.body;
     assertValidObjectId(req.params.id, 'MT5 account');
 
-    const account = await MT5Account.findOne({ _id: req.params.id, userId });
+    const account = await MT5Account.findOne({ _id: req.params.id, userId, ...scopeFilter });
     if (!account) {
       return res.status(404).json({ success: false, message: 'Account not found' });
     }

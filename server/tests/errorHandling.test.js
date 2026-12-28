@@ -18,6 +18,8 @@ const { protect } = require('../middleware/auth');
 const User = require('../models/User');
 const Trade = require('../models/Trade');
 const { createTrade, exportTradesCSV } = require('../controllers/tradeController');
+const { updateSettings, getMe } = require('../controllers/authController');
+const { askAiCoach } = require('../controllers/aiController');
 const { generateGeminiContent } = require('../services/ai/geminiClient');
 const { processAiCoachChat } = require('../services/ai/aiCoachService');
 const { sendOtp } = require('../services/otpService');
@@ -479,6 +481,97 @@ describe('TradeJourn Production Error Handling & Resilience Suite', () => {
         assert.ok(res.answer);
       } finally {
         globalThis.fetch = origFetch;
+      }
+    });
+
+    it('restricts AI model selection to admin and propagates admin-chosen model to all non-admin users', async () => {
+      const adminUser = await User.create({
+        name: 'Workspace Admin',
+        userId: '@admin_global_ai',
+        password: 'Password123!',
+        email: 'admin-global-ai@example.com',
+        role: 'admin',
+        settings: { aiModel: 'gemini-1.5-flash' }
+      });
+
+      // Non-admin attempts to change aiModel directly -> ignored; keeps Admin's model
+      const nonAdminUpdateReq = {
+        user: { id: testUser._id.toString() },
+        body: { settings: { currency: 'EUR', aiModel: 'gpt-4o' } }
+      };
+      const nonAdminUpdateRes = createMockRes();
+      await updateSettings(nonAdminUpdateReq, nonAdminUpdateRes, (err) => {
+        if (err) throw err;
+      });
+      assert.equal(nonAdminUpdateRes.statusCode, 200);
+      assert.equal(nonAdminUpdateRes.body.user.settings.currency, 'EUR');
+      assert.equal(nonAdminUpdateRes.body.user.settings.aiModel, 'gemini-1.5-flash');
+
+      // Admin updates aiModel -> propagates globally to all existing & read users
+      const adminUpdateReq = {
+        user: { id: adminUser._id.toString() },
+        body: { settings: { aiModel: 'gemini-1.5-pro' } }
+      };
+      const adminUpdateRes = createMockRes();
+      await updateSettings(adminUpdateReq, adminUpdateRes, (err) => {
+        if (err) throw err;
+      });
+      assert.equal(adminUpdateRes.statusCode, 200);
+      assert.equal(adminUpdateRes.body.user.settings.aiModel, 'gemini-1.5-pro');
+
+      const refreshedUserRes = createMockRes();
+      await getMe({ user: { id: testUser._id.toString() } }, refreshedUserRes, (err) => {
+        if (err) throw err;
+      });
+      assert.equal(refreshedUserRes.statusCode, 200);
+      assert.equal(refreshedUserRes.body.user.settings.aiModel, 'gemini-1.5-pro');
+
+      const origFetch = globalThis.fetch;
+      const prevEnvKey = process.env.GEMINI_API_KEY;
+      const requestedUrls = [];
+      process.env.GEMINI_API_KEY = ['AIza', 'MockServerKeyForGlobalModelTest'].join('');
+      globalThis.fetch = async (url) => {
+        requestedUrls.push(String(url));
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [{ content: { parts: [{ text: 'Verified test answer.' }] } }]
+          })
+        };
+      };
+
+      try {
+        // Non-admin chat uses Admin-selected gemini-1.5-pro even if client payload tries gemini-2.0-flash
+        const userChatRes = createMockRes();
+        await askAiCoach(
+          {
+            user: { _id: testUser._id, role: 'user', settings: { aiModel: 'gemini-2.0-flash' } },
+            body: { question: 'Analyze my win rate and profit factor', userModel: 'gemini-2.0-flash' }
+          },
+          userChatRes,
+          (err) => {
+            if (err) throw err;
+          }
+        );
+        assert.match(requestedUrls[0], /\/models\/gemini-1\.5-pro:generateContent/);
+
+        const adminChatRes = createMockRes();
+        await askAiCoach(
+          {
+            user: { _id: adminUser._id, role: 'admin', settings: { aiModel: 'gemini-1.5-pro' } },
+            body: { question: 'Analyze my win rate and profit factor', userModel: 'gemini-1.5-flash' }
+          },
+          adminChatRes,
+          (err) => {
+            if (err) throw err;
+          }
+        );
+        assert.match(requestedUrls[1], /\/models\/gemini-1\.5-flash:generateContent/);
+      } finally {
+        globalThis.fetch = origFetch;
+        if (prevEnvKey === undefined) delete process.env.GEMINI_API_KEY;
+        else process.env.GEMINI_API_KEY = prevEnvKey;
       }
     });
   });

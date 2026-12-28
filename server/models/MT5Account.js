@@ -108,10 +108,23 @@ const mt5AccountSchema = new mongoose.Schema(
       type: String,
       default: ''
     },
+    metaApiRegion: {
+      type: String,
+      default: ''
+    },
+    syncError: {
+      type: String,
+      default: ''
+    },
     investorPassword: {
       type: String,
       select: false,
       default: ''
+    },
+    demoSessionKey: {
+      type: String,
+      default: null,
+      index: true
     },
     isActive: {
       type: Boolean,
@@ -134,6 +147,7 @@ mt5AccountSchema.set('toJSON', {
     delete ret.apiKeyHash;
     delete ret.investorPassword;
     delete ret.loginHash;
+    delete ret.demoSessionKey;
     return ret;
   }
 });

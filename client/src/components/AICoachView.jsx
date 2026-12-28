@@ -143,7 +143,7 @@ export const AICoachView = ({ trades = [] }) => {
       } else {
         localStorage.removeItem(convStorageKey);
       }
-    } catch {}
+    } catch { }
   }, [conversationId, convStorageKey]);
 
   const [question, setQuestion] = useState('');
@@ -223,7 +223,7 @@ export const AICoachView = ({ trades = [] }) => {
     if (conversationId) {
       try {
         await api.deleteAiConversation(conversationId);
-      } catch {}
+      } catch { }
     }
     setConversationId(null);
     setChatHistory([]);
@@ -232,7 +232,7 @@ export const AICoachView = ({ trades = [] }) => {
     try {
       localStorage.removeItem(userStorageKey);
       localStorage.removeItem(convStorageKey);
-    } catch {}
+    } catch { }
   };
 
   const handleClearChat = async () => {
@@ -241,7 +241,7 @@ export const AICoachView = ({ trades = [] }) => {
       if (conversationId) {
         try {
           await api.deleteAiConversation(conversationId);
-        } catch {}
+        } catch { }
       }
       setConversationId(null);
       setChatHistory([]);
@@ -250,7 +250,7 @@ export const AICoachView = ({ trades = [] }) => {
       try {
         localStorage.removeItem(userStorageKey);
         localStorage.removeItem(convStorageKey);
-      } catch {}
+      } catch { }
     }
   };
 
@@ -274,14 +274,18 @@ export const AICoachView = ({ trades = [] }) => {
     const activeModel = (!isAdmin && model.startsWith('gpt')) ? 'gemini-2.0-flash' : model;
 
     try {
-      const res = await api.askAiCoach({
+      const payload = {
         question: userQ,
         messages: chatHistory.slice(-8),
         image: imagePayload,
-        userProvider: activeProvider,
-        userModel: activeModel,
         conversationId: conversationId || undefined
-      });
+      };
+      if (isAdmin) {
+        payload.userProvider = activeProvider;
+        payload.userModel = activeModel;
+      }
+
+      const res = await api.askAiCoach(payload);
 
       if (res.conversationId) {
         setConversationId(res.conversationId);
@@ -306,8 +310,8 @@ export const AICoachView = ({ trades = [] }) => {
       const friendlyMsg = err?.status === 429
         ? err.message
         : (err?.code === 'NETWORK_ERROR'
-            ? 'Unable to connect. Please check your internet connection.'
-            : 'AI Coach is temporarily unavailable.');
+          ? 'Unable to connect. Please check your internet connection.'
+          : 'AI Coach is temporarily unavailable.');
       showToast(friendlyMsg, 'error', { dedupeKey: 'ai-coach-error' });
       setChatHistory(prev => [
         ...prev,
@@ -351,12 +355,13 @@ export const AICoachView = ({ trades = [] }) => {
   };
 
   const saveSettings = async () => {
+    if (!isAdmin) return;
     try {
       const nextSettings = {
         aiProvider: provider,
         aiModel: model
       };
-      if (isAdmin && geminiKey.trim()) {
+      if (geminiKey.trim()) {
         nextSettings.geminiApiKey = geminiKey.trim();
       }
       await updateUserSettings({ settings: nextSettings });
@@ -479,37 +484,44 @@ export const AICoachView = ({ trades = [] }) => {
             {/* Popover Settings Dropdown Menu */}
             {showMenu && (
               <div className="ai-coach-popover-menu">
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <span style={{ fontSize: '0.74rem', color: '#94a3b8', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    AI Reasoning Model
-                  </span>
-                  <select
-                    value={model}
-                    onChange={async (e) => {
-                      const newModel = e.target.value;
-                      setModel(newModel);
-                      try {
-                        await updateUserSettings({ aiModel: newModel });
-                      } catch {}
-                    }}
-                    style={{
-                      background: '#1f2937',
-                      color: '#ffffff',
-                      border: '1px solid rgba(255,255,255,0.12)',
-                      borderRadius: '8px',
-                      padding: '8px 10px',
-                      fontSize: '0.82rem',
-                      outline: 'none',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    <option value="gemini-2.0-flash">⚡ Gemini 2.0 Flash (Fast & Multimodal)</option>
-                    <option value="gemini-1.5-flash">🛡️ Gemini 1.5 Flash (Production Standard)</option>
-                    <option value="gemini-1.5-pro">🧠 Gemini 1.5 Pro (Deep Quantitative)</option>
-                  </select>
-                </div>
+                {isAdmin && (
+                  <>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <span style={{ fontSize: '0.74rem', color: '#94a3b8', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                        AI Reasoning Model
+                      </span>
+                      <select
+                        value={model}
+                        onChange={async (e) => {
+                          const newModel = e.target.value;
+                          setModel(newModel);
+                          try {
+                            await updateUserSettings({ settings: { aiModel: newModel } });
+                          } catch {}
+                        }}
+                        style={{
+                          background: '#1f2937',
+                          color: '#ffffff',
+                          border: '1px solid rgba(255,255,255,0.12)',
+                          borderRadius: '8px',
+                          padding: '8px 10px',
+                          fontSize: '0.82rem',
+                          outline: 'none',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <option value="gemini-2.0-flash">⚡ Gemini 2.0 Flash (Fast &amp; Multimodal)</option>
+                        <option value="gemini-1.5-flash">🛡️ Gemini 1.5 Flash (Production Standard)</option>
+                        <option value="gemini-1.5-pro">🧠 Gemini 1.5 Pro (Deep Quantitative)</option>
+                        <option value="gemini-3.8-flash">⚡ gemini-3.8-flash (Latest Fast &amp; Free)</option>
+                        <option value="gemini-3.8-pro">🧠 gemini-3.8-pro (Deep Institutional)</option>
+                        <option value="gemini-3.5-flash">⚡ gemini-3.5-flash (High Speed)</option>
+                      </select>
+                    </div>
 
-                <div style={{ height: '1px', background: 'rgba(255,255,255,0.08)', margin: '4px 0' }} />
+                    <div style={{ height: '1px', background: 'rgba(255,255,255,0.08)', margin: '4px 0' }} />
+                  </>
+                )}
 
                 <button
                   type="button"

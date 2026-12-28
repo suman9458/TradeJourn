@@ -126,7 +126,8 @@ const queryTradeSchema = z.object({
   view: z.string().trim().max(50).optional(),
   startDate: dateSchema.optional(),
   endDate: dateSchema.optional(),
-  todayDate: dateSchema.optional()
+  todayDate: dateSchema.optional(),
+  includeFacets: z.enum(['true', 'false']).optional()
 });
 
 module.exports = {

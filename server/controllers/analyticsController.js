@@ -491,7 +491,9 @@ const getBreakdowns = async (req, res, next) => {
                 bias: { $ifNull: ['$_id', 'Bullish'] },
                 count: 1,
                 winRate: { $multiply: [{ $divide: ['$wins', '$count'] }, 100] },
+                avgR: { $divide: ['$totalR', '$count'] },
                 totalR: 1,
+                avgPips: { $divide: ['$totalPips', '$count'] },
                 avgProfit: { $divide: ['$totalProfit', '$count'] },
                 totalProfit: 1
               }
@@ -505,6 +507,7 @@ const getBreakdowns = async (req, res, next) => {
                 count: { $sum: 1 },
                 wins: { $sum: { $cond: [{ $eq: ['$normResult', 'WIN'] }, 1, 0] } },
                 totalR: { $sum: '$effR' },
+                totalPips: { $sum: '$effPips' },
                 totalProfit: { $sum: '$effProfitUSD' }
               }
             },
@@ -515,6 +518,7 @@ const getBreakdowns = async (req, res, next) => {
                 winRate: { $multiply: [{ $divide: ['$wins', '$count'] }, 100] },
                 avgR: { $divide: ['$totalR', '$count'] },
                 totalR: 1,
+                avgPips: { $divide: ['$totalPips', '$count'] },
                 avgProfit: { $divide: ['$totalProfit', '$count'] },
                 totalProfit: 1
               }
@@ -530,6 +534,7 @@ const getBreakdowns = async (req, res, next) => {
                 count: { $sum: 1 },
                 wins: { $sum: { $cond: [{ $eq: ['$normResult', 'WIN'] }, 1, 0] } },
                 totalR: { $sum: '$effR' },
+                totalPips: { $sum: '$effPips' },
                 totalProfit: { $sum: '$effProfitUSD' }
               }
             },
@@ -540,6 +545,7 @@ const getBreakdowns = async (req, res, next) => {
                 winRate: { $multiply: [{ $divide: ['$wins', '$count'] }, 100] },
                 totalR: 1,
                 avgR: { $divide: ['$totalR', '$count'] },
+                avgPips: { $divide: ['$totalPips', '$count'] },
                 totalProfit: 1,
                 avgProfit: { $divide: ['$totalProfit', '$count'] }
               }
@@ -738,8 +744,8 @@ const getBreakdowns = async (req, res, next) => {
       winRate: w.count > 0 ? (w.wins / w.count) * 100 : 0,
       avgPips: w.count > 0 ? Math.round(w.totalPips / w.count) : 0,
       totalPips: Math.round(w.totalPips),
-      avgProfit: w.count > 0 ? Math.round(w.totalProfit / w.count) : 0,
-      totalProfit: Math.round(w.totalProfit)
+      avgProfit: w.count > 0 ? Number((w.totalProfit / w.count).toFixed(2)) : 0,
+      totalProfit: Number((w.totalProfit || 0).toFixed(2))
     }));
 
     const curMonthKey = refWindow.todayStr.slice(0, 7);
@@ -797,7 +803,6 @@ const getBreakdowns = async (req, res, next) => {
 // @access  Private
 const getCalendarStats = async (req, res, next) => {
   try {
-    const ownerId = toObjectId(req.user._id);
     const evaluated = await fetchEvaluatedTradesForUser(req.user._id, { userId: req.user._id }, { source: 'analytics_calendar' });
     const monthParam = /^\d{4}-\d{2}$/.test(req.query.month || '')
       ? req.query.month
@@ -812,39 +817,37 @@ const getCalendarStats = async (req, res, next) => {
     const startStr = startPad.toISOString().slice(0, 10);
     const endStr = endPad.toISOString().slice(0, 10);
 
-    const baseStages = buildNormalizedMatchAndProjectStages(ownerId, evaluated.excludedIds);
-    const rows = await Trade.aggregate([
-      ...baseStages,
-      {
-        $match: {
-          normResult: { $in: ['WIN', 'LOSS', 'BE'] },
-          date: { $gte: startStr, $lte: endStr }
-        }
-      },
-      {
-        $group: {
-          _id: '$date',
-          tradesCount: { $sum: 1 },
-          profitUSD: { $sum: '$effProfitUSD' },
-          pips: { $sum: '$effPips' },
-          wins: { $sum: { $cond: [{ $eq: ['$normResult', 'WIN'] }, 1, 0] } },
-          losses: { $sum: { $cond: [{ $eq: ['$normResult', 'LOSS'] }, 1, 0] } },
-          be: { $sum: { $cond: [{ $eq: ['$normResult', 'BE'] }, 1, 0] } }
-        }
-      }
-    ]);
-
     const days = {};
-    for (const r of rows) {
-      days[r._id] = {
-        date: r._id,
-        tradesCount: r.tradesCount,
-        profitUSD: Number((r.profitUSD || 0).toFixed(2)),
-        pips: Number((r.pips || 0).toFixed(1)),
-        wins: r.wins,
-        losses: r.losses,
-        be: r.be
-      };
+    for (const trade of evaluated.trustedTrades) {
+      const normRes = normalizeTradeResult(trade);
+      if (!isCompletedResult(normRes)) continue;
+      const dateStr = String(trade?.date || '').trim().slice(0, 10);
+      if (!dateStr || dateStr < startStr || dateStr > endStr) continue;
+
+      if (!days[dateStr]) {
+        days[dateStr] = {
+          date: dateStr,
+          tradesCount: 0,
+          profitUSD: 0,
+          pips: 0,
+          wins: 0,
+          losses: 0,
+          be: 0
+        };
+      }
+
+      const bucket = days[dateStr];
+      bucket.tradesCount += 1;
+      bucket.profitUSD += normRes === 'BE' ? 0 : getEffectiveProfitUSD(trade);
+      bucket.pips += getEffectivePips(trade);
+      if (normRes === 'WIN') bucket.wins += 1;
+      else if (normRes === 'LOSS') bucket.losses += 1;
+      else if (normRes === 'BE') bucket.be += 1;
+    }
+
+    for (const key of Object.keys(days)) {
+      days[key].profitUSD = Number(days[key].profitUSD.toFixed(2));
+      days[key].pips = Number(days[key].pips.toFixed(1));
     }
 
     res.json({
@@ -864,10 +867,7 @@ const getCalendarStats = async (req, res, next) => {
 const getEarlyExitAnalytics = async (req, res, next) => {
   try {
     const userId = req.user._id;
-    const evaluated = await fetchEvaluatedTradesForUser(userId, {
-      userId,
-      result: { $in: ['WIN', 'LOSS', 'BE'] }
-    }, { source: 'analytics_early_exits' });
+    const evaluated = await fetchEvaluatedTradesForUser(userId, { userId }, { source: 'analytics_early_exits' });
 
     const trustedCompleted = evaluated.trustedTrades.filter((t) => isCompletedResult(t));
     const totalTrades = trustedCompleted.length;

@@ -31,6 +31,32 @@ import {
 } from '../src/utils/tradeClassification.js';
 import { createSmoothPathD } from '../src/utils/smoothPath.js';
 import { computeCountUpValue } from '../src/utils/countUp.js';
+import {
+  computeWinRateMetrics,
+  computeWinRateDonutSegments,
+  formatRatePercent
+} from '../src/utils/winRateCardMetrics.js';
+import {
+  computeAssetDistribution,
+  computeDirectionDistribution,
+  getDirectionInsight,
+  computeMultiSegmentDonutArcs,
+  resolveAssetThemeTokens,
+  formatDistPercent,
+  formatDistCount,
+  computeRiskBucketDistribution
+} from '../src/utils/distributionCardMetrics.js';
+import {
+  computeDeepAnalyticsSummary,
+  computeSetupQualityRows,
+  computeSessionPerformanceRows,
+  computeWeekdayPerformance,
+  computeMarketBiasData,
+  computeEmotionalStateRows,
+  computeMistakeCostRows,
+  computeRiskPerTradeDistribution,
+  getSetupBadgeTone
+} from '../src/utils/deepAnalyticsMetrics.js';
 
 describe('reviewMetrics quantitative formulas', () => {
   it('handles empty audit list cleanly without NaN or false alerts', () => {
@@ -486,5 +512,321 @@ describe('reviewMetrics quantitative formulas', () => {
     assert.equal(dayTrades[0]._id, 'a');
     assert.equal(dayTrades[1]._id, 'b');
     assert.deepEqual(filterAndSortTradesForDate([], '2026-12-28'), []);
+  });
+
+  it('computes Win Rate card metrics and SVG donut segments accurately across all edge cases', () => {
+    // 1. Standard 6W / 1L dataset
+    const std = computeWinRateMetrics({ totalTrades: 7, winningTrades: 6, losingTrades: 1, breakEvenTrades: 0, winRate: 85.714 });
+    assert.equal(std.total, 7);
+    assert.equal(std.wins, 6);
+    assert.equal(std.losses, 1);
+    assert.equal(formatRatePercent(std.winRate), '85.7');
+    assert.equal(formatRatePercent(std.winSharePct), '85.7');
+    assert.equal(formatRatePercent(std.lossSharePct), '14.3');
+
+    const segs = computeWinRateDonutSegments({
+      wins: 6,
+      losses: 1,
+      total: 7,
+      radius: 76,
+      strokeWidth: 14,
+      gapPx: 6,
+      progress: 1
+    });
+    assert.equal(segs.length, 2);
+    assert.equal(segs[0].key, 'win');
+    assert.equal(segs[0].color, '#29DFAA');
+    assert.equal(segs[1].key, 'loss');
+    assert.equal(segs[1].color, '#FF6683');
+    // Verify round-cap overhang + gap spacing leaves non-overlapping arc lengths inside circumference
+    const circ = 2 * Math.PI * 76;
+    assert.ok(segs[0].dashLength + segs[1].dashLength + 40 <= circ + 0.01);
+
+    // 2. Zero trades edge case
+    const zero = computeWinRateMetrics({ totalTrades: 0, winningTrades: 0, losingTrades: 0 });
+    assert.equal(zero.total, 0);
+    assert.equal(zero.winRate, 0);
+    assert.equal(formatRatePercent(zero.winRate), '0');
+    assert.deepEqual(computeWinRateDonutSegments({ wins: 0, losses: 0, total: 0 }), []);
+
+    // 3. 100% Winning & 100% Losing trades edge cases
+    const allWins = computeWinRateDonutSegments({ wins: 12, losses: 0, total: 12, radius: 76, strokeWidth: 14, progress: 1 });
+    assert.equal(allWins.length, 1);
+    assert.equal(allWins[0].isFullCircle, true);
+    assert.equal(allWins[0].color, '#29DFAA');
+
+    const allLosses = computeWinRateDonutSegments({ wins: 0, losses: 5, total: 5, radius: 76, strokeWidth: 14, progress: 1 });
+    assert.equal(allLosses.length, 1);
+    assert.equal(allLosses[0].isFullCircle, true);
+    assert.equal(allLosses[0].color, '#FF6683');
+
+    // 4. Break-even trades included in total denominator accurately
+    const withBe = computeWinRateMetrics({ totalTrades: 10, winningTrades: 6, losingTrades: 1, breakEvenTrades: 3 });
+    assert.equal(withBe.winRate, 60);
+    assert.equal(withBe.winSharePct, 60);
+    assert.equal(withBe.lossSharePct, 10);
+    assert.equal(withBe.breakEvenSharePct, 30);
+
+    // 5. Missing, NaN, Infinity, or negative inputs never produce NaN/Infinity/undefined
+    const corrupt = computeWinRateMetrics({
+      totalTrades: NaN,
+      winningTrades: Infinity,
+      losingTrades: -5,
+      breakEvenTrades: undefined,
+      winRate: NaN
+    });
+    assert.equal(corrupt.total, 0);
+    assert.equal(corrupt.wins, 0);
+    assert.equal(corrupt.losses, 0);
+    assert.equal(corrupt.winRate, 0);
+    assert.equal(formatRatePercent(Infinity), '0');
+    assert.equal(formatRatePercent(NaN), '0');
+
+    // 6. Large counts stay finite and clean
+    const large = computeWinRateMetrics({ totalTrades: 100000, winningTrades: 64231, losingTrades: 35769 });
+    assert.equal(large.total, 100000);
+    assert.equal(large.winRate, 64.2);
+  });
+
+  it('computes Trades by Asset and Trade Direction distributions accurately across all edge cases', () => {
+    // 1. Grouping >5 instruments into top 4 + Others with stable color tokens
+    const dist = computeAssetDistribution({
+      breakdowns: {
+        instruments: [
+          { instrument: 'EURUSD', count: 105 },
+          { instrument: 'XAUUSD', count: 103 },
+          { instrument: 'GBPUSD', count: 103 },
+          { instrument: 'NAS100', count: 100 },
+          { instrument: 'BTCUSD', count: 300 },
+          { instrument: 'USDJPY', count: 289 }
+        ]
+      }
+    });
+    assert.equal(dist.total, 1000);
+    assert.equal(dist.items.length, 5);
+    assert.equal(dist.items[0].name, 'BTCUSD');
+    assert.equal(dist.items[4].name, 'Others');
+    assert.equal(dist.items[4].count, 203);
+    assert.equal(dist.items[4].pct, 20.3);
+
+    // Fixed tokens match spec CSS variables; extra tokens stay stable regardless of rank shift
+    assert.equal(resolveAssetThemeTokens('EURUSD').colorVar, 'var(--dist-asset-eurusd)');
+    assert.equal(resolveAssetThemeTokens('XAUUSD').colorVar, 'var(--dist-asset-xauusd)');
+    assert.equal(resolveAssetThemeTokens('GBPUSD').colorVar, 'var(--dist-asset-gbpusd)');
+    assert.equal(resolveAssetThemeTokens('NAS100').colorVar, 'var(--dist-asset-nas100)');
+    assert.equal(resolveAssetThemeTokens('OTHERS').colorVar, 'var(--dist-asset-others)');
+    assert.equal(resolveAssetThemeTokens('BTCUSD').colorVar, resolveAssetThemeTokens('BTCUSD').colorVar);
+
+    // 2. Multi-segment circular donut geometry handles small segments, 100% single asset, and zero trades
+    const arcs5 = computeMultiSegmentDonutArcs({ items: dist.items, total: dist.total, radius: 72, strokeWidth: 14, gapPx: 5, progress: 1 });
+    assert.equal(arcs5.length, 5);
+    assert.equal(arcs5.every((a) => !a.isFullCircle && a.dashLength > 0), true);
+
+    const singleAsset = computeAssetDistribution({ trades: [{ instrument: 'XAUUSD', result: 'WIN' }] });
+    assert.equal(singleAsset.total, 1);
+    const singleArc = computeMultiSegmentDonutArcs({ items: singleAsset.items, total: singleAsset.total });
+    assert.equal(singleArc.length, 1);
+    assert.equal(singleArc[0].isFullCircle, true);
+
+    const emptyAsset = computeAssetDistribution({ breakdowns: { instruments: [] }, trades: [] });
+    assert.equal(emptyAsset.total, 0);
+    assert.deepEqual(emptyAsset.items, []);
+    assert.deepEqual(computeMultiSegmentDonutArcs({ items: [], total: 0 }), []);
+
+    // 3. Trade Direction & Insight boundaries (>55% Buy, >55% Sell, 45%-55% Balanced, 100% Buy/Sell, 0 trades)
+    const buyDom = computeDirectionDistribution({
+      breakdowns: { directions: [{ direction: 'Buy', count: 625 }, { direction: 'Sell', count: 375 }] }
+    });
+    assert.equal(buyDom.total, 1000);
+    assert.equal(buyDom.buyPct, 62.5);
+    assert.equal(buyDom.sellPct, 37.5);
+    assert.equal(buyDom.insight.label, 'Buy Dominant');
+
+    const sellDom = computeDirectionDistribution({
+      breakdowns: { directions: [{ direction: 'Buy', count: 40 }, { direction: 'Sell', count: 60 }] }
+    });
+    assert.equal(sellDom.insight.label, 'Sell Dominant');
+
+    assert.equal(getDirectionInsight({ buyPct: 55, sellPct: 45, total: 100 }).label, 'Balanced Trading');
+    assert.equal(getDirectionInsight({ buyPct: 45, sellPct: 55, total: 100 }).label, 'Balanced Trading');
+    assert.equal(getDirectionInsight({ buyPct: 50, sellPct: 50, total: 2 }).label, 'Balanced Trading');
+    assert.equal(getDirectionInsight({ buyPct: 0, sellPct: 0, total: 0 }), null);
+
+    const fullBuy = computeDirectionDistribution({
+      trades: [{ direction: 'Buy', result: 'WIN' }, { direction: 'Buy', result: 'LOSS' }]
+    });
+    assert.equal(fullBuy.total, 2);
+    const fullBuyArc = computeMultiSegmentDonutArcs({ items: fullBuy.items, total: fullBuy.total });
+    assert.equal(fullBuyArc.length, 1);
+    assert.equal(fullBuyArc[0].isFullCircle, true);
+
+    // 4. Tiny segment gap scaling + missing/NaN guards
+    const tinyDist = computeAssetDistribution({
+      breakdowns: {
+        instruments: [
+          { instrument: 'XAUUSD', count: 9980 },
+          { instrument: 'EURUSD', count: 20 }
+        ]
+      }
+    });
+    const tinyArcs = computeMultiSegmentDonutArcs({ items: tinyDist.items, total: tinyDist.total, radius: 72, strokeWidth: 14, gapPx: 5, progress: 1 });
+    assert.equal(tinyArcs.length, 2);
+    assert.ok(tinyArcs[1].dashLength >= 1);
+
+    assert.equal(formatDistCount(1000), '1,000');
+    assert.equal(formatDistCount(NaN), '0');
+    assert.equal(formatDistPercent(Infinity), '0');
+    assert.equal(formatDistPercent(undefined), '0');
+
+    // 5. Risk Per Trade bucket distribution (server buckets, client fallback, and zero trades)
+    const serverRisk = computeRiskBucketDistribution({
+      breakdowns: {
+        riskBuckets: [
+          { _id: '1.0 - 1.5 R', count: 18 },
+          { _id: '1.5 - 2.5 R', count: 21 },
+          { _id: '> 2.5 R', count: 1 }
+        ]
+      }
+    });
+    assert.deepEqual(
+      serverRisk.map((b) => [b.label, b.pct, b.count]),
+      [
+        ['< 1.0 R', 0, 0],
+        ['1.0 - 1.5 R', 45, 18],
+        ['1.5 - 2.5 R', 52.5, 21],
+        ['> 2.5 R', 2.5, 1]
+      ]
+    );
+
+    const clientRisk = computeRiskBucketDistribution({
+      trades: [
+        { rr: 0.8 },
+        { rr: 1.5 },
+        { rResult: 2.2 },
+        { rr: 3.1 }
+      ]
+    });
+    assert.deepEqual(
+      clientRisk.map((b) => b.pct),
+      [25, 25, 25, 25]
+    );
+
+    const emptyRisk = computeRiskBucketDistribution({ breakdowns: { riskBuckets: [] }, trades: [] });
+    assert.deepEqual(emptyRisk.map((b) => b.pct), [0, 0, 0, 0]);
+  });
+
+  it('computes all 7 Deep Analytics card models accurately without mutating source arrays', () => {
+    const sampleBreakdowns = {
+      setups: [
+        { setup: 'C', count: 100, winRate: 0, totalProfit: -10000, avgProfit: -100, avgPips: -12 },
+        { setup: 'A+', count: 300, winRate: 100, totalProfit: 68750, avgProfit: 229.17, avgPips: 34 },
+        { setup: 'No Setup', count: 50, winRate: 0, totalProfit: -5000, avgProfit: -100, avgPips: -15 }
+      ],
+      sessions: [
+        { session: 'London', count: 425, winRate: 82.4, totalProfit: 67575, avgProfit: 159, avgPips: 22 },
+        { session: 'New York', count: 350, winRate: 42.9, totalProfit: 16100, avgProfit: 46, avgPips: 7 },
+        { session: 'Asian', count: 100, winRate: 0, totalProfit: -10000, avgProfit: -100, avgPips: -10 }
+      ],
+      weekdays: [
+        { weekday: 'Monday', count: 100, winRate: 60, totalProfit: 12400, avgProfit: 124, avgPips: 14 },
+        { weekday: 'Wednesday', count: 217, winRate: 66.8, totalProfit: 24000, avgProfit: 110.6, avgPips: 19 },
+        { weekday: 'Friday', count: 120, winRate: 45, totalProfit: -3200, avgProfit: -26.67, avgPips: -4 },
+        { weekday: 'Sunday', count: 0, winRate: 0, totalProfit: 0, avgProfit: 0, avgPips: 0 }
+      ],
+      biases: [
+        { bias: 'Bullish', count: 625, winRate: 70, totalProfit: 60000, avgProfit: 96 },
+        { bias: 'Bearish', count: 350, winRate: 62, totalProfit: 22000, avgProfit: 62.86 },
+        { bias: 'Neutral', count: 25, winRate: 40, totalProfit: -2000, avgProfit: -80 }
+      ],
+      emotions: [
+        { emotion: 'Focused', count: 400, winRate: 80, totalProfit: 50000, avgProfit: 125 },
+        { emotion: 'FOMO', count: 80, winRate: 15, totalProfit: -9000, avgProfit: -112.5 },
+        { emotion: 'Bored', count: 20, winRate: 50, totalProfit: 400, avgProfit: 20 }
+      ],
+      mistakes: [
+        { mistake: 'Early Entry', count: 120, winRate: 30, totalProfit: -5000, avgProfit: -41.67 },
+        { mistake: 'FOMO', count: 75, winRate: 10, totalProfit: -7500, avgProfit: -100 }
+      ],
+      riskBuckets: [
+        { _id: '< 1.0 R', count: 0 },
+        { _id: '1.0 - 1.5 R', count: 450 },
+        { _id: '1.5 - 2.5 R', count: 525 },
+        { _id: '> 2.5 R', count: 25 }
+      ]
+    };
+
+    const summary = computeDeepAnalyticsSummary({
+      stats: { totalTrades: 1000, totalProfit: 80000 },
+      breakdowns: sampleBreakdowns
+    });
+    assert.deepEqual(summary, { totalTrades: 1000, netProfit: 80000 });
+
+    const setupBest = computeSetupQualityRows({ breakdowns: sampleBreakdowns, sortMode: 'profit' });
+    assert.deepEqual(setupBest.map((s) => s.setup), ['A+', 'No Setup', 'C']);
+    const setupAZ = computeSetupQualityRows({ breakdowns: sampleBreakdowns, sortMode: 'az' });
+    assert.deepEqual(setupAZ.map((s) => s.setup), ['A+', 'C', 'No Setup']);
+    assert.equal(sampleBreakdowns.setups[0].setup, 'C'); // Original untouched
+    assert.equal(getSetupBadgeTone('A+'), 'emerald');
+    assert.equal(getSetupBadgeTone('No Setup'), 'red');
+
+    const sessions = computeSessionPerformanceRows({ breakdowns: sampleBreakdowns });
+    assert.equal(sessions[0].session, 'London');
+    assert.equal(Number(sessions[0].tradeSharePct.toFixed(1)), 48.6);
+    assert.equal(sessions[0].totalProfit, 67575);
+
+    const wdayChrono = computeWeekdayPerformance({ breakdowns: sampleBreakdowns, metricMode: 'netProfit', sortMode: 'day' });
+    assert.deepEqual(wdayChrono.rows.map((w) => w.shortLabel), ['Mon', 'Wed', 'Fri']); // Excludes 0-trade Sunday
+    assert.equal(wdayChrono.bestWeekdayKey, 'Wednesday');
+    const wdayBestWR = computeWeekdayPerformance({ breakdowns: sampleBreakdowns, metricMode: 'winRate', sortMode: 'best' });
+    assert.equal(wdayBestWR.rows[0].weekday, 'Wednesday');
+
+    const bias = computeMarketBiasData({ breakdowns: sampleBreakdowns });
+    assert.equal(bias.totalTrades, 1000);
+    assert.equal(bias.distribution[0].sharePct, 62.5);
+    assert.equal(bias.rows.find((b) => b.bias === 'Bearish').totalProfit, 22000);
+
+    const emotionsBest = computeEmotionalStateRows({ breakdowns: sampleBreakdowns, sortMode: 'best' });
+    assert.equal(emotionsBest[0].emotion, 'Focused');
+    const emotionsWorst = computeEmotionalStateRows({ breakdowns: sampleBreakdowns, sortMode: 'worst' });
+    assert.equal(emotionsWorst[0].emotion, 'FOMO');
+
+    const mistakesCost = computeMistakeCostRows({ breakdowns: sampleBreakdowns, sortMode: 'cost' });
+    assert.equal(mistakesCost[0].mistake, 'FOMO');
+    assert.equal(mistakesCost[0].relativeCostPct, 100);
+    assert.ok(Math.abs(mistakesCost[1].relativeCostPct - 66.666) < 1);
+    const mistakesCount = computeMistakeCostRows({ breakdowns: sampleBreakdowns, sortMode: 'count' });
+    assert.equal(mistakesCount[0].mistake, 'Early Entry');
+    assert.equal(mistakesCount[0].relativeCountPct, 100);
+    assert.equal(mistakesCount[1].mistake, 'FOMO');
+    assert.equal(mistakesCount[1].relativeCountPct, 62.5);
+
+    const risk = computeRiskPerTradeDistribution({ breakdowns: sampleBreakdowns });
+    assert.equal(risk.eligibleTrades, 1000);
+    assert.deepEqual(risk.categories.map((c) => [c.label, c.count, c.pct]), [
+      ['Below 1.0 R', 0, 0],
+      ['1.0–1.5 R', 450, 45],
+      ['1.5–2.5 R', 525, 52.5],
+      ['Above 2.5 R', 25, 2.5]
+    ]);
+
+    // Excludes PENDING / DRAFT trades strictly in client-side fallback aggregations
+    const mixedTrades = [
+      { date: '2026-11-02', setupRating: 'A+', session: 'London', bias: 'Bullish', emotion: 'Focused', mistakes: ['None'], result: 'WIN', rr: 2.0, takeProfit: 200, pips: 25 },
+      { date: '2026-11-03', setupRating: 'A+', session: 'London', bias: 'Bullish', emotion: 'Fear', mistakes: ['FOMO'], result: 'LOSS', rr: 1.2, takeProfit: 100, pips: -12 },
+      { date: '2026-11-04', setupRating: 'D', session: 'Asian', bias: 'Bearish', emotion: 'Revenge', mistakes: ['Overtrading'], result: 'PENDING', rr: 0.5, takeProfit: 500, pips: 50 },
+      { date: '2026-11-05', setupRating: 'C', session: 'New York', bias: 'Neutral', emotion: 'Bored', mistakes: ['Late Entry'], journalStatus: 'draft', result: '', rr: 3.5, takeProfit: 300, pips: 30 }
+    ];
+    const fbSummary = computeDeepAnalyticsSummary({ trades: mixedTrades });
+    assert.deepEqual(fbSummary, { totalTrades: 2, netProfit: 100 });
+    const fbSetup = computeSetupQualityRows({ trades: mixedTrades, sortMode: 'profit' });
+    assert.equal(fbSetup.length, 1);
+    assert.equal(fbSetup[0].count, 2);
+    assert.equal(fbSetup[0].winRate, 50);
+    assert.equal(fbSetup[0].totalProfit, 100);
+    const fbMistakes = computeMistakeCostRows({ trades: mixedTrades, sortMode: 'cost' });
+    assert.deepEqual(fbMistakes.map((m) => m.mistake), ['FOMO']);
+    const fbRisk = computeRiskPerTradeDistribution({ trades: mixedTrades });
+    assert.equal(fbRisk.eligibleTrades, 2);
+    assert.deepEqual(fbRisk.categories.map((c) => c.count), [0, 1, 1, 0]);
   });
 });

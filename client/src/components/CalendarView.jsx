@@ -178,7 +178,7 @@ export const CalendarView = ({
 
     try {
       const res = await api.getTrades(
-        { startDate: dateKey, endDate: dateKey, limit: 500, sortBy: 'date', order: 'asc' },
+        { startDate: dateKey, endDate: dateKey, limit: 500, sortBy: 'date', order: 'asc', includeFacets: 'false' },
         { signal: controller.signal }
       );
       if (controller.signal.aborted) return;
@@ -186,7 +186,7 @@ export const CalendarView = ({
       let loadedTrades = Array.isArray(res?.trades) ? res.trades : fallbackTrades;
       if (Number(res?.totalPages || 1) > 1 && typeof api.getAllTradesForExport === 'function') {
         const fullList = await api.getAllTradesForExport(
-          { startDate: dateKey, endDate: dateKey, sortBy: 'date', order: 'asc' },
+          { startDate: dateKey, endDate: dateKey, sortBy: 'date', order: 'asc', includeFacets: 'false' },
           { signal: controller.signal }
         );
         if (controller.signal.aborted) return;

@@ -131,7 +131,7 @@ const AppShell = () => {
   const isWorkspacePath = pathname === '/dashboard' || (pathname === '/' && Boolean(token));
 
   if (loading && (isWorkspacePath || isAuthPath)) {
-    return <WorkspaceFallback label="CONNECTING TO INSTITUTIONAL LEDGER..." />;
+    return <WorkspaceFallback label="Connecting TradeJourn.." />;
   }
 
   // Authenticated Workspace on / or /dashboard (preserves complete existing experience)

@@ -324,27 +324,108 @@ describe('Security: Strict User Ownership Isolation', () => {
 // 6. CLOUD MT5 DIRECT WEB LOGIN (NO DOWNLOAD / NO VPS)
 // ----------------------------------------------------------------------------
 describe('Cloud MT5 API: Direct Web Login (No Download)', () => {
-  test('Connects direct cloud account and seeds initial audit deals', async () => {
+  test('Rejects cleanly without fabricating balance when MetaApi token/subscription is missing, and syncs live data when active', async () => {
     const { connectCloudAccount, getCloudOpenPositions } = require('../services/metaApiService');
-    const cloudRes = await connectCloudAccount(testUserA._id, {
-      serverName: 'ICMarketsSC-Demo',
-      login: 98765432,
-      password: 'investor_read_only_pw',
-      accountName: 'Cloud Demo Account',
-      tradeMode: 'demo'
-    });
+    const prevToken = process.env.META_API_TOKEN;
+    const origFetch = global.fetch;
 
-    assert.strictEqual(cloudRes.account.connectionMethod, 'cloud');
-    assert.strictEqual(cloudRes.account.status, 'connected');
-    assert.strictEqual(cloudRes.account.serverName, 'ICMarketsSC-Demo');
-    assert.strictEqual(cloudRes.account.login, 98765432);
+    try {
+      // 1. Missing META_API_TOKEN must reject and NEVER save a fake $1,000 account
+      delete process.env.META_API_TOKEN;
+      await assert.rejects(
+        () => connectCloudAccount(testUserA._id, {
+          serverName: 'Exness-MT5Trial6',
+          login: 414685529,
+          password: 'investor_read_only_pw',
+          tradeMode: 'demo'
+        }),
+        (err) => err.code === 'METAAPI_NOT_CONFIGURED' && /META_API_TOKEN|Desktop \/ VPS Connector/i.test(err.message)
+      );
+      const savedMissing = await MT5Account.findOne({ userId: testUserA._id, serverName: 'Exness-MT5Trial6' });
+      assert.strictEqual(savedMissing, null);
 
-    // Verify deals were seeded into MT5Deal collection
-    const deals = await MT5Deal.find({ accountId: cloudRes.account._id });
-    assert.ok(deals.length > 0, 'Cloud account should have seeded deals');
+      // 2. MetaApi UNDEPLOYED / subscription failure must reject honestly without saving fake data
+      process.env.META_API_TOKEN = 'test_meta_token_unit';
+      global.fetch = async (url) => {
+        const s = String(url);
+        if (s.includes('/users/current/accounts') && !s.includes('/meta_1')) {
+          return new Response(JSON.stringify([{ id: 'meta_1', login: '414685529', state: 'UNDEPLOYED', connectionStatus: 'DISCONNECTED', region: 'new-york' }]), { status: 200 });
+        }
+        if (s.endsWith('/deploy')) {
+          return new Response(JSON.stringify({ message: 'Subscription quota exceeded: billing required' }), { status: 402 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      };
+      await assert.rejects(
+        () => connectCloudAccount(testUserA._id, {
+          serverName: 'Exness-MT5Trial6',
+          login: 414685529,
+          password: 'investor_read_only_pw',
+          tradeMode: 'demo'
+        }),
+        (err) => err.code === 'METAAPI_SUBSCRIPTION_REQUIRED' && /subscription/i.test(err.message)
+      );
+      assert.strictEqual(await MT5Account.findOne({ userId: testUserA._id, serverName: 'Exness-MT5Trial6' }), null);
 
-    const positions = getCloudOpenPositions(cloudRes.account);
-    assert.ok(positions.length > 0, 'Cloud account should stream active open positions');
+      // 3. Deployed & Connected MetaApi account streams real balance, equity, and open positions
+      global.fetch = async (url, opts) => {
+        const s = String(url);
+        if (s.includes('/users/current/accounts') && (!opts?.method || opts.method === 'GET') && !s.includes('/meta_live_987')) {
+          return new Response(JSON.stringify([]), { status: 200 });
+        }
+        if (s.endsWith('/users/current/accounts') && opts?.method === 'POST') {
+          return new Response(JSON.stringify({ id: 'meta_live_987', region: 'new-york' }), { status: 201 });
+        }
+        if (s.endsWith('/deploy')) {
+          return new Response(null, { status: 204 });
+        }
+        if (s.endsWith('/users/current/accounts/meta_live_987')) {
+          return new Response(JSON.stringify({ id: 'meta_live_987', state: 'DEPLOYED', connectionStatus: 'CONNECTED', region: 'new-york' }), { status: 200 });
+        }
+        if (s.includes('/account-information')) {
+          return new Response(JSON.stringify({
+            balance: 8245.50,
+            equity: 8415.50,
+            margin: 120,
+            freeMargin: 8295.50,
+            marginLevel: 7012.9,
+            currency: 'USD',
+            leverage: 500
+          }), { status: 200 });
+        }
+        if (s.includes('/positions')) {
+          return new Response(JSON.stringify([
+            { id: '6010214', symbol: 'EURUSD', type: 'POSITION_TYPE_BUY', volume: 1.0, openPrice: 1.0845, currentPrice: 1.0862, stopLoss: 1.082, takeProfit: 1.091, swap: -2.4, profit: 170, time: new Date().toISOString() }
+          ]), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 404 });
+      };
+
+      const cloudRes = await connectCloudAccount(testUserA._id, {
+        serverName: 'ICMarketsSC-Demo',
+        login: 98765432,
+        password: 'investor_read_only_pw',
+        accountName: 'Cloud Demo Account',
+        tradeMode: 'demo'
+      });
+
+      assert.strictEqual(cloudRes.account.connectionMethod, 'cloud');
+      assert.strictEqual(cloudRes.account.status, 'connected');
+      assert.strictEqual(cloudRes.account.balance, 8245.50);
+      assert.strictEqual(cloudRes.account.equity, 8415.50);
+      assert.strictEqual(cloudRes.account.login, 98765432);
+      assert.strictEqual(cloudRes.positions.length, 1);
+
+      const posCache = new Map();
+      posCache.set(cloudRes.account._id.toString(), { updatedAt: new Date(), positions: cloudRes.positions });
+      const positions = getCloudOpenPositions(cloudRes.account, posCache);
+      assert.strictEqual(positions.length, 1);
+      assert.strictEqual(positions[0].symbol, 'EURUSD');
+    } finally {
+      global.fetch = origFetch;
+      if (prevToken === undefined) delete process.env.META_API_TOKEN;
+      else process.env.META_API_TOKEN = prevToken;
+    }
   });
 });
 
@@ -466,6 +547,263 @@ describe('MT5 Desktop / VPS Connector Config Lifecycle', () => {
     );
     assert.strictEqual(invalidIdCall.out.statusCode, 200);
     assert.strictEqual(invalidIdCall.out.body.success, true);
+  });
+});
+
+// ----------------------------------------------------------------------------
+// 5. HTTP END-TO-END: ANY USER (STANDARD, DEMO, "DEMO"-NAMED) MT5 CONNECTION
+// ----------------------------------------------------------------------------
+describe('MT5 Cloud Connect: Any Authenticated User + Demo Isolation', () => {
+  test('Allows regular users, users with "Demo" in name, and @protrader demo sessions to connect cleanly with strict session isolation', async () => {
+    const http = require('http');
+    const express = require('express');
+    const authRoutes = require('../routes/authRoutes');
+    const mt5Routes = require('../routes/mt5Routes');
+    const tradeRoutes = require('../routes/tradeRoutes');
+    const { attachRequestId, notFoundHandler, errorHandler } = require('../middleware/errorHandler');
+
+    const prevJwtSecret = process.env.JWT_SECRET;
+    const prevMetaToken = process.env.META_API_TOKEN;
+    const origFetch = global.fetch;
+    process.env.JWT_SECRET = process.env.JWT_SECRET || 'mt5_http_integration_test_jwt_secret_2026';
+
+    let metaApiMode = 'missing'; // 'missing' | 'subscription_error' | 'live'
+    global.fetch = async (url, opts) => {
+      const s = String(url);
+      if (s.includes('agiliumtrade.')) {
+        if (metaApiMode === 'subscription_error') {
+          if (s.endsWith('/users/current/accounts') && (!opts?.method || opts.method === 'GET')) {
+            return new Response(JSON.stringify([]), { status: 200 });
+          }
+          return new Response(JSON.stringify({ message: 'Subscription quota required for deploying accounts' }), { status: 402 });
+        }
+        if (metaApiMode === 'live') {
+          if (s.endsWith('/users/current/accounts') && (!opts?.method || opts.method === 'GET')) {
+            return new Response(JSON.stringify([]), { status: 200 });
+          }
+          if (s.endsWith('/users/current/accounts') && opts?.method === 'POST') {
+            return new Response(JSON.stringify({ id: 'meta_exness_414', region: 'london' }), { status: 201 });
+          }
+          if (s.endsWith('/deploy')) {
+            return new Response(null, { status: 204 });
+          }
+          if (s.endsWith('/users/current/accounts/meta_exness_414')) {
+            return new Response(JSON.stringify({ id: 'meta_exness_414', state: 'DEPLOYED', connectionStatus: 'CONNECTED', region: 'london' }), { status: 200 });
+          }
+          if (s.includes('/account-information')) {
+            return new Response(JSON.stringify({ balance: 14520.85, equity: 14612.40, margin: 200, freeMargin: 14412.40, marginLevel: 7306.2, currency: 'USD', leverage: 1000 }), { status: 200 });
+          }
+          if (s.includes('/positions')) {
+            return new Response(JSON.stringify([]), { status: 200 });
+          }
+        }
+        return new Response(JSON.stringify({ message: 'Mock unhandled MetaApi call' }), { status: 500 });
+      }
+      return origFetch(url, opts);
+    };
+
+    const app = express();
+    app.use(attachRequestId);
+    app.use(express.json({ limit: '2mb' }));
+    app.use('/api/auth', authRoutes);
+    app.use('/api/mt5', mt5Routes);
+    app.use('/api/trades', tradeRoutes);
+    app.use('/api', notFoundHandler);
+    app.use(errorHandler);
+
+    let server;
+    let baseUrl;
+    await new Promise((resolve) => {
+      server = http.createServer(app);
+      server.listen(0, '127.0.0.1', () => {
+        baseUrl = `http://127.0.0.1:${server.address().port}`;
+        resolve();
+      });
+    });
+
+    const jsonReq = async (method, reqPath, token = null, body = null) => {
+      const res = await origFetch(`${baseUrl}${reqPath}`, {
+        method,
+        headers: {
+          Connection: 'close',
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: body ? JSON.stringify(body) : undefined
+      });
+      const data = await res.json();
+      return { status: res.status, data };
+    };
+
+    try {
+      // 1. Register user whose name contains "Demo" -> must NOT be downgraded to read-only demo role
+      const regRes = await jsonReq('POST', '/api/auth/register', null, {
+        name: 'John Demo Trader',
+        userId: '@johndemotrader',
+        dob: '1995-05-10',
+        password: 'Password123!',
+        email: 'johndemotrader@example.com'
+      });
+      assert.strictEqual(regRes.status, 201);
+      assert.strictEqual(regRes.data.user.role, 'pro');
+
+      const loginRes = await jsonReq('POST', '/api/auth/login', null, {
+        userId: '@johndemotrader',
+        password: 'Password123!'
+      });
+      assert.strictEqual(loginRes.status, 200);
+      assert.strictEqual(loginRes.data.user.role, 'pro');
+      assert.strictEqual(loginRes.data.user.isDemo, false);
+
+      // 2a. Missing META_API_TOKEN must fail cleanly and NOT create a fake $1,000 account
+      delete process.env.META_API_TOKEN;
+      const noTokenRes = await jsonReq('POST', '/api/mt5/cloud/connect', loginRes.data.token, {
+        serverName: 'Exness-MT5Trial6',
+        login: '414685529',
+        password: 'InvestorPassword123',
+        tradeMode: 'demo'
+      });
+      assert.strictEqual(noTokenRes.status, 422);
+      assert.strictEqual(noTokenRes.data.code, 'METAAPI_NOT_CONFIGURED');
+      const noTokenList = await jsonReq('GET', '/api/mt5/accounts', loginRes.data.token);
+      assert.strictEqual(noTokenList.data.accounts.length, 0);
+
+      // 2b. MetaApi 402 subscription error must surface exact reason and create NO fake account
+      process.env.META_API_TOKEN = 'test_token_http_suite';
+      metaApiMode = 'subscription_error';
+      const subErrRes = await jsonReq('POST', '/api/mt5/cloud/connect', loginRes.data.token, {
+        serverName: 'Exness-MT5Trial6',
+        login: '414685529',
+        password: 'InvestorPassword123',
+        tradeMode: 'demo'
+      });
+      assert.strictEqual(subErrRes.status, 402);
+      assert.strictEqual(subErrRes.data.code, 'METAAPI_SUBSCRIPTION_REQUIRED');
+      assert.match(subErrRes.data.message, /subscription/i);
+      const subErrList = await jsonReq('GET', '/api/mt5/accounts', loginRes.data.token);
+      assert.strictEqual(subErrList.data.accounts.length, 0);
+
+      // 2c. Legacy unverified Cloud account without metaApiAccountId must NOT report fake $1,000 or connected status
+      const legacyBroken = await MT5Account.create({
+        userId: loginRes.data.user.id,
+        serverName: 'LegacyBrokenCloud',
+        login: 99988877,
+        connectionMethod: 'cloud',
+        status: 'connected',
+        balance: 1000,
+        equity: 1000,
+        apiKeyId: 'mt5_key_legacy_broken',
+        apiKeyHash: 'legacy_secret_hash'
+      });
+      const brokenList = await jsonReq('GET', '/api/mt5/accounts', loginRes.data.token);
+      assert.strictEqual(brokenList.data.accounts.length, 1);
+      assert.strictEqual(brokenList.data.accounts[0].status, 'error');
+      assert.strictEqual(brokenList.data.accounts[0].hasLiveBrokerData, false);
+      assert.strictEqual(brokenList.data.accounts[0].balance, null);
+      assert.strictEqual(brokenList.data.accounts[0].equity, null);
+      assert.ok(brokenList.data.accounts[0].syncError);
+      await MT5Account.deleteOne({ _id: legacyBroken._id });
+
+      // 2d. Standard user connects Exness-MT5Trial6 #414685529 cleanly when MetaApi returns live data
+      metaApiMode = 'live';
+      const stdConnect = await jsonReq('POST', '/api/mt5/cloud/connect', loginRes.data.token, {
+        serverName: 'Exness-MT5Trial6',
+        login: '414685529',
+        password: 'InvestorPassword123',
+        tradeMode: 'demo'
+      });
+      assert.strictEqual(stdConnect.status, 200);
+      assert.strictEqual(stdConnect.data.success, true);
+      assert.strictEqual(stdConnect.data.account.login, 414685529);
+      assert.strictEqual(stdConnect.data.account.balance, 14520.85);
+      assert.strictEqual(stdConnect.data.account.equity, 14612.40);
+      assert.strictEqual(stdConnect.data.account.serverName, 'Exness-MT5Trial6');
+      assert.strictEqual(stdConnect.data.account.investorPassword, undefined);
+
+      // Verify raw MongoDB ciphertext and absence of plaintext investor password
+      const rawAcc = await mongoose.connection.db.collection('mt5accounts').findOne({
+        _id: new mongoose.Types.ObjectId(stdConnect.data.account._id)
+      });
+      assert.notStrictEqual(rawAcc.login, 414685529);
+      assert.strictEqual(rawAcc.investorPassword || '', '');
+
+      // Invalid login returns clean 400
+      const invalidLogin = await jsonReq('POST', '/api/mt5/cloud/connect', loginRes.data.token, {
+        serverName: 'Exness-MT5Trial6',
+        login: 'not_a_number',
+        password: 'InvestorPassword123',
+        tradeMode: 'demo'
+      });
+      assert.strictEqual(invalidLogin.status, 400);
+
+      // 3. Shared @protrader Demo User Session A connects their MT5 account without DEMO_READ_ONLY error
+      const demoA = await jsonReq('POST', '/api/auth/demo');
+      assert.strictEqual(demoA.status, 200);
+      assert.strictEqual(demoA.data.user.isDemo, true);
+
+      const demoConnect = await jsonReq('POST', '/api/mt5/cloud/connect', demoA.data.token, {
+        serverName: 'Exness-MT5Trial6',
+        login: '414685529',
+        password: 'InvestorPassword123',
+        tradeMode: 'demo'
+      });
+      assert.strictEqual(demoConnect.status, 200);
+      assert.strictEqual(demoConnect.data.success, true);
+      assert.strictEqual(demoConnect.data.account.login, 414685529);
+      assert.strictEqual(demoConnect.data.account.balance, 14520.85);
+      assert.strictEqual(demoConnect.data.account.demoSessionKey, undefined);
+
+      // Session A sees their connected account & can update its settings
+      const demoListA = await jsonReq('GET', '/api/mt5/accounts', demoA.data.token);
+      assert.strictEqual(demoListA.status, 200);
+      assert.strictEqual(demoListA.data.accounts.length, 1);
+      assert.strictEqual(demoListA.data.accounts[0].login, 414685529);
+      assert.strictEqual(demoListA.data.accounts[0].hasLiveBrokerData, true);
+
+      const demoUpdateA = await jsonReq('PUT', `/api/mt5/accounts/${demoConnect.data.account._id}`, demoA.data.token, {
+        balance: 2500,
+        currency: 'USD',
+        leverage: 500
+      });
+      assert.strictEqual(demoUpdateA.status, 200);
+
+      // Session B (different demo visitor) must NOT see Session A's MT5 account or update it
+      const demoB = await jsonReq('POST', '/api/auth/demo');
+      assert.strictEqual(demoB.status, 200);
+      const demoListB = await jsonReq('GET', '/api/mt5/accounts', demoB.data.token);
+      assert.strictEqual(demoListB.status, 200);
+      assert.strictEqual(demoListB.data.accounts.length, 0);
+
+      const demoStealUpdate = await jsonReq('PUT', `/api/mt5/accounts/${demoConnect.data.account._id}`, demoB.data.token, {
+        balance: 999999
+      });
+      assert.strictEqual(demoStealUpdate.status, 404);
+
+      // Session A can disconnect cleanly
+      const demoDelA = await jsonReq('DELETE', `/api/mt5/accounts/${demoConnect.data.account._id}`, demoA.data.token);
+      assert.strictEqual(demoDelA.status, 200);
+
+      // Shared demo showcase trades remain read-only on /api/trades and stay at 1,000
+      const blockedTrade = await jsonReq('POST', '/api/trades', demoA.data.token, {
+        tradeName: 'Demo Mutation Test',
+        date: '2026-12-21',
+        instrument: 'EURUSD',
+        result: 'WIN',
+        rr: 2
+      });
+      assert.strictEqual(blockedTrade.status, 403);
+      assert.strictEqual(blockedTrade.data.code, 'DEMO_READ_ONLY');
+
+      const tradeCount = await Trade.countDocuments({ userId: new mongoose.Types.ObjectId(demoA.data.user.id) });
+      assert.strictEqual(tradeCount, 1000);
+    } finally {
+      global.fetch = origFetch;
+      await new Promise((resolve) => server.close(resolve));
+      if (prevMetaToken === undefined) delete process.env.META_API_TOKEN;
+      else process.env.META_API_TOKEN = prevMetaToken;
+      if (prevJwtSecret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = prevJwtSecret;
+    }
   });
 });
 

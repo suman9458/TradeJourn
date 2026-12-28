@@ -1,6 +1,7 @@
 const Trade = require('../models/Trade');
 const User = require('../models/User');
 const { processAiCoachChat, cleanAiText } = require('../services/ai/aiCoachService');
+const { resolveGlobalAiSettings } = require('../services/ai/globalAiSettings');
 const {
   listUserConversations,
   getOrCreateConversation,
@@ -167,7 +168,10 @@ const askAiCoach = async (req, res, next) => {
     }
 
     const isAdmin = req.user.role === 'admin';
-    const effectiveModel = userModel || req.user.settings?.aiModel || 'gemini-2.0-flash';
+    const globalAi = await resolveGlobalAiSettings();
+    const effectiveModel = isAdmin
+      ? (userModel || req.user.settings?.aiModel || globalAi.aiModel || 'gemini-2.0-flash')
+      : (globalAi.hasAdminConfig ? globalAi.aiModel : 'gemini-2.0-flash');
     const effectiveApiKey = isAdmin ? (userApiKey || req.user.settings?.geminiApiKey) : undefined;
 
     const result = await processAiCoachChat({

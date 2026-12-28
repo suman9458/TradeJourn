@@ -281,7 +281,7 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
         api.getEarlyExits(),
         api.getEquityCurve(),
         api.getReviews({ todayDate }),
-        api.getTrades({ limit: 8, sortBy: 'date', order: 'desc', todayDate })
+        api.getTrades({ limit: 8, sortBy: 'date', order: 'desc', todayDate, includeFacets: 'false' })
       ]);
 
       if (seq !== fetchSeqRef.current || !localStorage.getItem('tradejourn_token')) return;
@@ -625,7 +625,12 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
           )}
 
           {activeTab === 'analytics' && (
-            <AnalyticsView breakdowns={breakdowns} trades={recentTrades} />
+            <AnalyticsView
+              stats={stats}
+              breakdowns={breakdowns}
+              trades={recentTrades}
+              loading={dashboardLoading}
+            />
           )}
 
           {activeTab === 'ai-coach' && (

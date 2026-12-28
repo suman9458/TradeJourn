@@ -219,6 +219,11 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
   }, [lastSyncTime]);
 
   const activeAccount = accounts.find(a => a._id === selectedAccountId) || accounts[0] || null;
+  const isUnverifiedCloudAccount = Boolean(
+    activeAccount &&
+    activeAccount.connectionMethod === 'cloud' &&
+    (activeAccount.status === 'error' || activeAccount.hasLiveBrokerData === false || activeAccount.syncError || activeAccount.balance === null)
+  );
 
   // Cloud Direct Web Login Flow (No Download)
   const handleOpenCloudModal = () => {
@@ -338,8 +343,13 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
       setCloudError('Please enter your broker server name (e.g. ICMarketsSC-Demo or Exness-MT5Real)');
       return;
     }
-    if (!cloudForm.login.toString().trim()) {
+    const rawLogin = cloudForm.login.toString().trim();
+    if (!rawLogin) {
       setCloudError('Please enter your MT5 account login number');
+      return;
+    }
+    if (!/^\d{1,18}$/.test(rawLogin) || Number(rawLogin) <= 0) {
+      setCloudError('Please enter a valid positive numeric MT5 Account Login Number.');
       return;
     }
     if (!cloudForm.password.trim()) {
@@ -587,12 +597,14 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
             </select>
 
             {activeAccount && (
-              <span className={`mt5-status-badge ${activeAccount.tradeMode === 'live' ? 'live' : 'demo'}`}>
+              <span className={`mt5-status-badge ${isUnverifiedCloudAccount ? 'error' : (activeAccount.tradeMode === 'live' ? 'live' : 'demo')}`}>
                 <span className="mt5-status-dot" />
                 <span>
-                  {activeAccount.connectionMethod === 'vps'
-                    ? (activeAccount.tradeMode === 'live' ? 'Live VPS Account Active' : 'VPS / Desktop Demo Active')
-                    : (activeAccount.tradeMode === 'live' ? 'Live Real Account Active' : 'Cloud MT5 Demo Active')}
+                  {isUnverifiedCloudAccount
+                    ? 'Cloud Sync Unavailable'
+                    : activeAccount.connectionMethod === 'vps'
+                      ? (activeAccount.tradeMode === 'live' ? 'Live VPS Account Active' : 'VPS / Desktop Demo Active')
+                      : (activeAccount.tradeMode === 'live' ? 'Live Real Account Active' : 'Cloud MT5 Live Active')}
                 </span>
               </span>
             )}
@@ -604,10 +616,16 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
                 width: '7px',
                 height: '7px',
                 borderRadius: '50%',
-                background: activeAccount?.status === 'connected' ? 'var(--profit)' : activeAccount?.status === 'stale' ? 'var(--warning)' : 'var(--loss)'
+                background: isUnverifiedCloudAccount
+                  ? 'var(--loss)'
+                  : activeAccount?.status === 'connected'
+                    ? 'var(--profit)'
+                    : activeAccount?.status === 'stale'
+                      ? 'var(--warning)'
+                      : 'var(--loss)'
               }} />
               <span className="mt5-connection-status">
-                Status: {activeAccount?.status || 'Standby'}
+                Status: {isUnverifiedCloudAccount ? 'Not Connected' : (activeAccount?.status || 'Standby')}
               </span>
             </div>
 
@@ -615,10 +633,12 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
               Server: <strong>{activeAccount?.serverName || 'None'}</strong>
             </span>
 
-            <div className="mt5-sync-pill">
-              <Clock size={13} color="var(--accent-cyan)" />
-              <span>Updated {secondsAgo}s ago</span>
-            </div>
+            {!isUnverifiedCloudAccount && (
+              <div className="mt5-sync-pill">
+                <Clock size={13} color="var(--accent-cyan)" />
+                <span>Updated {secondsAgo}s ago</span>
+              </div>
+            )}
 
             <button
               type="button"
@@ -667,7 +687,51 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
       )}
 
       {/* 3. Account Capital & Margin Metrics Cards */}
-      {activeAccount ? (
+      {isUnverifiedCloudAccount ? (
+        <div
+          className="dashboard-panel"
+          style={{
+            marginBottom: '22px',
+            padding: '22px 24px',
+            border: '1px solid rgba(239, 68, 68, 0.35)',
+            background: 'rgba(239, 68, 68, 0.06)',
+            borderRadius: '14px'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', marginBottom: '14px' }}>
+            <AlertTriangle size={20} color="#f87171" style={{ flexShrink: 0, marginTop: '2px' }} />
+            <div>
+              <h3 style={{ margin: '0 0 6px 0', fontSize: '1.02rem', fontWeight: '700', color: 'var(--text-white)' }}>
+                Real MT5 Broker Data Unavailable (#{activeAccount.login})
+              </h3>
+              <p style={{ margin: 0, fontSize: '0.86rem', color: '#fca5a5', lineHeight: '1.55' }}>
+                {activeAccount.syncError || 'MetaApi Cloud API is not sending live data for this account (subscription, deployment, or API token issue). Balance and positions are hidden instead of showing inaccurate values.'}
+              </p>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={handleOpenConnectorConfig}
+              className="btn-primary"
+              style={{ padding: '8px 16px', fontSize: '0.82rem' }}
+            >
+              <Monitor size={15} />
+              <span>Use Free Desktop / VPS Connector</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDisconnectModalOpen(true)}
+              className="btn-secondary"
+              style={{ padding: '8px 16px', fontSize: '0.82rem', color: 'var(--loss)', borderColor: 'rgba(239, 68, 68, 0.35)' }}
+            >
+              <Trash2 size={14} />
+              <span>Remove This Entry</span>
+            </button>
+          </div>
+        </div>
+      ) : activeAccount ? (
         <div className="mt5-kpi-grid" style={{ marginBottom: '22px' }}>
           <div className="kpi-card neutral">
             <div className="kpi-top">
@@ -865,6 +929,7 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
       )}
 
       {/* 5. Live Open Positions Table */}
+      {!isUnverifiedCloudAccount && (
       <div className="dashboard-panel mt5-positions-panel">
         <div className="mt5-section-bar" style={{ marginBottom: '14px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -946,6 +1011,7 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
           </table>
         </div>
       </div>
+      )}
 
       {/* ---------------------------------------------------------------------- */}
       {/* MODAL 0: Direct Cloud MT5 Web Login (No Download / No VPS)             */}
@@ -985,12 +1051,13 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
                 padding: '10px 14px',
                 borderRadius: '8px',
                 fontSize: '0.8rem',
+                lineHeight: '1.45',
                 marginBottom: '16px',
                 display: 'flex',
-                alignItems: 'center',
+                alignItems: 'flex-start',
                 gap: '8px'
               }}>
-                <AlertTriangle size={15} />
+                <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: '2px' }} />
                 <span>{cloudError}</span>
               </div>
             )}
@@ -1030,6 +1097,7 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
                     type="number"
                     value={cloudForm.login}
                     onChange={e => setCloudForm({ ...cloudForm, login: e.target.value })}
+                    onWheel={e => e.currentTarget.blur()}
                     placeholder="e.g. 434413217"
                     required
                     style={{

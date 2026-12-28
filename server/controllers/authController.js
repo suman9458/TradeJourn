@@ -8,6 +8,12 @@ const OtpToken = require('../models/OtpToken');
 const { generateOtp, sendOtp } = require('../services/otpService');
 const { verifyOAuthIdToken } = require('../services/oauthService');
 const { sanitizeUserSettings, logEvent } = require('../utils/logger');
+const {
+  invalidateGlobalAiSettingsCache,
+  seedGlobalAiSettingsCache,
+  resolveGlobalAiSettings,
+  sanitizeSettingsWithGlobalAi
+} = require('../services/ai/globalAiSettings');
 const { ensureDemoAccount1000Trades } = require('../utils/demoTradeGenerator');
 const {
   findUserByIdentifier,
@@ -69,7 +75,7 @@ const recordLoginSession = async (userId, req) => {
         $slice: 8
       }
     }
-  }).catch(() => {});
+  }).catch(() => { });
   return sessionId;
 };
 
@@ -176,7 +182,7 @@ const registerUser = async (req, res, next) => {
         phoneNumber: user.phoneNumber || '',
         role: user.role,
         avatar: user.avatar || '',
-        settings: sanitizeUserSettings(user.settings),
+        settings: await sanitizeSettingsWithGlobalAi(user.settings, user.role),
         hasSecurityPin: Boolean(cleanPin)
       }
     });
@@ -204,7 +210,7 @@ const loginUser = async (req, res, next) => {
     const user = await findUserByIdentifier(clean, { select: '+password +securityPin' });
 
     if (!user) {
-      await bcrypt.compare(password, '$2a$12$e8O6nB55N3l3sA7Hj2z79e5Z0u4U9i0k4W7y3Q5e7u1I3o5q7y9W2').catch(() => {});
+      await bcrypt.compare(password, '$2a$12$e8O6nB55N3l3sA7Hj2z79e5Z0u4U9i0k4W7y3Q5e7u1I3o5q7y9W2').catch(() => { });
       return res.status(401).json({ success: false, message: 'Invalid User ID or password' });
     }
 
@@ -213,7 +219,7 @@ const loginUser = async (req, res, next) => {
       return res.status(401).json({ success: false, message: 'Invalid User ID or password' });
     }
 
-    const isDemo = user.role === 'demo' || user.isDemo || user.email === 'protrader@tradejourn.com' || user.userId === '@protrader' || (user.name && user.name.toLowerCase().includes('demo'));
+    const isDemo = user.role === 'demo' || user.isDemo || user.email === 'protrader@tradejourn.com' || user.userId === '@protrader';
     const sessionId = !isDemo ? await recordLoginSession(user._id, req) : null;
     const token = generateToken(user._id, user.tokenVersion || 0, sessionId);
 
@@ -231,7 +237,7 @@ const loginUser = async (req, res, next) => {
         role: isDemo ? 'demo' : user.role,
         isDemo: Boolean(isDemo),
         avatar: user.avatar || '',
-        settings: sanitizeUserSettings(user.settings),
+        settings: await sanitizeSettingsWithGlobalAi(user.settings, isDemo ? 'demo' : user.role),
         hasSecurityPin: Boolean(user.securityPin)
       }
     });
@@ -249,7 +255,7 @@ const getMe = async (req, res, next) => {
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
-    const isDemo = user.role === 'demo' || user.isDemo || user.email === 'protrader@tradejourn.com' || user.userId === '@protrader' || (user.name && user.name.toLowerCase().includes('demo'));
+    const isDemo = user.role === 'demo' || user.isDemo || user.email === 'protrader@tradejourn.com' || user.userId === '@protrader';
     const userObj = user.toObject();
     if (isDemo) {
       userObj.isDemo = true;
@@ -258,7 +264,7 @@ const getMe = async (req, res, next) => {
     userObj.hasSecurityPin = Boolean(user.securityPin);
     delete userObj.securityPin;
     delete userObj.password;
-    userObj.settings = sanitizeUserSettings(user.settings);
+    userObj.settings = await sanitizeSettingsWithGlobalAi(user.settings, userObj.role);
     res.json({
       success: true,
       user: userObj
@@ -285,16 +291,25 @@ const updateSettings = async (req, res, next) => {
         : { ...(user.settings || {}) };
 
       const nextSettings = { ...currentSettings };
-      const allowedGeneral = ['currency', 'riskPerTrade', 'defaultInstrument', 'aiModel'];
+      const allowedGeneral = ['currency', 'riskPerTrade', 'defaultInstrument'];
       for (const field of allowedGeneral) {
         if (settings[field] !== undefined) {
           nextSettings[field] = settings[field];
         }
       }
 
+      let adminUpdatedGlobalAi = false;
       if (user.role === 'admin') {
+        if (settings.aiModel !== undefined) {
+          const cleanModel = typeof settings.aiModel === 'string' ? settings.aiModel.trim() : '';
+          if (cleanModel) {
+            nextSettings.aiModel = cleanModel;
+            adminUpdatedGlobalAi = true;
+          }
+        }
         if (settings.aiProvider !== undefined) {
           nextSettings.aiProvider = settings.aiProvider;
+          adminUpdatedGlobalAi = true;
         }
         if (settings.clearGeminiApiKey === true) {
           nextSettings.geminiApiKey = '';
@@ -309,6 +324,12 @@ const updateSettings = async (req, res, next) => {
       }
 
       user.settings = nextSettings;
+      if (adminUpdatedGlobalAi) {
+        user._syncGlobalAi = {
+          aiModel: nextSettings.aiModel || 'gemini-2.0-flash',
+          aiProvider: nextSettings.aiProvider || 'gemini'
+        };
+      }
     }
 
     if (avatar !== undefined) {
@@ -371,10 +392,32 @@ const updateSettings = async (req, res, next) => {
 
     await user.save();
 
+    if (user.role === 'admin' && user._syncGlobalAi) {
+      invalidateGlobalAiSettingsCache();
+      seedGlobalAiSettingsCache({
+        aiModel: user._syncGlobalAi.aiModel,
+        aiProvider: user._syncGlobalAi.aiProvider,
+        hasAdminConfig: true
+      });
+      await User.updateMany(
+        { role: { $ne: 'admin' } },
+        {
+          $set: {
+            'settings.aiModel': user._syncGlobalAi.aiModel,
+            'settings.aiProvider': user._syncGlobalAi.aiProvider
+          }
+        }
+      ).catch(() => {});
+    }
+
+    const globalAi = user.role === 'admin'
+      ? null
+      : await resolveGlobalAiSettings({ forceRefresh: true });
+
     const rawUserObj = user.toObject();
     rawUserObj.hasSecurityPin = Boolean(user.hasSecurityPin || user.securityPin);
     const userObj = stripSensitiveUserFields(rawUserObj);
-    userObj.settings = sanitizeUserSettings(user.settings);
+    userObj.settings = await sanitizeSettingsWithGlobalAi(user.settings, user.role, globalAi);
 
     res.json({
       success: true,
@@ -414,7 +457,8 @@ const demoLogin = async (req, res, next) => {
 
     await ensureDemoAccount1000Trades(user._id);
 
-    const token = generateToken(user._id, user.tokenVersion || 0);
+    const demoSid = 'demo_' + crypto.randomBytes(12).toString('hex');
+    const token = generateToken(user._id, user.tokenVersion || 0, demoSid);
 
     res.json({
       success: true,
@@ -430,7 +474,7 @@ const demoLogin = async (req, res, next) => {
         role: 'demo',
         isDemo: true,
         avatar: user.avatar || '',
-        settings: sanitizeUserSettings(user.settings),
+        settings: await sanitizeSettingsWithGlobalAi(user.settings, 'demo'),
         hasSecurityPin: Boolean(user.hasSecurityPin || user.securityPin)
       }
     });
@@ -504,7 +548,7 @@ const socialLogin = async (req, res, next) => {
         phoneNumber: user.phoneNumber || '',
         role: user.role,
         avatar: user.avatar || '',
-        settings: sanitizeUserSettings(user.settings),
+        settings: await sanitizeSettingsWithGlobalAi(user.settings, user.role),
         hasSecurityPin: Boolean(user.securityPin)
       }
     });
@@ -969,7 +1013,7 @@ const getLoginSessions = async (req, res, next) => {
       User.updateOne(
         { _id: req.user._id, 'activeSessions.sessionId': currentSid },
         { $set: { 'activeSessions.$.lastActiveAt': now, 'activeSessions.$.ipMasked': clientInfo.ipMasked } }
-      ).catch(() => {});
+      ).catch(() => { });
     }
 
     if (!currentSid || !mapped.some((s) => s.isCurrent)) {

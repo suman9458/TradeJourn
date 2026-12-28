@@ -107,9 +107,17 @@ const protect = async (req, res, next) => {
   }
 
   req.tokenSessionId = decoded.sid || null;
+  req.authToken = token;
   req.user = user;
   return next();
 };
+
+const isDemoAccount = (user) => Boolean(
+  user?.isDemo ||
+  user?.role === 'demo' ||
+  user?.email === 'protrader@tradejourn.com' ||
+  user?.userId === '@protrader'
+);
 
 /**
  * Role-Based Access Control (RBAC) middleware.
@@ -142,11 +150,7 @@ const authorize = (...roles) => {
  * Prevents demo/guest accounts from modifying shared demonstration data.
  */
 const preventDemoModification = (req, res, next) => {
-  const isDemoUser = req.user?.isDemo ||
-    req.user?.role === 'demo' ||
-    req.user?.email === 'protrader@tradejourn.com';
-
-  if (isDemoUser) {
+  if (isDemoAccount(req.user)) {
     return res.status(403).json({
       success: false,
       code: 'DEMO_READ_ONLY',
@@ -157,4 +161,4 @@ const preventDemoModification = (req, res, next) => {
   next();
 };
 
-module.exports = { protect, authorize, preventDemoModification, getJwtSecret };
+module.exports = { protect, authorize, preventDemoModification, getJwtSecret, isDemoAccount };

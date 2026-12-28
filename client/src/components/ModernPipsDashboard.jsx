@@ -7,6 +7,9 @@ import dashDarkImg from '../assets/dash-dark.png';
 import dashLightSvg from '../assets/dash.svg';
 import dashDarkSvg from '../assets/dash-dark.svg';
 import { TradesTableView } from './TradesTableView';
+import { WinRateCard } from './WinRateCard';
+import { TradesByAssetCard } from './TradesByAssetCard';
+import { TradeDirectionCard } from './TradeDirectionCard';
 import { api } from '../services/api';
 import { useCountUp } from '../utils/countUp';
 import { createSmoothPathD } from '../utils/smoothPath';
@@ -101,7 +104,7 @@ export const ModernPipsDashboard = ({
   const { showToast } = useToast();
   const displayName = user?.name || user?.userId || 'Trader';
   const [isFullScreenOpen, setIsFullScreenOpen] = useState(false);
-  const [hoveredWinSlice, setHoveredWinSlice] = useState(null); // 'win' | 'loss' | 'be'
+  const [winRateTimedOut, setWinRateTimedOut] = useState(false);
   const [mt5Unrealized, setMt5Unrealized] = useState({
     loaded: false,
     connected: false,
@@ -360,7 +363,6 @@ export const ModernPipsDashboard = ({
     readStoredOption(perfPeriodStorageKey, ['daily', 'weekly', 'monthly', 'yearly'], 'monthly')
   )); // 'daily' | 'weekly' | 'monthly' | 'yearly'
   const [hoveredPerfItem, setHoveredPerfItem] = useState(null);
-  const [hoveredAsset, setHoveredAsset] = useState(null);
 
   // Core metrics calculated dynamically from server stats (full history) or trades fallback
   const totalTradesCount = stats?.totalTrades !== undefined && stats?.totalTrades !== null ? toSafeNum(stats.totalTrades) : allTrades.length;
@@ -942,181 +944,7 @@ export const ModernPipsDashboard = ({
 
   const monthlyScaleMax = activeScaleMax;
 
-  // 2. DYNAMIC TRADES BY ASSET (Donut - full-history server breakdowns when present)
-  const assetData = useMemo(() => {
-    const palette = ['#f59e0b', '#00a8ff', '#8c52ff', '#00f59b', '#ff7b00', '#ec4899', '#14b8a6', '#94a3b8'];
-
-    if (Array.isArray(breakdowns?.instruments)) {
-      const sorted = [...breakdowns.instruments]
-        .filter(item => item?.instrument && item.count > 0)
-        .sort((a, b) => b.count - a.count);
-      const total = sorted.reduce((sum, item) => sum + item.count, 0);
-      if (total === 0) {
-        return [{ name: 'No Data', pct: 100, color: '#64748b', count: 0 }];
-      }
-      if (sorted.length <= 5) {
-        return sorted.map((item, i) => ({
-          name: item.instrument,
-          count: item.count,
-          pct: Number(((item.count / total) * 100).toFixed(1)),
-          color: palette[i % palette.length]
-        }));
-      }
-      const top4 = sorted.slice(0, 4).map((item, i) => ({
-        name: item.instrument,
-        count: item.count,
-        pct: Number(((item.count / total) * 100).toFixed(1)),
-        color: palette[i]
-      }));
-      const otherCount = sorted.slice(4).reduce((sum, item) => sum + item.count, 0);
-      top4.push({
-        name: 'Others',
-        count: otherCount,
-        pct: Number(((otherCount / total) * 100).toFixed(1)),
-        color: '#94a3b8'
-      });
-      return top4;
-    }
-
-    if (allTrades.length === 0) {
-      return [{ name: 'No Data', pct: 100, color: '#64748b', count: 0 }];
-    }
-
-    const counts = {};
-    allTrades.forEach(t => {
-      const sym = String(t?.instrument || 'EURUSD').trim().toUpperCase();
-      counts[sym] = (counts[sym] || 0) + 1;
-    });
-
-    const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-
-    if (sorted.length <= 5) {
-      return sorted.map(([name, count], i) => ({
-        name,
-        count,
-        pct: Number(((count / allTrades.length) * 100).toFixed(1)),
-        color: palette[i % palette.length]
-      }));
-    }
-
-    const top4 = sorted.slice(0, 4).map(([name, count], i) => ({
-      name,
-      count,
-      pct: Number(((count / allTrades.length) * 100).toFixed(1)),
-      color: palette[i]
-    }));
-
-    const otherCount = sorted.slice(4).reduce((sum, item) => sum + item[1], 0);
-    top4.push({
-      name: 'Others',
-      count: otherCount,
-      pct: Number(((otherCount / allTrades.length) * 100).toFixed(1)),
-      color: '#94a3b8'
-    });
-
-    return top4;
-  }, [breakdowns, allTrades]);
-
-  // 4. DYNAMIC TRADE DIRECTION (Donut: Buy vs Sell across 100% history)
-  const directionData = useMemo(() => {
-    if (Array.isArray(breakdowns?.directions)) {
-      const buyRow = breakdowns.directions.find(d => d?.direction === 'Buy');
-      const sellRow = breakdowns.directions.find(d => d?.direction === 'Sell');
-      const buyCount = Number(buyRow?.count || 0);
-      const sellCount = Number(sellRow?.count || 0);
-      const total = buyCount + sellCount;
-      if (total === 0) {
-        return [
-          { name: 'Buy', pct: 50, color: '#00f59b', count: 0 },
-          { name: 'Sell', pct: 50, color: '#ff3366', count: 0 }
-        ];
-      }
-      return [
-        { name: 'Buy', pct: Number(((buyCount / total) * 100).toFixed(1)), color: '#00f59b', count: buyCount },
-        { name: 'Sell', pct: Number(((sellCount / total) * 100).toFixed(1)), color: '#ff3366', count: sellCount }
-      ];
-    }
-
-    if (allTrades.length === 0) {
-      return [
-        { name: 'Buy', pct: 50, color: '#00f59b', count: 0 },
-        { name: 'Sell', pct: 50, color: '#ff3366', count: 0 }
-      ];
-    }
-
-    let buyCount = 0;
-    let sellCount = 0;
-
-    allTrades.forEach(t => {
-      if (getTradeDisplaySide(t) === 'Sell') sellCount++;
-      else buyCount++;
-    });
-
-    const buyPct = Number(((buyCount / allTrades.length) * 100).toFixed(1));
-    const sellPct = Number(((sellCount / allTrades.length) * 100).toFixed(1));
-
-    return [
-      { name: 'Buy', pct: buyPct, color: '#00f59b', count: buyCount },
-      { name: 'Sell', pct: sellPct, color: '#ff3366', count: sellCount }
-    ];
-  }, [breakdowns, allTrades]);
-
-
-  // 6. DYNAMIC RISK PER TRADE (Horizontal Bars by R:R distribution across 100% history)
-  const riskData = useMemo(() => {
-    const bucketDefs = [
-      { label: '< 1.0 R', color: '#ff7b00' },
-      { label: '1.0 - 1.5 R', color: '#00a8ff' },
-      { label: '1.5 - 2.5 R', color: '#00f59b' },
-      { label: '> 2.5 R', color: '#8c52ff' }
-    ];
-
-    if (Array.isArray(breakdowns?.riskBuckets)) {
-      const countMap = {};
-      breakdowns.riskBuckets.forEach(b => {
-        if (b?._id) countMap[b._id] = Number(b.count || 0);
-      });
-      const total = Object.values(countMap).reduce((sum, c) => sum + c, 0);
-      if (total === 0) {
-        return bucketDefs.map(def => ({ ...def, pct: 0, count: 0 }));
-      }
-      return bucketDefs.map(def => {
-        const count = countMap[def.label] || 0;
-        return {
-          ...def,
-          pct: Number(((count / total) * 100).toFixed(1)),
-          count
-        };
-      });
-    }
-
-    if (allTrades.length === 0) {
-      return bucketDefs.map(def => ({ ...def, pct: 0, count: 0 }));
-    }
-
-    let under1 = 0;
-    let r1to15 = 0;
-    let r15to25 = 0;
-    let over25 = 0;
-
-    allTrades.forEach(t => {
-      const rr = Number(t.rr || t.rResult || 1.5);
-      if (rr < 1.0) under1++;
-      else if (rr <= 1.5) r1to15++;
-      else if (rr <= 2.5) r15to25++;
-      else over25++;
-    });
-
-    const total = allTrades.length;
-    return [
-      { label: '< 1.0 R', pct: Number(((under1 / total) * 100).toFixed(1)), color: '#ff7b00', count: under1 },
-      { label: '1.0 - 1.5 R', pct: Number(((r1to15 / total) * 100).toFixed(1)), color: '#00a8ff', count: r1to15 },
-      { label: '1.5 - 2.5 R', pct: Number(((r15to25 / total) * 100).toFixed(1)), color: '#00f59b', count: r15to25 },
-      { label: '> 2.5 R', pct: Number(((over25 / total) * 100).toFixed(1)), color: '#8c52ff', count: over25 }
-    ];
-  }, [breakdowns, allTrades]);
-
-  // 7. DYNAMIC RECENT TRADES (Sorted descending by date & time, canonical side & outcome)
+  // 6. DYNAMIC RECENT TRADES (Sorted descending by date & time, canonical side & outcome)
   const recentTradesList = useMemo(() => {
     const rawList = Array.isArray(recentTrades) && recentTrades.length > 0
       ? recentTrades
@@ -1244,65 +1072,14 @@ export const ModernPipsDashboard = ({
     };
   }, [stats, winningTrades, losingTrades, format, currency]);
 
-  // Donut SVG generator helper
-  const createDonutArcs = (items, total, radius = 52, strokeWidth = 18, sweepScale = 1) => {
-    let cumulativeAngle = -90; // Start at top
-    const clampedScale = Math.max(0, Math.min(1, sweepScale));
-    return items.reduce((acc, item) => {
-      const sliceAngle = ((item.pct || 0) / 100) * 360 * clampedScale;
-      if (sliceAngle <= 0.05) {
-        return acc;
-      }
-      const startAngle = cumulativeAngle;
-      const endAngle = cumulativeAngle + sliceAngle;
-      cumulativeAngle += sliceAngle;
+  useEffect(() => {
+    if (stats !== null || allTrades.length > 0) return undefined;
+    const t = setTimeout(() => setWinRateTimedOut(true), 4000);
+    return () => clearTimeout(t);
+  }, [stats, allTrades.length]);
 
-      const startRad = (startAngle * Math.PI) / 180;
-      const endRad = (endAngle * Math.PI) / 180;
-
-      const cx = 85;
-      const cy = 85;
-
-      const x1 = cx + radius * Math.cos(startRad);
-      const y1 = cy + radius * Math.sin(startRad);
-      const x2 = cx + radius * Math.cos(endRad);
-      const y2 = cy + radius * Math.sin(endRad);
-
-      const largeArc = sliceAngle > 180 ? 1 : 0;
-      const pathData = sliceAngle >= 359.9
-        ? `M ${cx} ${cy - radius} A ${radius} ${radius} 0 1 1 ${cx - 0.01} ${cy - radius}`
-        : `M ${x1} ${y1} A ${radius} ${radius} 0 ${largeArc} 1 ${x2} ${y2}`;
-
-      acc.push({
-        ...item,
-        pathData,
-        strokeWidth
-      });
-      return acc;
-    }, []);
-  };
-
-  const assetArcs = useMemo(() => createDonutArcs(assetData, 100, 52, 18, revealProgress), [assetData, revealProgress]);
-  const directionArcs = useMemo(() => createDonutArcs(directionData, 100, 52, 18, revealProgress), [directionData, revealProgress]);
-
-  // Win rate donut calculations (Enlarged)
-  const winRadius = 76;
-  const winCircumference = 2 * Math.PI * winRadius;
-  const winStrokeOffset = totalTradesCount > 0
-    ? Math.max(0, winCircumference - ((winRateVal * revealProgress) / 100) * winCircumference)
-    : winCircumference;
-
-  const animWinCount = Math.round(winCount * revealProgress);
-  const animLossCount = Math.round(lossCount * revealProgress);
-  const animBeCount = Math.round(beCount * revealProgress);
-
-  const formatAnimPct = (pct) => {
-    const target = Number(pct) || 0;
-    if (revealProgress >= 1) return target;
-    const decimals = Number.isInteger(target) ? 0 : 1;
-    const scaled = Number((target * revealProgress).toFixed(decimals));
-    return Object.is(scaled, -0) ? 0 : scaled;
-  };
+  const isWinRateLoading = stats === null && allTrades.length === 0 && !winRateTimedOut;
+  const isDistLoading = stats === null && breakdowns === null && allTrades.length === 0 && !winRateTimedOut;
 
   const formatAnimCurr = (num) => {
     const target = Number(num) || 0;
@@ -1892,205 +1669,34 @@ export const ModernPipsDashboard = ({
           </div>
         </div>
 
-        {/* B. Win Rate (Circular Donut Chart with Dynamic Count) */}
-        <div className="modern-panel winrate-panel">
-          <div className="panel-top-bar">
-            <h3>Win Rate</h3>
-          </div>
-
-          <div className="winrate-donut-stage">
-            {/* Enlarged Donut SVG */}
-            <div className="donut-canvas">
-              <svg width="220" height="220" viewBox="0 0 220 220" className="donut-svg">
-                <defs>
-                  <filter id="winGlowModern" x="-20%" y="-20%" width="140%" height="140%">
-                    <feGaussianBlur stdDeviation="3.5" result="blur" />
-                    <feComposite in="SourceGraphic" in2="blur" operator="over" />
-                  </filter>
-                </defs>
-
-                {/* Loss Background Ring (Red) */}
-                <circle
-                  cx="110"
-                  cy="110"
-                  r={winRadius}
-                  stroke={totalTradesCount > 0 ? '#ff3366' : 'var(--border-medium)'}
-                  strokeWidth="26"
-                  fill="transparent"
-                  opacity={totalTradesCount > 0 ? '0.85' : '0.35'}
-                />
-
-                {/* Win Foreground Ring (Emerald Green) */}
-                {totalTradesCount > 0 && winRateVal > 0 && revealProgress > 0.001 && (
-                  <circle
-                    cx="110"
-                    cy="110"
-                    r={winRadius}
-                    stroke="#00f59b"
-                    strokeWidth="26"
-                    strokeDasharray={winCircumference}
-                    strokeDashoffset={winStrokeOffset}
-                    strokeLinecap="butt"
-                    fill="transparent"
-                    filter="url(#winGlowModern)"
-                    transform="rotate(-90 110 110)"
-                  />
-                )}
-
-                {/* Center Percentage - Enlarged */}
-                <text x="110" y="113" textAnchor="middle" className="donut-center-num" fontSize="32" fontWeight="800" fontFamily="var(--font-sans)">
-                  {animWinRate}%
-                </text>
-                <text x="110" y="136" textAnchor="middle" fill="#94a3b8" fontSize="13" fontWeight="700" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                  {animWinCount}W / {animLossCount}L
-                </text>
-              </svg>
-            </div>
-
-            {/* Legend on Right */}
-            <div className="donut-legend-col">
-              <div className="legend-row">
-                <span className="legend-dot green" />
-                <div>
-                  <span className="legend-name">Winning Trades</span>
-                  <div className="legend-val">{animWinCount}</div>
-                </div>
-              </div>
-
-              <div className="legend-row">
-                <span className="legend-dot red" />
-                <div>
-                  <span className="legend-name">Losing Trades</span>
-                  <div className="legend-val">{animLossCount}</div>
-                </div>
-              </div>
-
-              {beCount > 0 && (
-                <div className="legend-row">
-                  <span className="legend-dot" style={{ background: '#94a3b8' }} />
-                  <div>
-                    <span className="legend-name">Break-Even</span>
-                    <div className="legend-val">{animBeCount}</div>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        {/* B. Win Rate (Institutional Donut & Toggle Card) */}
+        <WinRateCard
+          totalTrades={totalTradesCount}
+          winningTrades={winCount}
+          losingTrades={lossCount}
+          breakEvenTrades={beCount}
+          winRate={totalTradesCount > 0 ? winRateVal : 0}
+          loading={isWinRateLoading}
+        />
 
       </div>
 
       {/* =========================================================================
-          ROW 2: TRADES BY ASSET | TRADE DIRECTION | RISK PER TRADE
+          ROW 2: TRADES BY ASSET | TRADE DIRECTION
           ========================================================================= */}
-      <div className="modern-charts-grid-row2">
-        
-        {/* 1. Trades by Asset */}
-        <div className="modern-panel asset-panel">
-          <div className="panel-top-bar">
-            <h3>Trades by Asset</h3>
-          </div>
-          <div className="donut-stage-layout">
-            <div className="donut-canvas-asset">
-              <svg width="170" height="170" viewBox="0 0 170 170">
-                {assetArcs.map((arc, i) => (
-                  <path
-                    key={i}
-                    d={arc.pathData}
-                    fill="none"
-                    stroke={arc.color}
-                    strokeWidth={arc.strokeWidth}
-                    strokeLinecap="round"
-                    style={{ transition: 'stroke-width 0.2s', cursor: 'pointer' }}
-                    onMouseEnter={() => setHoveredAsset(arc)}
-                    onMouseLeave={() => setHoveredAsset(null)}
-                  />
-                ))}
-                <text x="85" y="80" textAnchor="middle" className="donut-center-num" fontSize="20" fontWeight="800" fontFamily="var(--font-sans)">
-                  {animTotalTrades}
-                </text>
-                <text x="85" y="96" textAnchor="middle" fill="#64748b" fontSize="10" fontWeight="700">
-                  Trades
-                </text>
-              </svg>
-            </div>
-
-            <div className="asset-legend-list">
-              {assetData.map((item, i) => (
-                <div key={i} className="asset-legend-item">
-                  <div className="asset-legend-left">
-                    <span className="legend-square" style={{ background: item.color }} />
-                    <span className="asset-name">{item.name}</span>
-                  </div>
-                  <span className="asset-pct">{formatAnimPct(item.pct)}%</span>
-                </div>
-              ))}
-            </div>
-          </div>
+      <div className="dist-cards-section">
+        <div className="dist-cards-pair">
+          <TradesByAssetCard
+            breakdowns={breakdowns}
+            trades={allTrades}
+            loading={isDistLoading}
+          />
+          <TradeDirectionCard
+            breakdowns={breakdowns}
+            trades={allTrades}
+            loading={isDistLoading}
+          />
         </div>
-
-        {/* 2. Trade Direction */}
-        <div className="modern-panel direction-panel">
-          <div className="panel-top-bar">
-            <h3>Trade Direction</h3>
-          </div>
-          <div className="donut-stage-layout">
-            <div className="donut-canvas-asset">
-              <svg width="170" height="170" viewBox="0 0 170 170">
-                {directionArcs.map((arc, i) => (
-                  <path
-                    key={i}
-                    d={arc.pathData}
-                    fill="none"
-                    stroke={arc.color}
-                    strokeWidth={arc.strokeWidth}
-                    strokeLinecap="round"
-                  />
-                ))}
-                <text x="85" y="80" textAnchor="middle" className="donut-center-num" fontSize="20" fontWeight="800" fontFamily="var(--font-sans)">
-                  {animTotalTrades}
-                </text>
-                <text x="85" y="96" textAnchor="middle" fill="#64748b" fontSize="10" fontWeight="700">
-                  Trades
-                </text>
-              </svg>
-            </div>
-
-            <div className="asset-legend-list">
-              {directionData.map((item, i) => (
-                <div key={i} className="asset-legend-item">
-                  <div className="asset-legend-left">
-                    <span className="legend-square" style={{ background: item.color }} />
-                    <span className="asset-name">{item.name}</span>
-                  </div>
-                  <span className="asset-pct">{formatAnimPct(item.pct)}%</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* 3. Risk Per Trade */}
-        <div className="modern-panel risk-panel">
-          <div className="panel-top-bar">
-            <h3>Risk Per Trade</h3>
-          </div>
-          <div className="horizontal-bars-stage">
-            {riskData.map((r, i) => (
-              <div key={i} className="hbar-row">
-                <span className="hbar-label">{r.label}</span>
-                <div className="hbar-track">
-                  <div
-                    className="hbar-fill"
-                    style={{ width: `${Math.min(100, r.pct * revealProgress * 1.5)}%`, background: r.color, transition: 'none' }}
-                  />
-                </div>
-                <span className="hbar-val">{formatAnimPct(r.pct)}%</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
       </div>
 
       {/* =========================================================================

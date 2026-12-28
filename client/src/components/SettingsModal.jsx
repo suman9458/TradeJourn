@@ -1,10 +1,20 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Settings, Check, User, Calendar, Mail, Phone, AtSign, Sparkles, Sliders, ShieldCheck, ExternalLink, Camera, Upload, Trash2, Loader2, KeyRound, Monitor, Smartphone, LogOut, RefreshCw, AlertTriangle } from 'lucide-react';
+import { X, Settings, Check, User, Calendar, Mail, Phone, AtSign, Sparkles, Sliders, ShieldCheck, ExternalLink, Camera, Upload, Trash2, Loader2, KeyRound, Monitor, Smartphone, LogOut, RefreshCw, AlertTriangle, Pencil } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { api } from '../services/api';
 import { uploadAvatarImage } from '../utils/imageHelper';
 import { MAJOR_CURRENCIES } from '../utils/currencyHelper';
+
+const formatDisplayDob = (rawDob) => {
+  if (!rawDob) return 'Not set';
+  const clean = String(rawDob).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return String(rawDob);
+  const [y, m, d] = clean.split('-').map(Number);
+  const parsed = new Date(y, m - 1, d);
+  if (Number.isNaN(parsed.getTime())) return clean;
+  return parsed.toLocaleDateString('en-US', { day: '2-digit', month: 'short', year: 'numeric' });
+};
 
 const detectClientSessionMeta = () => {
   const ua = typeof navigator !== 'undefined' ? String(navigator.userAgent || '') : '';
@@ -186,6 +196,7 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
   const [aiModel, setAiModel] = useState('gemini-3.8-flash');
 
   const [activeTab, setActiveTab] = useState('profile'); // 'profile' | 'trading' | 'ai'
+  const [isProfileEditing, setIsProfileEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -208,11 +219,38 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
       setGeminiApiKey('');
       setAiApiKey('');
       setAiModel(user.settings?.aiModel || 'gemini-3.8-flash');
+      setIsProfileEditing(false);
       setErrorMsg('');
       setPhotoSuccess(false);
       setIsAvatarPreviewOpen(false);
     }
   }, [user, isOpen]);
+
+  const handleStartProfileEdit = () => {
+    if (user) {
+      setName(user.name || '');
+      setUserId(user.userId || '');
+      setDob(user.dob || '');
+      setEmail(user.email || '');
+      setPhoneNumber(user.phoneNumber || '');
+      setTradingExperience(user.tradingExperience || 'Intermediate');
+    }
+    setErrorMsg('');
+    setIsProfileEditing(true);
+  };
+
+  const handleCancelProfileEdit = () => {
+    if (user) {
+      setName(user.name || '');
+      setUserId(user.userId || '');
+      setDob(user.dob || '');
+      setEmail(user.email || '');
+      setPhoneNumber(user.phoneNumber || '');
+      setTradingExperience(user.tradingExperience || 'Intermediate');
+    }
+    setErrorMsg('');
+    setIsProfileEditing(false);
+  };
 
   useEffect(() => {
     if (!isAvatarPreviewOpen) return;
@@ -268,12 +306,12 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
       const updatedSettings = {
         currency,
         riskPerTrade: Number(riskPerTrade),
-        defaultInstrument,
-        aiModel
+        defaultInstrument
       };
 
       if (isAdmin) {
         updatedSettings.aiProvider = aiProvider;
+        updatedSettings.aiModel = aiModel;
         if (geminiApiKey.trim()) {
           updatedSettings.geminiApiKey = geminiApiKey.trim();
         }
@@ -312,6 +350,7 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
       }
 
       setGlobalCurrency(currency);
+      setIsProfileEditing(false);
       setSaved(true);
       setTimeout(() => {
         setSaved(false);
@@ -448,7 +487,7 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
                       <User size={30} />
                     )}
                   </div>
-                  
+
                   <button
                     type="button"
                     className="profile-avatar-camera-btn"
@@ -463,14 +502,26 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
 
                 {/* Trader Name & Upload Action */}
                 <div style={{ flex: 1, minWidth: '180px', display: 'flex', flexDirection: 'column', gap: '8px', justifyContent: 'center' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <h4 style={{ margin: 0, fontSize: '1.02rem', fontWeight: '600', color: 'var(--text-white)' }}>
-                      {name || user?.name || user?.username || 'Trader'}
-                    </h4>
-                    {photoSuccess && (
-                      <span style={{ fontSize: '0.72rem', color: 'var(--profit)', fontWeight: '500', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        <Check size={12} strokeWidth={2.5} /> Photo Updated!
-                      </span>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <h4 style={{ margin: 0, fontSize: '1.02rem', fontWeight: '600', color: 'var(--text-white)' }}>
+                        {name || user?.name || user?.username || 'Trader'}
+                      </h4>
+                      {photoSuccess && (
+                        <span style={{ fontSize: '0.72rem', color: 'var(--profit)', fontWeight: '500', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <Check size={12} strokeWidth={2.5} /> Photo Updated!
+                        </span>
+                      )}
+                    </div>
+                    {!isProfileEditing && (
+                      <button
+                        type="button"
+                        className="settings-sec-btn-outline profile-edit-toggle-btn"
+                        onClick={handleStartProfileEdit}
+                      >
+                        <Pencil size={13} />
+                        <span>Edit Profile</span>
+                      </button>
                     )}
                   </div>
 
@@ -526,92 +577,146 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
                 </div>
               </div>
 
-              <div className="form-grid-2">
-                <label>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <User size={13} color="#64748b" />
-                    <span>Trader Full Name</span>
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    value={name}
-                    onChange={e => setName(e.target.value)}
-                    placeholder="e.g. Suman Singh"
-                  />
-                </label>
+              {!isProfileEditing ? (
+                <div className="profile-info-grid">
+                  <div className="profile-info-item">
+                    <span className="profile-info-label">
+                      <User size={13} />
+                      <span>Trader Full Name</span>
+                    </span>
+                    <span className="profile-info-value">{user?.name || name || 'Not set'}</span>
+                  </div>
 
-                <label>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <AtSign size={13} color="#64748b" />
-                    <span>Trader Handle / User ID</span>
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    value={userId}
-                    onChange={e => setUserId(e.target.value)}
-                    placeholder="@abc123"
-                  />
-                </label>
-              </div>
+                  <div className="profile-info-item">
+                    <span className="profile-info-label">
+                      <AtSign size={13} />
+                      <span>Trader Handle / User ID</span>
+                    </span>
+                    <span className="profile-info-value">{user?.userId || userId || 'Not set'}</span>
+                  </div>
 
-              <div className="form-grid-2">
-                <label>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Mail size={13} color="#64748b" />
-                    <span>Email Address</span>
-                  </span>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={e => setEmail(e.target.value)}
-                    placeholder="trader@tradejourn.com"
-                  />
-                </label>
+                  <div className="profile-info-item">
+                    <span className="profile-info-label">
+                      <Mail size={13} />
+                      <span>Email Address</span>
+                    </span>
+                    <span className="profile-info-value">{user?.email || email || 'Not set'}</span>
+                  </div>
 
-                <label>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Phone size={13} color="#64748b" />
-                    <span>Mobile No. (Optional)</span>
-                  </span>
-                  <input
-                    type="tel"
-                    value={phoneNumber}
-                    onChange={e => setPhoneNumber(e.target.value)}
-                    placeholder="+91 12345 67890 (Optional)"
-                  />
-                </label>
-              </div>
+                  <div className="profile-info-item">
+                    <span className="profile-info-label">
+                      <Phone size={13} />
+                      <span>Mobile No.</span>
+                    </span>
+                    <span className="profile-info-value">{user?.phoneNumber || phoneNumber || 'Not added'}</span>
+                  </div>
 
-              <div className="form-grid-2">
-                <label>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Calendar size={13} color="#64748b" />
-                    <span>Date of Birth (DOB)</span>
-                  </span>
-                  <input
-                    type="date"
-                    value={dob}
-                    onChange={e => setDob(e.target.value)}
-                  />
-                </label>
+                  <div className="profile-info-item">
+                    <span className="profile-info-label">
+                      <Calendar size={13} />
+                      <span>Date of Birth (DOB)</span>
+                    </span>
+                    <span className="profile-info-value">{formatDisplayDob(user?.dob || dob)}</span>
+                  </div>
 
-                <label>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <ShieldCheck size={13} color="#64748b" />
-                    <span>Trading Experience Level</span>
-                  </span>
-                  <select
-                    value={tradingExperience}
-                    onChange={e => setTradingExperience(e.target.value)}
-                  >
-                    <option value="Beginner">Beginner (0 - 1 years, mastering risk & setups)</option>
-                    <option value="Intermediate">Intermediate (1 - 3 years, prop challenge scaling)</option>
-                    <option value="Expert">Expert (3+ years, funded institutional management)</option>
-                  </select>
-                </label>
-              </div>
+                  <div className="profile-info-item">
+                    <span className="profile-info-label">
+                      <ShieldCheck size={13} />
+                      <span>Trading Experience Level</span>
+                    </span>
+                    <span className="profile-info-value">{user?.tradingExperience || tradingExperience || 'Intermediate'}</span>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="form-grid-2">
+                    <label>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <User size={13} color="#64748b" />
+                        <span>Trader Full Name</span>
+                      </span>
+                      <input
+                        type="text"
+                        required
+                        value={name}
+                        onChange={e => setName(e.target.value)}
+                        placeholder="e.g. Suman Singh"
+                      />
+                    </label>
+
+                    <label>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <AtSign size={13} color="#64748b" />
+                        <span>Trader Handle / User ID</span>
+                      </span>
+                      <input
+                        type="text"
+                        required
+                        value={userId}
+                        onChange={e => setUserId(e.target.value)}
+                        placeholder="@abc123"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="form-grid-2">
+                    <label>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <Mail size={13} color="#64748b" />
+                        <span>Email Address</span>
+                      </span>
+                      <input
+                        type="email"
+                        value={email}
+                        onChange={e => setEmail(e.target.value)}
+                        placeholder="trader@tradejourn.com"
+                      />
+                    </label>
+
+                    <label>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <Phone size={13} color="#64748b" />
+                        <span>Mobile No. (Optional)</span>
+                      </span>
+                      <input
+                        type="tel"
+                        value={phoneNumber}
+                        onChange={e => setPhoneNumber(e.target.value)}
+                        placeholder="+91 12345 67890 (Optional)"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="form-grid-2">
+                    <label>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <Calendar size={13} color="#64748b" />
+                        <span>Date of Birth (DOB)</span>
+                      </span>
+                      <input
+                        type="date"
+                        value={dob}
+                        onChange={e => setDob(e.target.value)}
+                      />
+                    </label>
+
+                    <label>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <ShieldCheck size={13} color="#64748b" />
+                        <span>Trading Experience Level</span>
+                      </span>
+                      <select
+                        value={tradingExperience}
+                        onChange={e => setTradingExperience(e.target.value)}
+                      >
+                        <option value="Beginner">Beginner (0 - 1 years, mastering risk & setups)</option>
+                        <option value="Intermediate">Intermediate (1 - 3 years, prop challenge scaling)</option>
+                        <option value="Expert">Expert (3+ years, funded institutional management)</option>
+                      </select>
+                    </label>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -730,21 +835,32 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
                 </>
               )}
 
-              <label>
-                <span>Selected AI Model</span>
-                <select value={aiModel} onChange={e => setAiModel(e.target.value)}>
-                  <option value="gemini-3.8-flash">⚡ gemini-3.8-flash (Latest Fast & Free - Recommended)</option>
-                  <option value="gemini-3.8-pro">🧠 gemini-3.8-pro (Deep Institutional Reasoning)</option>
-                  <option value="gemini-3.5-flash">⚡ gemini-3.5-flash (High Speed)</option>
-                  <option value="auto">🔄 Auto-Detect (Best Available for Engine)</option>
-                  {isAdmin && (
-                    <>
-                      <option value="gpt-4o-mini">gpt-4o-mini (Faster, cost-effective)</option>
-                      <option value="gpt-4o">gpt-4o (Deep hedge-fund reasoning)</option>
-                    </>
-                  )}
-                </select>
-              </label>
+              {isAdmin ? (
+                <label>
+                  <span>Selected AI Model</span>
+                  <select value={aiModel} onChange={e => setAiModel(e.target.value)}>
+                    <option value="gemini-3.8-flash">⚡ gemini-3.8-flash (Latest Fast &amp; Free - Recommended)</option>
+                    <option value="gemini-3.8-pro">🧠 gemini-3.8-pro (Deep Institutional Reasoning)</option>
+                    <option value="gemini-3.5-flash">⚡ gemini-3.5-flash (High Speed)</option>
+                    <option value="gemini-2.0-flash">⚡ gemini-2.0-flash (Fast &amp; Multimodal)</option>
+                    <option value="gemini-1.5-flash">🛡️ gemini-1.5-flash (Production Standard)</option>
+                    <option value="gemini-1.5-pro">🧠 gemini-1.5-pro (Deep Quantitative)</option>
+                    <option value="auto">🔄 Auto-Detect (Best Available for Engine)</option>
+                    <option value="gpt-4o-mini">gpt-4o-mini (Faster, cost-effective)</option>
+                    <option value="gpt-4o">gpt-4o (Deep hedge-fund reasoning)</option>
+                  </select>
+                </label>
+              ) : (
+                <div className="settings-ai-readonly-card">
+                  <div className="settings-ai-readonly-header">
+                    <span>Selected AI Model</span>
+                    <span className="settings-ai-admin-badge">Managed by Admin</span>
+                  </div>
+                  <div className="settings-ai-readonly-value">
+                    {user?.settings?.aiModel || aiModel}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1011,34 +1127,38 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
             </div>
           )}
 
-          </div>
+        </div>
 
-          {activeTab !== 'security' ? (
-            <div style={{ flexShrink: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--border-subtle)' }}>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                Logged in as <strong style={{ color: 'var(--text-white)', fontWeight: 500 }}>{user?.userId || user?.name}</strong>
-              </div>
-              <div style={{ display: 'flex', gap: '10px' }}>
-                {!isPage && onClose && (
+        {(activeTab === 'trading' || (activeTab === 'profile' && isProfileEditing) || (activeTab === 'ai' && isAdmin)) ? (
+          <div style={{ flexShrink: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--border-subtle)' }}>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+              Logged in as <strong style={{ color: 'var(--text-white)', fontWeight: 500 }}>{user?.userId || user?.name}</strong>
+            </div>
+            <div style={{ display: 'flex', gap: '10px' }}>
+              {activeTab === 'profile' && isProfileEditing ? (
+                <button type="button" className="btn-ghost" onClick={handleCancelProfileEdit} disabled={saving}>Cancel</button>
+              ) : (
+                !isPage && onClose && (
                   <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-                )}
-                <button type="submit" className="btn-primary" disabled={saving}>
-                  {saved ? <><Check size={16} /> Saved Successfully</> : saving ? 'Saving Profile...' : 'Save Changes'}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div style={{ flexShrink: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--border-subtle)' }}>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                Signed in as <strong style={{ color: 'var(--text-white)', fontWeight: 500 }}>{user?.userId || user?.name}</strong>
-              </div>
-              {!isPage && onClose && (
-                <button type="button" className="btn-ghost" onClick={onClose}>Close</button>
+                )
               )}
+              <button type="submit" className="btn-primary" disabled={saving}>
+                {saved ? <><Check size={16} /> Saved Successfully</> : saving ? 'Saving Profile...' : 'Save Changes'}
+              </button>
             </div>
-          )}
-        </form>
-      </>
+          </div>
+        ) : (
+          <div style={{ flexShrink: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--border-subtle)' }}>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+              Signed in as <strong style={{ color: 'var(--text-white)', fontWeight: 500 }}>{user?.userId || user?.name}</strong>
+            </div>
+            {!isPage && onClose && (
+              <button type="button" className="btn-ghost" onClick={onClose}>Close</button>
+            )}
+          </div>
+        )}
+      </form>
+    </>
   );
 
   const avatarLightbox = isAvatarPreviewOpen && avatar && (

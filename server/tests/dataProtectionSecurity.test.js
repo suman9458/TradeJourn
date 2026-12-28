@@ -564,14 +564,44 @@ describe('Preventive Database Data Protection & Integrity Security Suite', () =>
       const logs = await TradeAuditLog.find({ userId: user._id, tradeId: syncTrade._id }).lean();
       assert.equal(logs.some((l) => l.eventType === 'MT5 Trade Synced'), true);
 
-      // Verify MT5AuditLog doesn't store plaintext login during cloud connect
-      const userToken = jwt.sign({ id: user._id, tokenVersion: 0 }, process.env.JWT_SECRET, { expiresIn: '1h' });
-      await httpJson(server, 'POST', '/api/mt5/cloud/connect', {
-        token: userToken,
-        body: { serverName: 'CloudBroker', login: '77112233', password: 'investor_secret_never_saved', tradeMode: 'demo', initialBalance: 5000 }
-      });
-      const rawAudit = await mongoose.connection.db.collection('mt5auditlogs').findOne({ event: 'cloud_account_connected' });
-      assert.equal(rawAudit.details?.login, undefined);
+      // Verify MT5AuditLog doesn't store plaintext login during cloud connect (with live MetaApi response)
+      const prevMetaToken = process.env.META_API_TOKEN;
+      const origFetch = global.fetch;
+      process.env.META_API_TOKEN = 'test_meta_api_token_123';
+      global.fetch = async (url, opts) => {
+        const s = String(url);
+        if (s.includes('agiliumtrade.')) {
+          if (s.includes('/account-information')) {
+            return new Response(JSON.stringify({ balance: 5432.10, equity: 5432.10, margin: 0, freeMargin: 5432.10, marginLevel: 0, currency: 'USD', leverage: 100 }), { status: 200 });
+          }
+          if (s.includes('/positions')) {
+            return new Response(JSON.stringify([]), { status: 200 });
+          }
+          if (s.endsWith('/accounts/meta_acc_audit_1')) {
+            return new Response(JSON.stringify({ id: 'meta_acc_audit_1', state: 'DEPLOYED', connectionStatus: 'CONNECTED', region: 'new-york' }), { status: 200 });
+          }
+          if (s.endsWith('/users/current/accounts') && (!opts?.method || opts.method === 'GET')) {
+            return new Response(JSON.stringify([{ id: 'meta_acc_audit_1', login: '77112233', state: 'DEPLOYED', connectionStatus: 'CONNECTED', region: 'new-york' }]), { status: 200 });
+          }
+          return new Response(JSON.stringify({}), { status: 200 });
+        }
+        return origFetch(url, opts);
+      };
+      try {
+        const userToken = jwt.sign({ id: user._id, tokenVersion: 0 }, process.env.JWT_SECRET, { expiresIn: '1h' });
+        const cloudConnectOut = await httpJson(server, 'POST', '/api/mt5/cloud/connect', {
+          token: userToken,
+          body: { serverName: 'CloudBroker', login: '77112233', password: 'investor_secret_never_saved', tradeMode: 'demo' }
+        });
+        assert.equal(cloudConnectOut.status, 200);
+        assert.equal(cloudConnectOut.body.account.balance, 5432.10);
+        const rawAudit = await mongoose.connection.db.collection('mt5auditlogs').findOne({ event: 'cloud_account_connected' });
+        assert.equal(rawAudit.details?.login, undefined);
+      } finally {
+        global.fetch = origFetch;
+        if (prevMetaToken === undefined) delete process.env.META_API_TOKEN;
+        else process.env.META_API_TOKEN = prevMetaToken;
+      }
     });
   });
 
@@ -724,6 +754,28 @@ describe('Preventive Database Data Protection & Integrity Security Suite', () =>
       assert.equal(reviewRes.status, 200);
       assert.equal(reviewRes.body.reviews.yearly.tradeCount, 3);
       assert.equal(reviewRes.body.reviews.yearly.totalProfitUSD, 400);
+
+      // Concurrent dashboard burst coalesces safely while maintaining exact sorting and tamper exclusion
+      const [burstKpi, burstBreak, burstEarly, burstCurve, burstCal, burstReview, daySliceRes] = await Promise.all([
+        httpJson(server, 'GET', '/api/analytics/kpis', { token }),
+        httpJson(server, 'GET', '/api/analytics/breakdowns', { token }),
+        httpJson(server, 'GET', '/api/analytics/early-exits', { token }),
+        httpJson(server, 'GET', '/api/analytics/equity-curve', { token }),
+        httpJson(server, 'GET', '/api/analytics/calendar?month=2026-12', { token }),
+        httpJson(server, 'GET', '/api/reviews', { token }),
+        httpJson(server, 'GET', '/api/trades?startDate=2026-12-21&endDate=2026-12-21&includeFacets=false', { token })
+      ]);
+      assert.equal(burstKpi.body.stats.totalTrades, 3);
+      assert.equal(burstBreak.body.integritySummary.tamperedCount, 1);
+      assert.equal(burstEarly.body.data.totalTrades, 3);
+      assert.equal(burstCurve.body.curve.length, 3);
+      assert.equal(burstCurve.body.curve[0].date <= burstCurve.body.curve[2].date, true);
+      assert.equal(burstCal.body.days['2026-12-21'].profitUSD, 300);
+      assert.equal(burstReview.body.reviews.yearly.tradeCount, 3);
+      assert.equal(daySliceRes.status, 200);
+      assert.equal(daySliceRes.body.trades.length, 1);
+      assert.equal(daySliceRes.body.filterCounts, null);
+      assert.equal(daySliceRes.body.structuredCounts, null);
 
       // AI Coach Rule Analysis & AI Journal Tools exclude tampered trade
       let coachJson = null;

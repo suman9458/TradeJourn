@@ -4,7 +4,12 @@ import {
   getTradeProfitUSD,
   getTradeR,
   formatProfitFactor,
-  computeReviewMatrices
+  computeReviewMatrices,
+  computePeriodDateWindow,
+  formatReviewDateRange,
+  filterTradesForReviewPeriod,
+  buildFallbackPeriodReview,
+  resolveWeaknessCategoryState
 } from '../src/utils/reviewMetrics.js';
 import {
   getLocalTodayDateString,
@@ -828,5 +833,101 @@ describe('reviewMetrics quantitative formulas', () => {
     const fbRisk = computeRiskPerTradeDistribution({ trades: mixedTrades });
     assert.equal(fbRisk.eligibleTrades, 2);
     assert.deepEqual(fbRisk.categories.map((c) => c.count), [0, 1, 1, 0]);
+  });
+
+  it('computes rolling review periods, date ranges, multi-weakness expansion, and highlight states consistently', () => {
+    const todayStr = '2026-12-28';
+    assert.deepEqual(computePeriodDateWindow('daily', todayStr), {
+      startDate: '2026-12-28',
+      endDate: '2026-12-28'
+    });
+    assert.deepEqual(computePeriodDateWindow('weekly', todayStr), {
+      startDate: '2026-12-21',
+      endDate: '2026-12-28'
+    });
+    assert.deepEqual(computePeriodDateWindow('monthly', todayStr), {
+      startDate: '2026-11-28',
+      endDate: '2026-12-28'
+    });
+    assert.deepEqual(computePeriodDateWindow('yearly', todayStr), {
+      startDate: '2025-12-28',
+      endDate: '2026-12-28'
+    });
+
+    assert.equal(formatReviewDateRange('2026-12-28', '2026-12-28', 'daily'), '28 Dec 2026');
+    assert.equal(formatReviewDateRange('2026-12-21', '2026-12-28', 'weekly'), '21 Dec – 28 Dec 2026');
+    assert.equal(formatReviewDateRange('2025-12-28', '2026-12-28', 'yearly'), '28 Dec 2025 – 28 Dec 2026');
+
+    const sampleTrades = [
+      { _id: '1', date: '2026-12-28', session: 'London', setupRating: 'A+', instrument: 'EURUSD', result: 'WIN', takeProfit: 500, rr: 2.5, rResult: 2.5, disciplineScore: 95, mistakes: ['None'], reasonEarlyExit: 'None' },
+      { _id: '2', date: '2026-12-26', session: 'London', setupRating: 'A', instrument: 'GBPUSD', result: 'BE', takeProfit: 0, rResult: 0, disciplineScore: 90, mistakes: ['None'], reasonEarlyExit: 'None' },
+      { _id: '3', date: '2026-12-22', session: 'Asian', setupRating: 'C', instrument: 'BTCUSD', result: 'LOSS', takeProfit: 200, rResult: -1, disciplineScore: 60, mistakes: ['FOMO'], reasonEarlyExit: 'Fear' },
+      { _id: '4', date: '2026-12-10', session: 'New York', setupRating: 'D', instrument: 'XAUUSD', result: 'LOSS', takeProfit: 350, rResult: -1, disciplineScore: 55, mistakes: ['Revenge Trading'], reasonEarlyExit: 'None' },
+      { _id: '5', date: '2026-12-28', session: 'London', setupRating: 'A+', instrument: 'EURUSD', result: 'PENDING', takeProfit: 900, rResult: 4 }
+    ];
+
+    // Daily excludes future/older trades AND fallback review ignores PENDING
+    const dailyFiltered = filterTradesForReviewPeriod(sampleTrades, 'daily', todayStr);
+    assert.equal(dailyFiltered.length, 2);
+
+    const dailyReview = buildFallbackPeriodReview(sampleTrades, 'daily', todayStr);
+    assert.equal(dailyReview.hasData, true);
+    assert.equal(dailyReview.tradeCount, 1);
+    assert.equal(dailyReview.wins, 1);
+    assert.equal(dailyReview.losses, 0);
+    assert.equal(dailyReview.hasLosses, false);
+    assert.equal(dailyReview.totalProfitUSD, 500);
+    assert.equal(dailyReview.bestTrade._id, '1');
+    assert.equal(dailyReview.worstTrade, null);
+
+    // Weekly includes 21 Dec..28 Dec -> 3 completed (WIN 500, BE 0, LOSS -200)
+    const weeklyReview = buildFallbackPeriodReview(sampleTrades, 'weekly', todayStr);
+    assert.equal(weeklyReview.tradeCount, 3);
+    assert.equal(weeklyReview.wins, 1);
+    assert.equal(weeklyReview.losses, 1);
+    assert.equal(weeklyReview.be, 1);
+    assert.equal(weeklyReview.totalProfitUSD, 300);
+    assert.equal(weeklyReview.bestTrade._id, '1');
+    assert.equal(weeklyReview.worstTrade._id, '3');
+
+    // All-losses period never returns a LOSS as bestTrade
+    const allLossReview = buildFallbackPeriodReview([sampleTrades[2], sampleTrades[3]], 'monthly', todayStr);
+    assert.equal(allLossReview.tradeCount, 2);
+    assert.equal(allLossReview.bestTrade, null);
+    assert.equal(allLossReview.worstTrade._id, '4');
+
+    // Zero-trade period returns hasData=false cleanly
+    const emptyReview = buildFallbackPeriodReview(sampleTrades, 'daily', '2026-01-01');
+    assert.equal(emptyReview.hasData, false);
+    assert.equal(emptyReview.tradeCount, 0);
+
+    // Multi-weakness expansion + 3-state resolution
+    const fullMatrices = computeReviewMatrices(sampleTrades.slice(0, 4));
+    assert.equal(fullMatrices.avoidance.allSessions.length, 2);
+    assert.equal(fullMatrices.avoidance.allSessions[0].name, 'New York');
+    assert.equal(fullMatrices.avoidance.allSessions[1].name, 'Asian');
+    assert.equal(fullMatrices.avoidance.disciplineLeak.rankedMistakes.length, 2);
+
+    assert.equal(
+      resolveWeaknessCategoryState({ hasAudits: false, hasAvoid: false, allPositive: false }).status,
+      'insufficient'
+    );
+    assert.equal(
+      resolveWeaknessCategoryState({ hasAudits: true, hasAvoid: false, allPositive: false }).status,
+      'insufficient'
+    );
+    assert.equal(
+      resolveWeaknessCategoryState({ hasAudits: true, hasAvoid: false, allPositive: true }).status,
+      'clear'
+    );
+    assert.equal(
+      resolveWeaknessCategoryState({
+        hasAudits: true,
+        hasAvoid: true,
+        primaryItem: fullMatrices.avoidance.session,
+        allItems: fullMatrices.avoidance.allSessions
+      }).items.length,
+      2
+    );
   });
 });

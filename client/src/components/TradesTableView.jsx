@@ -12,14 +12,12 @@ import {
   X,
   FileText,
   Camera,
-  Image as ImageIcon,
   UploadCloud,
   Maximize2,
   LayoutGrid,
   List,
   Plus,
   Download,
-  Edit3,
   Check,
   ZoomIn,
   ZoomOut,
@@ -32,7 +30,8 @@ import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useToast } from '../context/ToastContext';
 import { exportTradeHistoryPDF } from '../utils/exportPDF';
-import { compressImageFile, processAndUploadChartImage, getTradeImages, processAndUploadMultipleImages } from '../utils/imageHelper';
+import { TradeAuditModal } from './tradeAudit/TradeAuditModal';
+import { processAndUploadChartImage, getTradeImages } from '../utils/imageHelper';
 import {
   normalizeTradeResult,
   getTradeProfitUSD,
@@ -40,9 +39,6 @@ import {
   getTradePips,
   getTradeR,
   getLocalTodayDateString,
-  isValidCalendarDate,
-  isValidTimeHHmm,
-  normalizeTimeHHmm,
   hasNonCanonicalTradeIdentifiers,
   INITIAL_LEDGER_FILTERS,
   LEDGER_FILTER_GROUPS,
@@ -102,31 +98,15 @@ export const TradesTableView = ({
   const fetchAbortRef = useRef(null);
   const fetchSeqRef = useRef(0);
   const standardizedOnceRef = useRef(false);
-  const [isEditingMeta, setIsEditingMeta] = useState(false);
-  const [editedInstrument, setEditedInstrument] = useState('');
-  const [editedDate, setEditedDate] = useState('');
-  const [editedTime, setEditedTime] = useState('');
-  const [savingMeta, setSavingMeta] = useState(false);
   const [selectedTrade, setSelectedTrade] = useState(() => {
     if (typeof window !== 'undefined' && window.location.search.includes('openDetail=true')) {
       return (Array.isArray(initialTrades) && initialTrades[0]) ? initialTrades[0] : null;
     }
     return null;
   });
-  const [isEditingNotes, setIsEditingNotes] = useState(() => {
+  const [openAuditInNotes, setOpenAuditInNotes] = useState(() => {
     return typeof window !== 'undefined' && window.location.search.includes('editNotes=true');
   });
-  const [editedNotes, setEditedNotes] = useState(() => {
-    if (typeof window !== 'undefined' && window.location.search.includes('openDetail=true')) {
-      const trade = (Array.isArray(initialTrades) && initialTrades[0]) ? initialTrades[0] : null;
-      return trade?.notes || '';
-    }
-    return '';
-  });
-  const [savingNotes, setSavingNotes] = useState(false);
-  const [detailZoom, setDetailZoom] = useState(false);
-  const [detailZoomIndex, setDetailZoomIndex] = useState(0);
-  const [updatingImage, setUpdatingImage] = useState(false);
   const [layoutMode, setLayoutMode] = useState('table'); // 'table' | 'gallery'
   const [lightboxImage, setLightboxImage] = useState(null);
   const [activeChartTrade, setActiveChartTrade] = useState(null);
@@ -135,17 +115,11 @@ export const TradesTableView = ({
   const [chartUrlInput, setChartUrlInput] = useState('');
   const [isChartDragging, setIsChartDragging] = useState(false);
   const chartUploadInputRef = useRef(null);
-  const detailFileInputRef = useRef(null);
   const [chartZoomScale, setChartZoomScale] = useState(1);
-  const [detailZoomScale, setDetailZoomScale] = useState(1);
 
   useEffect(() => {
     setChartZoomScale(1);
   }, [activeChartTrade, activeChartImageIndex]);
-
-  useEffect(() => {
-    setDetailZoomScale(1);
-  }, [detailZoom, detailZoomIndex]);
 
   // Keyboard navigation & Clipboard paste support while Chart Modal is open
   useEffect(() => {
@@ -256,138 +230,9 @@ export const TradesTableView = ({
     }
   };
 
-  const handleUpdateTradeImage = async (file) => {
-    if (!file || !selectedTrade) return;
-    const currentImgs = getTradeImages(selectedTrade);
-    if (currentImgs.length >= 3) {
-      showToast('Maximum 3 images allowed per trade. Please remove an existing image first.', 'warning', { dedupeKey: 'max-images-limit' });
-      return;
-    }
-    try {
-      setUpdatingImage(true);
-      const cdnUrl = await processAndUploadChartImage(file);
-      if (!cdnUrl) return;
-      const updatedImages = [...currentImgs, cdnUrl].slice(0, 3);
-      const updatePayload = {
-        images: updatedImages,
-        screenshotUrl: updatedImages[0] || '',
-        imageUrl: updatedImages[0] || ''
-      };
-      await api.updateTrade(selectedTrade._id, updatePayload);
-      const updated = { ...selectedTrade, ...updatePayload };
-      setSelectedTrade(updated);
-      setTrades(prev => prev.map(t => t._id === selectedTrade._id ? updated : t));
-      setMasterTrades(prev => prev.map(t => t._id === selectedTrade._id ? updated : t));
-      if (activeChartTrade && activeChartTrade._id === selectedTrade._id) {
-        setActiveChartTrade(updated);
-      }
-      if (onTradeUpdated) onTradeUpdated(updated);
-    } catch (err) {
-      showToast(err.message || 'Your screenshot could not be uploaded.', 'error', { dedupeKey: 'trade-detail-img-err' });
-    } finally {
-      setUpdatingImage(false);
-      if (detailFileInputRef.current) detailFileInputRef.current.value = '';
-    }
-  };
-
-  const handleRemoveTradeImageAt = async (indexToRemove) => {
-    if (!selectedTrade) return;
-    const currentImgs = getTradeImages(selectedTrade);
-    const updatedImages = currentImgs.filter((_, idx) => idx !== indexToRemove);
-    try {
-      setUpdatingImage(true);
-      const updatePayload = {
-        images: updatedImages,
-        screenshotUrl: updatedImages[0] || '',
-        imageUrl: updatedImages[0] || ''
-      };
-      await api.updateTrade(selectedTrade._id, updatePayload);
-      const updated = { ...selectedTrade, ...updatePayload };
-      setSelectedTrade(updated);
-      setTrades(prev => prev.map(t => t._id === selectedTrade._id ? updated : t));
-      setMasterTrades(prev => prev.map(t => t._id === selectedTrade._id ? updated : t));
-      if (activeChartTrade && activeChartTrade._id === selectedTrade._id) {
-        setActiveChartTrade(updated);
-      }
-      if (onTradeUpdated) onTradeUpdated(updated);
-    } catch (err) {
-      showToast(err.message || 'Could not remove trade image.', 'error', { dedupeKey: 'trade-detail-rm-err' });
-    } finally {
-      setUpdatingImage(false);
-    }
-  };
-
   const openTradeDetails = (trade) => {
+    setOpenAuditInNotes(false);
     setSelectedTrade(trade);
-    setIsEditingNotes(false);
-    setEditedNotes(trade?.notes || '');
-    setIsEditingMeta(false);
-    setEditedInstrument(trade?.instrument || '');
-    setEditedDate(trade?.date || '');
-    setEditedTime(trade?.time || '00:00');
-  };
-
-  const handleSaveTradeMeta = async () => {
-    if (!selectedTrade) return;
-    const nextPair = String(editedInstrument || '').trim().toUpperCase();
-    const nextDate = String(editedDate || '').trim();
-    const nextTime = normalizeTimeHHmm(String(editedTime || '00:00').trim());
-
-    if (!nextPair) {
-      showToast('Please enter a valid pair / instrument.', 'warning');
-      return;
-    }
-    if (!isValidCalendarDate(nextDate)) {
-      showToast('Please enter a valid date (YYYY-MM-DD).', 'warning');
-      return;
-    }
-    if (!isValidTimeHHmm(nextTime)) {
-      showToast('Please enter a valid time (HH:mm).', 'warning');
-      return;
-    }
-
-    try {
-      setSavingMeta(true);
-      const res = await api.updateTrade(selectedTrade._id, {
-        instrument: nextPair,
-        date: nextDate,
-        time: nextTime,
-        autoIdentifier: true
-      });
-      const updated = res?.trade || {
-        ...selectedTrade,
-        instrument: nextPair,
-        date: nextDate,
-        time: nextTime
-      };
-      setSelectedTrade(updated);
-      setIsEditingMeta(false);
-      fetchTrades();
-      if (onTradeUpdated) onTradeUpdated(updated);
-    } catch (err) {
-      showToast(err.message || 'Failed to update trade pair, date, or time.', 'error', { dedupeKey: 'trade-meta-err' });
-    } finally {
-      setSavingMeta(false);
-    }
-  };
-
-  const handleSaveNotes = async () => {
-    if (!selectedTrade) return;
-    try {
-      setSavingNotes(true);
-      const updatedNotes = editedNotes.trim();
-      await api.updateTrade(selectedTrade._id, { notes: updatedNotes });
-      const updated = { ...selectedTrade, notes: updatedNotes };
-      setSelectedTrade(updated);
-      setTrades(prev => prev.map(t => t._id === selectedTrade._id ? updated : t));
-      setMasterTrades(prev => prev.map(t => t._id === selectedTrade._id ? updated : t));
-      setIsEditingNotes(false);
-      if (onTradeUpdated) onTradeUpdated(updated);
-    } catch (err) {
-      showToast(err.message || 'Failed to save execution notes.', 'error', { dedupeKey: 'trade-notes-err' });
-    } finally {
-      setSavingNotes(false);
-    }
   };
 
   const activeFilterEntries = useMemo(() => {
@@ -1505,685 +1350,31 @@ export const TradesTableView = ({
         </div>
       </div>
 
-      {/* Trade Detail Slide-Over Modal */}
-      {selectedTrade && (
-        <div className="modal-overlay" onClick={() => setSelectedTrade(null)}>
-          <div className="modal-content" onClick={e => e.stopPropagation()} style={{ maxWidth: '680px' }}>
-            <div className="modal-header">
-              <div style={{ flex: 1 }}>
-                <h3 style={{ fontSize: '1.25rem' }}>{selectedTrade.tradeName}</h3>
-                {isEditingMeta ? (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', marginTop: '8px' }}>
-                    <input
-                      type="text"
-                      aria-label="Pair"
-                      value={editedInstrument}
-                      onChange={e => setEditedInstrument(e.target.value)}
-                      placeholder="Pair (e.g. GOLD)"
-                      style={{
-                        width: '120px',
-                        padding: '5px 8px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--border-color)',
-                        background: 'var(--bg-secondary)',
-                        color: 'var(--text-primary)',
-                        fontSize: '0.8rem'
-                      }}
-                    />
-                    <input
-                      type="date"
-                      aria-label="Trade Date"
-                      value={editedDate}
-                      onChange={e => setEditedDate(e.target.value)}
-                      style={{
-                        padding: '5px 8px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--border-color)',
-                        background: 'var(--bg-secondary)',
-                        color: 'var(--text-primary)',
-                        fontSize: '0.8rem'
-                      }}
-                    />
-                    <input
-                      type="time"
-                      aria-label="Trade Time"
-                      value={editedTime}
-                      onChange={e => setEditedTime(e.target.value)}
-                      style={{
-                        padding: '5px 8px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--border-color)',
-                        background: 'var(--bg-secondary)',
-                        color: 'var(--text-primary)',
-                        fontSize: '0.8rem'
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      disabled={savingMeta}
-                      onClick={handleSaveTradeMeta}
-                      style={{ padding: '5px 10px', fontSize: '0.76rem' }}
-                    >
-                      {savingMeta ? 'Saving...' : 'Save'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      disabled={savingMeta}
-                      onClick={() => setIsEditingMeta(false)}
-                      style={{ padding: '5px 10px', fontSize: '0.76rem' }}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <p style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', marginTop: '3px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span>{selectedTrade.date} at {selectedTrade.time} • {selectedTrade.instrument} ({selectedTrade.session})</span>
-                    {!user?.isDemo && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditedInstrument(selectedTrade.instrument || '');
-                          setEditedDate(selectedTrade.date || '');
-                          setEditedTime(selectedTrade.time || '00:00');
-                          setIsEditingMeta(true);
-                        }}
-                        style={{
-                          background: 'transparent',
-                          border: '1px solid var(--border-color)',
-                          borderRadius: '6px',
-                          padding: '2px 7px',
-                          fontSize: '0.72rem',
-                          color: 'var(--text-secondary)',
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '4px'
-                        }}
-                      >
-                        <Edit3 size={11} /> Edit Pair / Date / Time
-                      </button>
-                    )}
-                  </p>
-                )}
-              </div>
-              <button className="btn-close" onClick={() => setSelectedTrade(null)}>
-                <X size={20} />
-              </button>
-            </div>
-
-            {/* Quick Metrics */}
-            {(() => {
-              const normModalRes = normalizeTradeResult(selectedTrade);
-              const effModalR = getTradeR(selectedTrade);
-              const modalSide = getTradeDisplaySide(selectedTrade);
-              const isSwitchingModal = updatingDirectionId === (selectedTrade._id || selectedTrade.id);
-              return (
-                <>
-                  <div className="detail-stat-grid">
-                    <div className="detail-stat-card">
-                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: '400' }}>PnL Return</span>
-                      <p style={{ fontSize: '1.15rem', fontWeight: '500', color: normModalRes === 'WIN' ? 'var(--profit)' : normModalRes === 'LOSS' ? 'var(--loss)' : 'var(--text-muted)' }}>
-                        {normModalRes} ({formatR(effModalR)}) • {formatPnL(selectedTrade)}
-                      </p>
-                    </div>
-
-                    <div className="detail-stat-card">
-                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: '400' }}>Discipline Audit</span>
-                      <p style={{ fontSize: '1.3rem', fontWeight: '500', color: selectedTrade.disciplineScore >= 75 ? 'var(--profit)' : 'var(--warning)' }}>
-                        {selectedTrade.disciplineScore}/100 ({selectedTrade.tradeGrade})
-                      </p>
-                    </div>
-
-                    <div className="detail-stat-card">
-                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: '400' }}>Setup & Emotion</span>
-                      <p className="detail-stat-white-text" style={{ fontSize: '1.15rem', fontWeight: '500', color: 'var(--text-white)' }}>
-                        {selectedTrade.setupRating} • {selectedTrade.emotion}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Comprehensive Execution Breakdown */}
-                  <div className="detail-breakdown-card detail-breakdown-grid">
-                    <p>
-                      <strong>Trade Side:</strong>{' '}
-                      <button
-                        type="button"
-                        disabled={isSwitchingModal}
-                        onClick={(e) => handleToggleDirection(selectedTrade, e)}
-                        title="Click to toggle BUY / SELL (preserves macro bias)"
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          cursor: 'pointer',
-                          padding: 0,
-                          marginLeft: '4px'
-                        }}
-                      >
-                        <span className={`badge ${modalSide === 'Sell' ? 'badge-loss' : 'badge-win'}`} style={{ cursor: 'pointer', padding: '3px 8px' }}>
-                          {isSwitchingModal
-                            ? 'Updating...'
-                            : (modalSide === 'Sell' ? '▼ SELL (Click to switch)' : '▲ BUY (Click to switch)')}
-                        </span>
-                      </button>
-                    </p>
-                    <p><strong>Macro Bias:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.bias || 'Bullish'}</span></p>
-                    <p><strong>Session:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.session}</span></p>
-                    <p><strong>Technical Level:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.levelTraded || '-'}</span></p>
-                    <p><strong>Entry Trigger:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.entryType}</span></p>
-                    <p><strong>Take Profit ({currency}):</strong> <span style={{ color: 'var(--profit)', fontFamily: 'var(--font-mono)', fontWeight: '500' }}>
-                      {(() => {
-                        let tp = selectedTrade.takeProfit ?? selectedTrade.takeProfitUSD;
-                        if (!tp) {
-                          try {
-                            const overrides = JSON.parse(localStorage.getItem('tradejourn_tp_overrides') || '{}');
-                            tp = overrides[selectedTrade._id] || overrides[`${selectedTrade.tradeName}_${selectedTrade.date}_${selectedTrade.time || '00:00'}`] || overrides[`${selectedTrade.date}_${selectedTrade.time || '00:00'}`];
-                          } catch (e) { }
-                        }
-                        return format(tp || 0, { showSign: false, decimals: currency === 'JPY' ? 0 : 2 });
-                      })()}
-                    </span></p>
-                    <p><strong>Market Regime:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.marketCondition}</span></p>
-                    <p><strong>Early Exit Catalyst:</strong> <span style={{ color: 'var(--text-secondary)' }}>{selectedTrade.reasonEarlyExit}</span></p>
-                    <p><strong>Mistakes Recorded:</strong> <span style={{ color: '#ff6685' }}>{(selectedTrade.mistakes || []).join(', ') || 'None (Clean Execution)'}</span></p>
-                  </div>
-                </>
-              );
-            })()}
-
-            {/* Notes Section */}
-            <div className="detail-notes-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <p className="detail-notes-title">
-                    Trader Execution Notes
-                  </p>
-                  {selectedTrade.notes && (
-                    <span className="detail-notes-badge">
-                      Logged
-                    </span>
-                  )}
-                </div>
-
-                {!isEditingNotes && (
-                  <button
-                    type="button"
-                    className="detail-notes-action-btn"
-                    onClick={() => {
-                      setEditedNotes(selectedTrade.notes || '');
-                      setIsEditingNotes(true);
-                    }}
-                  >
-                    <Edit3 size={13} /> {selectedTrade.notes ? 'Edit Notes' : '+ Add Note'}
-                  </button>
-                )}
-              </div>
-
-              {isEditingNotes ? (
-                <div style={{ marginTop: '8px' }}>
-                  <textarea
-                    className="detail-notes-textarea"
-                    value={editedNotes}
-                    onChange={(e) => setEditedNotes(e.target.value)}
-                    placeholder="Enter your post-trade execution analysis, emotional state, psychology notes, or lessons learned..."
-                    rows={4}
-                    autoFocus
-                  />
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '10px' }}>
-                    <button
-                      type="button"
-                      className="detail-notes-cancel-btn"
-                      onClick={() => setIsEditingNotes(false)}
-                      disabled={savingNotes}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      className="detail-notes-save-btn"
-                      onClick={handleSaveNotes}
-                      disabled={savingNotes}
-                    >
-                      <Check size={14} /> {savingNotes ? 'Saving...' : 'Save Notes'}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div>
-                  {selectedTrade.notes ? (
-                    <p className="detail-notes-content-text">
-                      {selectedTrade.notes}
-                    </p>
-                  ) : (
-                    <div
-                      className="detail-notes-empty-box"
-                      onClick={() => {
-                        setEditedNotes('');
-                        setIsEditingNotes(true);
-                      }}
-                    >
-                      <p className="detail-notes-empty-text">
-                        No execution notes entered for this trade.
-                      </p>
-                      <span className="detail-notes-empty-action">
-                        <Plus size={13} /> Click here to add post-trade execution notes
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Chart Screenshot & Technical Execution Card */}
-            <div className="detail-chart-card" style={{ marginTop: '16px', padding: '16px', borderRadius: '10px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Camera size={16} className="detail-chart-icon" style={{ color: 'var(--accent-cyan)' }} />
-                  <span className="detail-chart-title" style={{ fontSize: '0.78rem', color: 'var(--accent-cyan)', textTransform: 'uppercase', fontWeight: '600' }}>
-                    Technical Charts & Screenshots
-                  </span>
-                  <span style={{
-                    fontSize: '0.68rem',
-                    background: getTradeImages(selectedTrade).length === 3 ? 'rgba(0, 245, 155, 0.15)' : 'rgba(0, 210, 255, 0.15)',
-                    color: getTradeImages(selectedTrade).length === 3 ? 'var(--profit)' : 'var(--accent-cyan)',
-                    padding: '2px 8px',
-                    borderRadius: 'var(--radius-pill)',
-                    fontWeight: '500'
-                  }}>
-                    {getTradeImages(selectedTrade).length}/3 IMAGES
-                  </span>
-                </div>
-
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <input
-                    type="file"
-                    ref={detailFileInputRef}
-                    accept="image/*"
-                    style={{ display: 'none' }}
-                    onChange={e => e.target.files?.[0] && handleUpdateTradeImage(e.target.files[0])}
-                  />
-                  {getTradeImages(selectedTrade).length < 3 && (
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      style={{ fontSize: '0.74rem', padding: '4px 10px', display: 'flex', alignItems: 'center', gap: '4px', color: 'var(--accent-cyan)' }}
-                      onClick={() => detailFileInputRef.current?.click()}
-                      disabled={updatingImage}
-                    >
-                      <UploadCloud size={13} /> {updatingImage ? 'Attaching...' : `+ Attach Chart (${3 - getTradeImages(selectedTrade).length} left)`}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {(() => {
-                const detailImages = getTradeImages(selectedTrade);
-                if (detailImages.length > 0) {
-                  return (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px' }}>
-                      {detailImages.map((imgUrl, idx) => (
-                        <div
-                          key={idx}
-                          style={{
-                            position: 'relative',
-                            borderRadius: '8px',
-                            overflow: 'hidden',
-                            border: '1px solid var(--border-bright)',
-                            background: '#04080e',
-                            display: 'flex',
-                            flexDirection: 'column'
-                          }}
-                        >
-                          <div style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            padding: '5px 8px',
-                            background: 'rgba(3, 6, 11, 0.9)',
-                            borderBottom: '1px solid var(--border-subtle)',
-                            fontSize: '0.7rem',
-                            color: 'var(--accent-cyan)',
-                            fontWeight: '500'
-                          }}>
-                            <span>Chart {idx + 1}</span>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveTradeImageAt(idx)}
-                              disabled={updatingImage}
-                              title="Remove this image"
-                              style={{ background: 'none', border: 'none', color: 'var(--loss)', cursor: 'pointer', padding: '2px' }}
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
-
-                          <div
-                            style={{
-                              height: '130px',
-                              position: 'relative',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              cursor: 'pointer',
-                              background: '#020509'
-                            }}
-                            onClick={() => {
-                              setDetailZoomIndex(idx);
-                              setDetailZoom(true);
-                            }}
-                          >
-                            <img
-                              src={imgUrl}
-                              alt={`Trade Chart ${idx + 1}`}
-                              crossOrigin="anonymous"
-                              style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                            />
-                            <div style={{ position: 'absolute', bottom: '6px', right: '6px', background: 'rgba(0,0,0,0.75)', padding: '2px 6px', borderRadius: '4px', fontSize: '0.65rem', color: '#fff', display: 'flex', alignItems: 'center', gap: '3px' }}>
-                              <Maximize2 size={11} /> Expand
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-
-                      {detailImages.length < 3 && (
-                        <div
-                          onClick={() => detailFileInputRef.current?.click()}
-                          style={{
-                            borderRadius: '8px',
-                            border: '1.5px dashed var(--border-medium)',
-                            background: 'rgba(0, 210, 255, 0.02)',
-                            padding: '16px',
-                            textAlign: 'center',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            minHeight: '150px',
-                            transition: 'all 0.15s ease'
-                          }}
-                        >
-                          <Camera size={20} style={{ color: 'var(--accent-cyan)', marginBottom: '6px' }} />
-                          <strong style={{ fontSize: '0.8rem', color: 'var(--text-white)', marginBottom: '2px' }}>
-                            + Add Chart {detailImages.length + 1} of 3
-                          </strong>
-                          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Click to upload</span>
-                        </div>
-                      )}
-                    </div>
-                  );
-                }
-                return (
-                  <div
-                    className="detail-chart-empty"
-                    onClick={() => detailFileInputRef.current?.click()}
-                    style={{
-                      borderRadius: '8px',
-                      padding: '20px',
-                      textAlign: 'center',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    <Camera size={22} style={{ color: 'var(--text-muted)', margin: '0 auto 6px', display: 'block' }} />
-                    <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: 0 }}>
-                      No chart image attached yet. Click to attach up to 3 screenshots.
-                    </p>
-                  </div>
-                );
-              })()}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Lightbox Modal for Detail Zoom with Multi-Image Navigation */}
-      {detailZoom && selectedTrade && (
-        <div
-          className="modal-overlay"
-          style={{
-            zIndex: 130000,
-            padding: 'clamp(8px, 1.5vh, 16px)',
-            overflowY: 'auto',
-            display: 'flex',
-            alignItems: 'safe center',
-            justifyContent: 'center',
-            boxSizing: 'border-box'
-          }}
-          onClick={() => {
-            setDetailZoom(false);
-            setDetailZoomScale(1);
-          }}
-        >
-          {(() => {
-            const zoomImages = getTradeImages(selectedTrade);
-            const activeImg = zoomImages[detailZoomIndex] || zoomImages[0];
-            return (
-              <div
-                className="chart-preview-modal-card"
-                style={{
-                  maxWidth: 'min(96vw, 1400px)',
-                  maxHeight: '92vh',
-                  position: 'relative',
-                  background: 'var(--bg-card, #04080e)',
-                  padding: '12px 16px',
-                  borderRadius: '14px',
-                  border: '1px solid var(--border-bright)',
-                  boxShadow: '0 20px 50px rgba(0,0,0,0.95)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  boxSizing: 'border-box',
-                  margin: 'auto'
-                }}
-                onClick={e => e.stopPropagation()}
-              >
-                <div style={{ flex: '0 0 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', minHeight: '32px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '0.85rem', fontWeight: '500', color: 'var(--text-white)' }}>
-                      Chart {detailZoomIndex + 1} of {zoomImages.length}
-                    </span>
-                    {zoomImages.length > 1 && (
-                      <div style={{ display: 'flex', gap: '5px' }}>
-                        {zoomImages.map((_, idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() => {
-                              setDetailZoomIndex(idx);
-                              setDetailZoomScale(1);
-                            }}
-                            style={{
-                              width: '24px',
-                              height: '24px',
-                              borderRadius: '6px',
-                              border: '1px solid',
-                              borderColor: detailZoomIndex === idx ? 'var(--accent-cyan)' : 'var(--border-subtle)',
-                              background: detailZoomIndex === idx ? 'var(--accent-cyan-soft)' : 'rgba(255,255,255,0.05)',
-                              color: detailZoomIndex === idx ? 'var(--accent-cyan)' : 'var(--text-muted)',
-                              fontSize: '0.72rem',
-                              fontWeight: '500',
-                              cursor: 'pointer'
-                            }}
-                          >
-                            {idx + 1}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    {/* Zoom In / Out Pill */}
-                    <div
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        background: 'rgba(255, 255, 255, 0.05)',
-                        border: '1px solid var(--border-subtle)',
-                        borderRadius: '6px',
-                        padding: '2px 4px',
-                        gap: '2px'
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setDetailZoomScale(prev => Math.max(0.6, +(prev - 0.2).toFixed(1)))}
-                        disabled={detailZoomScale <= 0.6}
-                        title="Zoom Out (-)"
-                        style={{
-                          background: 'transparent',
-                          border: 'none',
-                          color: detailZoomScale <= 0.6 ? 'var(--text-dim)' : 'var(--text-secondary)',
-                          cursor: detailZoomScale <= 0.6 ? 'not-allowed' : 'pointer',
-                          padding: '3px 5px',
-                          borderRadius: '4px',
-                          display: 'flex',
-                          alignItems: 'center'
-                        }}
-                      >
-                        <ZoomOut size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDetailZoomScale(1)}
-                        title="Reset to Fit (100%)"
-                        style={{
-                          background: detailZoomScale === 1 ? 'transparent' : 'var(--accent-cyan-soft)',
-                          border: 'none',
-                          color: detailZoomScale === 1 ? 'var(--text-muted)' : 'var(--accent-cyan)',
-                          fontWeight: '500',
-                          fontSize: '0.72rem',
-                          cursor: 'pointer',
-                          padding: '2px 6px',
-                          borderRadius: '4px'
-                        }}
-                      >
-                        {Math.round(detailZoomScale * 100)}%
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDetailZoomScale(prev => Math.min(3, +(prev + 0.2).toFixed(1)))}
-                        disabled={detailZoomScale >= 3}
-                        title="Zoom In (+)"
-                        style={{
-                          background: 'transparent',
-                          border: 'none',
-                          color: detailZoomScale >= 3 ? 'var(--text-dim)' : 'var(--text-secondary)',
-                          cursor: detailZoomScale >= 3 ? 'not-allowed' : 'pointer',
-                          padding: '3px 5px',
-                          borderRadius: '4px',
-                          display: 'flex',
-                          alignItems: 'center'
-                        }}
-                      >
-                        <ZoomIn size={13} />
-                      </button>
-                    </div>
-
-                    <button
-                      type="button"
-                      className="btn-close"
-                      onClick={() => {
-                        setDetailZoom(false);
-                        setDetailZoomScale(1);
-                      }}
-                    >
-                      <X size={18} />
-                    </button>
-                  </div>
-                </div>
-
-                <div
-                  className="chart-preview-viewport"
-                  style={{
-                    flex: '1 1 auto',
-                    position: 'relative',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    overflow: detailZoomScale > 1 ? 'auto' : 'hidden',
-                    borderRadius: '10px',
-                    padding: '6px',
-                    background: '#020509',
-                    boxSizing: 'border-box',
-                    maxHeight: 'calc(92vh - 75px)',
-                    minHeight: '200px'
-                  }}
-                >
-                  {zoomImages.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDetailZoomIndex(prev => (prev - 1 + zoomImages.length) % zoomImages.length);
-                        setDetailZoomScale(1);
-                      }}
-                      style={{
-                        position: 'absolute',
-                        left: '12px',
-                        zIndex: 3,
-                        width: '36px',
-                        height: '36px',
-                        borderRadius: '50%',
-                        background: 'rgba(3, 6, 11, 0.8)',
-                        border: '1px solid var(--border-bright)',
-                        color: 'var(--text-white)',
-                        display: 'grid',
-                        placeItems: 'center',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      <ChevronLeft size={20} />
-                    </button>
-                  )}
-
-                  <img
-                    src={activeImg}
-                    alt={`Trade Chart Setup ${detailZoomIndex + 1}`}
-                    crossOrigin="anonymous"
-                    style={{
-                      maxWidth: detailZoomScale > 1 ? 'none' : '100%',
-                      maxHeight: detailZoomScale > 1 ? 'none' : 'calc(92vh - 85px)',
-                      width: detailZoomScale > 1 ? `${detailZoomScale * 100}%` : 'auto',
-                      height: 'auto',
-                      objectFit: 'contain',
-                      display: 'block',
-                      margin: 'auto',
-                      borderRadius: '6px',
-                      transition: 'width 0.15s ease'
-                    }}
-                  />
-
-                  {zoomImages.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDetailZoomIndex(prev => (prev + 1) % zoomImages.length);
-                        setDetailZoomScale(1);
-                      }}
-                      style={{
-                        position: 'absolute',
-                        right: '12px',
-                        zIndex: 3,
-                        width: '36px',
-                        height: '36px',
-                        borderRadius: '50%',
-                        background: 'rgba(3, 6, 11, 0.8)',
-                        border: '1px solid var(--border-bright)',
-                        color: 'var(--text-white)',
-                        display: 'grid',
-                        placeItems: 'center',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      <ChevronRight size={20} />
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
-        </div>
-      )}
+      {/* Trade Audit View Modal */}
+      <TradeAuditModal
+        trade={selectedTrade}
+        user={user}
+        initialFocusNotes={openAuditInNotes}
+        onClose={() => {
+          setSelectedTrade(null);
+          setOpenAuditInNotes(false);
+        }}
+        onTradeSynced={(updatedTrade, { refetchLedger } = {}) => {
+          const updatedId = updatedTrade?._id || updatedTrade?.id;
+          setSelectedTrade(updatedTrade);
+          if (updatedId) {
+            setTrades((prev) => prev.map((t) => ((t._id || t.id) === updatedId ? updatedTrade : t)));
+            setMasterTrades((prev) => prev.map((t) => ((t._id || t.id) === updatedId ? updatedTrade : t)));
+            if (activeChartTrade && (activeChartTrade._id || activeChartTrade.id) === updatedId) {
+              setActiveChartTrade(updatedTrade);
+            }
+          }
+          if (refetchLedger) {
+            fetchTrades();
+          }
+          if (onTradeUpdated) onTradeUpdated(updatedTrade);
+        }}
+      />
 
       {/* =========================================================================
           DEDICATED CHART MODAL - SHOWS UP TO 3 CHARTS WITH TAB/SELECTOR NAVIGATION,

@@ -312,9 +312,20 @@ const getKPIs = async (req, res, next) => {
     const aPlusWins = aPlusTrades.filter((t) => normalizeTradeResult(t) === 'WIN').length;
     const aPlusWinRate = aPlusTrades.length ? (aPlusWins / aPlusTrades.length) * 100 : 0;
 
-    const earlyExitCount = completedTrades.filter((t) => t.earlyExitFlag === 1).length;
+    const isEarlyExitRecord = (t) => Boolean(
+      t && (
+        t.earlyExitFlag === 1 ||
+        (t.reasonEarlyExit && String(t.reasonEarlyExit).trim() !== '' && String(t.reasonEarlyExit).trim() !== 'None')
+      )
+    );
+    const earlyExitCount = completedTrades.filter(isEarlyExitRecord).length;
     const emotionalTradeCount = completedTrades.filter((t) => t.emotionalTradeFlag === 1).length;
-    const disciplineScoreAverage = completedTrades.reduce((sum, t) => sum + (t.disciplineScore || 0), 0) / totalTrades;
+    const disciplineScoreAverage = completedTrades.reduce((sum, t) => {
+      const score = t.disciplineScore !== undefined && t.disciplineScore !== null && t.disciplineScore !== ''
+        ? Number(t.disciplineScore)
+        : 100;
+      return sum + (Number.isNaN(score) ? 100 : score);
+    }, 0) / totalTrades;
     const noSetupCount = completedTrades.filter((t) => t.setupRating === 'No Setup').length;
     const confirmedCount = completedTrades.filter((t) => t.confirmation === 'Yes').length;
     const lowEmotionCount = completedTrades.filter((t) => t.emotionalTradeFlag === 0).length;
@@ -872,7 +883,7 @@ const getEarlyExitAnalytics = async (req, res, next) => {
     const trustedCompleted = evaluated.trustedTrades.filter((t) => isCompletedResult(t));
     const totalTrades = trustedCompleted.length;
     const earlyTrades = trustedCompleted.filter(
-      (t) => t.reasonEarlyExit && t.reasonEarlyExit !== 'None' && String(t.reasonEarlyExit).trim() !== ''
+      (t) => Boolean(t && (t.earlyExitFlag === 1 || (t.reasonEarlyExit && String(t.reasonEarlyExit).trim() !== '' && String(t.reasonEarlyExit).trim() !== 'None')))
     );
 
     if (totalTrades === 0 || earlyTrades.length === 0) {

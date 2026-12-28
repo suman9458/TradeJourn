@@ -346,7 +346,7 @@ tradeSchema.pre('save', function (next) {
   // Derive signed R, Pips, Flags strictly from canonical result (positive planned RR/pips never override LOSS or BE)
   this.winFlag = result === 'WIN' ? 1 : 0;
   this.lossFlag = result === 'LOSS' ? 1 : 0;
-  this.earlyExitFlag = this.reasonEarlyExit && this.reasonEarlyExit !== 'None' ? 1 : 0;
+  this.earlyExitFlag = this.reasonEarlyExit && String(this.reasonEarlyExit).trim() !== '' && String(this.reasonEarlyExit).trim() !== 'None' ? 1 : 0;
   this.emotionalTradeFlag = emotionalRiskSet.has(emotion) ? 1 : 0;
 
   // Normalize and synchronize up to 3 images per trade

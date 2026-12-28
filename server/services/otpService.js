@@ -96,7 +96,7 @@ const sendOtp = async ({ destination, otp, userName = 'Trader', preferredChannel
             <div style="text-align: center; margin-bottom: 24px;">
               <div style="display: inline-block; padding: 8px 16px; background: linear-gradient(135deg, #7c3aed, #00f59b); border-radius: 10px; color: #04080e; font-weight: 900; font-size: 18px;">TJ</div>
               <h1 style="color: #ffffff; font-size: 22px; margin: 16px 0 6px; letter-spacing: -0.02em;">Password Reset Verification</h1>
-              <p style="color: #94a3b8; font-size: 14px; margin: 0;">TradeJourn Institutional Account Security</p>
+              <p style="color: #94a3b8; font-size: 14px; margin: 0;">TradeJourn Own Journal Book • Account Security</p>
             </div>
             <div style="background-color: #111827; border-radius: 12px; padding: 24px; text-align: center; border: 1px solid #374151; margin-bottom: 24px;">
               <p style="color: #cbd5e1; font-size: 14px; margin: 0 0 14px;">Hello <strong style="color: #ffffff;">${userName}</strong>, here is your one-time verification code:</p>

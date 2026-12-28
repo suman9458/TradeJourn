@@ -21,7 +21,7 @@ const getTradeWeekday = (dateVal) => {
 };
 
 const isEarlyExit = (t) =>
-  Boolean(t && (t.earlyExitFlag === 1 || (t.reasonEarlyExit && t.reasonEarlyExit !== 'None')));
+  Boolean(t && (t.earlyExitFlag === 1 || (t.reasonEarlyExit && String(t.reasonEarlyExit).trim() !== '' && String(t.reasonEarlyExit).trim() !== 'None')));
 
 const isMistakeFree = (t) => {
   if (!t || !Array.isArray(t.mistakes) || t.mistakes.length === 0) return true;
@@ -73,12 +73,25 @@ const computeServerReviewMatrices = (completedList) => {
   const isDragging = (b) => Boolean(b && b.count > 0 && (b.profit < 0 || (b.losses > b.wins && b.profit <= 0)));
   const isWinning = (b) => Boolean(b && b.count > 0 && b.profit > 0);
   const sortWorst = (a, b) => a.profit - b.profit || b.lossRate - a.lossRate || b.count - a.count;
+  const sortSetupWorst = (a, b) => {
+    if ((a.profit < 0) !== (b.profit < 0)) return a.profit < 0 ? -1 : 1;
+    if (a.profit !== b.profit) return a.profit - b.profit;
+    const aHigh = a.name === 'A+' || a.name === 'A';
+    const bHigh = b.name === 'A+' || b.name === 'A';
+    if (aHigh !== bHigh) return aHigh ? 1 : -1;
+    return b.lossRate - a.lossRate || b.count - a.count;
+  };
   const sortBest = (a, b) => b.profit - a.profit || b.winRate - a.winRate || b.avgR - a.avgR || b.count - a.count;
 
-  const badSession = sessions.filter(isDragging).sort(sortWorst)[0] || null;
-  const badDay = days.filter(isDragging).sort(sortWorst)[0] || null;
-  const badSetup = setups.filter(isDragging).sort(sortWorst)[0] || null;
-  const badInstrument = instruments.filter(isDragging).sort(sortWorst)[0] || null;
+  const draggingSessions = sessions.filter(isDragging).sort(sortWorst);
+  const draggingDays = days.filter(isDragging).sort(sortWorst);
+  const draggingSetups = setups.filter(isDragging).sort(sortSetupWorst);
+  const draggingInstruments = instruments.filter(isDragging).sort(sortWorst);
+
+  const badSession = draggingSessions[0] || null;
+  const badDay = draggingDays[0] || null;
+  const badSetup = draggingSetups[0] || null;
+  const badInstrument = draggingInstruments[0] || null;
   const bestSession = sessions.filter(isWinning).sort(sortBest)[0] || null;
   const bestDay = days.filter(isWinning).sort(sortBest)[0] || null;
   const bestSetup = setups.filter(isWinning).sort(sortBest)[0] || null;
@@ -157,12 +170,13 @@ const computeServerReviewMatrices = (completedList) => {
   const earlyExitPct = (earlyExitCount / count) * 100;
   const lowDisciplinePct = (lowDisciplineCount / count) * 100;
 
-  const topMistake = Object.values(mistakeStatsMap)
+  const rankedMistakes = Object.values(mistakeStatsMap)
     .map((m) => ({
       ...m,
       lossRate: m.count > 0 ? (m.losses / m.count) * 100 : 0
     }))
-    .sort((a, b) => a.profit - b.profit || b.count - a.count)[0] || null;
+    .sort((a, b) => a.profit - b.profit || b.count - a.count);
+  const topMistake = rankedMistakes[0] || null;
 
   return {
     hasAudits: true,
@@ -189,6 +203,10 @@ const computeServerReviewMatrices = (completedList) => {
       day: badDay,
       setup: badSetup,
       instrument: badInstrument,
+      allSessions: draggingSessions,
+      allDays: draggingDays,
+      allSetups: draggingSetups,
+      allInstruments: draggingInstruments,
       edgeLeak: {
         grossLoss,
         avgLoss,
@@ -204,6 +222,7 @@ const computeServerReviewMatrices = (completedList) => {
       },
       disciplineLeak: {
         topMistake,
+        rankedMistakes,
         hasTopMistake: Boolean(topMistake),
         mistakeCount: count - mistakeFreeCount,
         mistakeRatePct,
@@ -260,22 +279,21 @@ const getReviews = async (req, res, next) => {
     });
 
     const completedTrades = evaluated.trustedTrades.filter((t) => isCompletedResult(t));
+    const { todayStr, rolling7Start, rolling30Start, rolling365Start } = getReferenceDateWindow(req.query.todayDate);
 
     if (!completedTrades.length) {
       return res.json({
         success: true,
         integritySummary: evaluated.integritySummary,
         reviews: {
-          daily: { hasData: false, message: 'No trades recorded yet for review.' },
-          weekly: { hasData: false, message: 'No trades recorded yet for review.' },
-          monthly: { hasData: false, message: 'No trades recorded yet for review.' },
-          yearly: { hasData: false, message: 'No trades recorded yet for review.' },
+          daily: { hasData: false, tradeCount: 0, wins: 0, losses: 0, be: 0, dateRange: { startDate: todayStr, endDate: todayStr }, message: 'No trades recorded yet for review.' },
+          weekly: { hasData: false, tradeCount: 0, wins: 0, losses: 0, be: 0, dateRange: { startDate: rolling7Start, endDate: todayStr }, message: 'No trades recorded yet for review.' },
+          monthly: { hasData: false, tradeCount: 0, wins: 0, losses: 0, be: 0, dateRange: { startDate: rolling30Start, endDate: todayStr }, message: 'No trades recorded yet for review.' },
+          yearly: { hasData: false, tradeCount: 0, wins: 0, losses: 0, be: 0, dateRange: { startDate: rolling365Start, endDate: todayStr }, message: 'No trades recorded yet for review.' },
           matrices: null
         }
       });
     }
-
-    const { todayStr, rolling7Start, rolling30Start, rolling365Start } = getReferenceDateWindow(req.query.todayDate);
 
     const dateOf = (t) => String(t?.date || '').trim().slice(0, 10);
     const dailyTrades = completedTrades.filter((t) => dateOf(t) === todayStr);
@@ -283,15 +301,32 @@ const getReviews = async (req, res, next) => {
     const monthlyTrades = completedTrades.filter((t) => dateOf(t) >= rolling30Start && dateOf(t) <= todayStr);
     const yearlyTrades = completedTrades.filter((t) => dateOf(t) >= rolling365Start && dateOf(t) <= todayStr);
 
-    const buildReviewStats = (items) => {
-      if (!items.length) return { hasData: false, message: 'No trades recorded yet for this review period.' };
+    const buildReviewStats = (items, dateRange) => {
+      if (!items.length) {
+        return {
+          hasData: false,
+          tradeCount: 0,
+          wins: 0,
+          losses: 0,
+          be: 0,
+          dateRange,
+          message: 'No trades recorded yet for this review period.'
+        };
+      }
       const count = items.length;
       const wins = items.filter((t) => normalizeTradeResult(t) === 'WIN').length;
+      const losses = items.filter((t) => normalizeTradeResult(t) === 'LOSS').length;
+      const be = items.filter((t) => normalizeTradeResult(t) === 'BE').length;
       const totalR = items.reduce((sum, t) => sum + getEffectiveR(t), 0);
       const avgR = totalR / count;
       const winRate = (wins / count) * 100;
       const earlyExits = items.filter(isEarlyExit).length;
-      const avgDiscipline = items.reduce((sum, t) => sum + (t.disciplineScore || 0), 0) / count;
+      const avgDiscipline = items.reduce((sum, t) => {
+        const rawScore = t.disciplineScore !== undefined && t.disciplineScore !== null && t.disciplineScore !== ''
+          ? Number(t.disciplineScore)
+          : 100;
+        return sum + (Number.isNaN(rawScore) ? 100 : rawScore);
+      }, 0) / count;
       const totalProfitUSD = items.reduce((sum, t) => sum + getEffectiveProfitUSD(t), 0);
       const avgProfitUSD = count ? totalProfitUSD / count : 0;
 
@@ -326,6 +361,9 @@ const getReviews = async (req, res, next) => {
       return {
         hasData: true,
         tradeCount: count,
+        wins,
+        losses,
+        be,
         winRate,
         totalR,
         avgR,
@@ -336,9 +374,10 @@ const getReviews = async (req, res, next) => {
         avgDiscipline,
         bestTrade,
         worstTrade,
-        hasLosses: losingTrades.length > 0,
+        hasLosses: losses > 0,
         topMistakes,
-        topEmotion: topEmotion ? topEmotion[0] : 'None'
+        topEmotion: topEmotion ? topEmotion[0] : 'None',
+        dateRange
       };
     };
 
@@ -346,10 +385,10 @@ const getReviews = async (req, res, next) => {
       success: true,
       integritySummary: evaluated.integritySummary,
       reviews: {
-        daily: buildReviewStats(dailyTrades),
-        weekly: buildReviewStats(weeklyTrades),
-        monthly: buildReviewStats(monthlyTrades),
-        yearly: buildReviewStats(yearlyTrades),
+        daily: buildReviewStats(dailyTrades, { startDate: todayStr, endDate: todayStr }),
+        weekly: buildReviewStats(weeklyTrades, { startDate: rolling7Start, endDate: todayStr }),
+        monthly: buildReviewStats(monthlyTrades, { startDate: rolling30Start, endDate: todayStr }),
+        yearly: buildReviewStats(yearlyTrades, { startDate: rolling365Start, endDate: todayStr }),
         matrices: computeServerReviewMatrices(completedTrades)
       }
     });

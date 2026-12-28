@@ -711,7 +711,7 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
                       >
                         <option value="Beginner">Beginner (0 - 1 years, mastering risk & setups)</option>
                         <option value="Intermediate">Intermediate (1 - 3 years, prop challenge scaling)</option>
-                        <option value="Expert">Expert (3+ years, funded institutional management)</option>
+                        <option value="Expert">Expert (3+ years, funded capital management)</option>
                       </select>
                     </label>
                   </div>
@@ -840,7 +840,7 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
                   <span>Selected AI Model</span>
                   <select value={aiModel} onChange={e => setAiModel(e.target.value)}>
                     <option value="gemini-3.8-flash">⚡ gemini-3.8-flash (Latest Fast &amp; Free - Recommended)</option>
-                    <option value="gemini-3.8-pro">🧠 gemini-3.8-pro (Deep Institutional Reasoning)</option>
+                    <option value="gemini-3.8-pro">🧠 gemini-3.8-pro (Deep Quantitative Reasoning)</option>
                     <option value="gemini-3.5-flash">⚡ gemini-3.5-flash (High Speed)</option>
                     <option value="gemini-2.0-flash">⚡ gemini-2.0-flash (Fast &amp; Multimodal)</option>
                     <option value="gemini-1.5-flash">🛡️ gemini-1.5-flash (Production Standard)</option>

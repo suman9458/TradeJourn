@@ -7,7 +7,7 @@
   "routes": [
     {
       "path": "/",
-      "title": "TradeJourn – Trading Journal & Performance Analytics",
+      "title": "TradeJourn Own Journal Book – Trading Journal & Performance Analytics",
       "description": "Track your trades, analyze trading performance, identify mistakes and build better trading habits with TradeJourn, an AI-powered trading journal for traders.",
       "h1": "Turn Every Trade Into a Lesson.",
       "section": "home",
@@ -53,7 +53,7 @@
       "path": "/trading-analytics",
       "title": "Trading Analytics Software & Performance Tracker | TradeJourn",
       "description": "Analyze Win Rate, Profit Factor, Expectancy, R-Multiples, equity curves, session edge, weekday consistency, and trading psychology patterns in TradeJourn.",
-      "h1": "Institutional-Grade Trading Performance Analytics",
+      "h1": "Professional Trading Performance Analytics",
       "section": "trading-analytics",
       "ogType": "website",
       "indexable": true,
@@ -212,7 +212,7 @@
     },
     {
       "path": "/dashboard",
-      "title": "TradeJourn Workspace",
+      "title": "TradeJourn Own Journal Book",
       "description": "Private authenticated TradeJourn trading analytics workspace.",
       "h1": "Trading Workspace",
       "section": "dashboard",

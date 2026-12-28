@@ -244,7 +244,7 @@ export const TopTradingHero = ({ stats, curve = [], trades = [] }) => {
         <div className="hero-title-group">
           <div className="hero-status-pill">
             <span className="hero-pulse-dot" />
-            <span>INSTITUTIONAL MARKET HUD</span>
+            <span>TRADING MARKET HUD</span>
           </div>
           <span className="hero-symbol-tag">EUR/USD • 1H VOLATILITY REGIME</span>
           <span className="hero-live-badge hide-on-mobile">TRADING ENGINE ONLINE</span>
@@ -583,7 +583,7 @@ export const TopTradingHero = ({ stats, curve = [], trades = [] }) => {
 
           <div className="chart-hud-tag">
             <Crosshair size={12} />
-            <span>INSTITUTIONAL LIQUIDITY FEED</span>
+            <span>LIVE EXECUTION FEED</span>
           </div>
         </div>
 

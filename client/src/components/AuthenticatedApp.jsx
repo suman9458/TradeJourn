@@ -40,17 +40,17 @@ import {
 const VALID_TABS = ['overview', 'calendar', 'charts', 'analytics', 'ai-coach', 'reviews', 'database', 'mt5', 'settings', 'feedback-responses', 'user-details'];
 
 const TAB_TITLES = {
-  overview: 'TradeJourn - Dashboard',
-  calendar: 'TradeJourn - Calendar',
-  charts: 'TradeJourn - Trajectory',
-  analytics: 'TradeJourn - Deep Analytics',
-  'ai-coach': 'TradeJourn - Ai Coach',
-  reviews: 'TradeJourn - Performance Reviews',
-  database: 'TradeJourn - Trades',
-  mt5: 'TradeJourn - MT5 Integration',
-  settings: 'TradeJourn - Settings',
-  'feedback-responses': 'TradeJourn - Feedback Responses',
-  'user-details': 'TradeJourn - User Details'
+  overview: 'TradeJourn Own Journal Book - Dashboard',
+  calendar: 'TradeJourn Own Journal Book - Calendar',
+  charts: 'TradeJourn Own Journal Book - Trajectory',
+  analytics: 'TradeJourn Own Journal Book - Deep Analytics',
+  'ai-coach': 'TradeJourn Own Journal Book - Ai Coach',
+  reviews: 'TradeJourn Own Journal Book - Performance Reviews',
+  database: 'TradeJourn Own Journal Book - Trades',
+  mt5: 'TradeJourn Own Journal Book - MT5 Integration',
+  settings: 'TradeJourn Own Journal Book - Settings',
+  'feedback-responses': 'TradeJourn Own Journal Book - Feedback Responses',
+  'user-details': 'TradeJourn Own Journal Book - User Details'
 };
 
 export const AuthenticatedApp = ({ theme, toggleTheme }) => {
@@ -96,7 +96,7 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
   // Ensure private workspace pages apply noindex & clean title without mutating public routes
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    document.title = TAB_TITLES[activeTab] || 'TradeJourn - Workspace';
+    document.title = TAB_TITLES[activeTab] || 'TradeJourn Own Journal Book';
     let robotsMeta = document.head.querySelector('meta[name="robots"]');
     if (!robotsMeta) {
       robotsMeta = document.createElement('meta');
@@ -473,9 +473,11 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
       setBreakdowns({ setups: [], sessions: [], biases: [], emotions: [], mistakes: [] });
       setEarlyExits({ earlyExits: [], breakdown: [] });
       setReviews({
-        daily: { hasData: false, message: 'No trades recorded yet for review.' },
-        weekly: { hasData: false, message: 'No trades recorded yet for review.' },
-        monthly: { hasData: false, message: 'No trades recorded yet for review.' }
+        daily: { hasData: false, tradeCount: 0, message: 'No trades recorded yet for review.' },
+        weekly: { hasData: false, tradeCount: 0, message: 'No trades recorded yet for review.' },
+        monthly: { hasData: false, tradeCount: 0, message: 'No trades recorded yet for review.' },
+        yearly: { hasData: false, tradeCount: 0, message: 'No trades recorded yet for review.' },
+        matrices: null
       });
 
       setRefreshKey(k => k + 1);
@@ -638,7 +640,12 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
           )}
 
           {activeTab === 'reviews' && (
-            <ReviewsView reviews={reviews} trades={recentTrades} />
+            <ReviewsView
+              reviews={reviews}
+              trades={recentTrades}
+              loading={dashboardLoading}
+              onTradeUpdated={handleRefresh}
+            />
           )}
 
           {activeTab === 'database' && (

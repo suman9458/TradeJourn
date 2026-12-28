@@ -514,7 +514,7 @@ export const AICoachView = ({ trades = [] }) => {
                         <option value="gemini-1.5-flash">🛡️ Gemini 1.5 Flash (Production Standard)</option>
                         <option value="gemini-1.5-pro">🧠 Gemini 1.5 Pro (Deep Quantitative)</option>
                         <option value="gemini-3.8-flash">⚡ gemini-3.8-flash (Latest Fast &amp; Free)</option>
-                        <option value="gemini-3.8-pro">🧠 gemini-3.8-pro (Deep Institutional)</option>
+                        <option value="gemini-3.8-pro">🧠 gemini-3.8-pro (Deep Quantitative)</option>
                         <option value="gemini-3.5-flash">⚡ gemini-3.5-flash (High Speed)</option>
                       </select>
                     </div>

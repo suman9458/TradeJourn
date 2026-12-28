@@ -112,7 +112,7 @@ export const exportTradeHistoryPDF = ({ trades = [], user = {}, stats = null, op
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(148, 163, 184); // #94a3b8
-  doc.text('INSTITUTIONAL TRADE HISTORY LEDGER & AUDIT REPORT', 28, 48);
+  doc.text('OWN JOURNAL BOOK • TRADE HISTORY LEDGER & AUDIT REPORT', 28, 48);
 
   // Right Header: Trader Name & Date
   doc.setFont('helvetica', 'bold');
@@ -350,7 +350,7 @@ export const exportTradeHistoryPDF = ({ trades = [], user = {}, stats = null, op
       doc.setDrawColor(226, 232, 240);
       doc.line(28, pageHeight - 24, pageWidth - 28, pageHeight - 24);
 
-      doc.text('TradeJourn Trading Command Center • Verified Trade History Ledger', 28, pageHeight - 12);
+      doc.text('TradeJourn Own Journal Book • Verified Trade History Ledger', 28, pageHeight - 12);
       doc.text(str, pageWidth - 28, pageHeight - 12, { align: 'right' });
     }
   });

@@ -1967,7 +1967,7 @@ export const ModernPipsDashboard = ({
                 onTradeUpdated={onTradeUpdated}
                 onClose={() => setIsFullScreenOpen(false)}
                 isFullScreen={true}
-                title="Complete Institutional Trade Journal"
+                title="Complete Trade Journal"
               />
             </div>
           </div>

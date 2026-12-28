@@ -1056,7 +1056,7 @@ const seedSampleTrades = async (req, res, next) => {
 
     res.status(201).json({
       success: true,
-      message: `Successfully seeded ${createdTrades.length} institutional sample trades.`,
+      message: `Successfully seeded ${createdTrades.length} sample trades.`,
       count: createdTrades.length,
       trades: createdTrades
     });

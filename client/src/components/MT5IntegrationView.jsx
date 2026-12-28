@@ -545,7 +545,7 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
             MetaTrader 5 Integration
           </h2>
           <p className="mt5-page-subtitle">
-            Institutional-grade read-only bridge streaming MT5 telemetry, open positions, and automatic trade journaling.
+            Read-only MT5 bridge streaming live account telemetry, open positions, and automatic trade journaling.
           </p>
         </div>
       </div>

@@ -826,7 +826,7 @@ async function processAiCoachChat({
       conversationId: currentConvId,
       activeContext: resolvedContext,
       provider: effectiveIntent === 'MARKET_QUERY' ? 'technical-engine' : 'grounded-audit',
-      model: effectiveIntent === 'MARKET_QUERY' ? 'TradeJourn Market Intelligence' : 'Institutional Ledger Engine'
+      model: effectiveIntent === 'MARKET_QUERY' ? 'TradeJourn Market Intelligence' : 'TradeJourn Ledger Engine'
     };
   }
 
@@ -866,7 +866,7 @@ async function processAiCoachChat({
       conversationId: currentConvId,
       activeContext: resolvedContext,
       provider: effectiveIntent === 'MARKET_QUERY' ? 'technical-engine' : 'grounded-audit',
-      model: effectiveIntent === 'MARKET_QUERY' ? 'TradeJourn Market Intelligence' : 'Institutional Ledger Engine'
+      model: effectiveIntent === 'MARKET_QUERY' ? 'TradeJourn Market Intelligence' : 'TradeJourn Ledger Engine'
     };
   }
 
@@ -1155,7 +1155,7 @@ async function processAiCoachChat({
       conversationId: currentConvId,
       activeContext: resolvedContext,
       provider: effectiveIntent === 'MARKET_QUERY' ? 'technical-engine' : 'grounded-audit',
-      model: effectiveIntent === 'MARKET_QUERY' ? 'TradeJourn Market Intelligence' : 'Institutional Ledger Engine'
+      model: effectiveIntent === 'MARKET_QUERY' ? 'TradeJourn Market Intelligence' : 'TradeJourn Ledger Engine'
     };
   }
 }

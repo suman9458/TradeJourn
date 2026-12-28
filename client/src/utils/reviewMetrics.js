@@ -6,10 +6,18 @@
 import {
   normalizeTradeResult,
   getTradeProfitUSD,
-  getTradeR
+  getTradeR,
+  getLocalTodayDateString,
+  isValidCalendarDate,
+  isCompletedTrade
 } from './tradeClassification.js';
+import {
+  formatAuditTradeDate,
+  getDisciplineGradeFromScore,
+  getDisciplineRingGeometry
+} from './tradeAuditModalMetrics.js';
 
-export { normalizeTradeResult, getTradeProfitUSD, getTradeR };
+export { normalizeTradeResult, getTradeProfitUSD, getTradeR, getDisciplineGradeFromScore, getDisciplineRingGeometry };
 
 export const getTradeDisciplineScore = (trade) => {
   if (!trade || trade.disciplineScore === undefined || trade.disciplineScore === null || trade.disciplineScore === '') {
@@ -21,7 +29,7 @@ export const getTradeDisciplineScore = (trade) => {
 
 export const isEarlyExitTrade = (trade) => {
   if (!trade) return false;
-  return trade.earlyExitFlag === 1 || (Boolean(trade.reasonEarlyExit) && trade.reasonEarlyExit !== 'None');
+  return trade.earlyExitFlag === 1 || Boolean(trade.reasonEarlyExit && String(trade.reasonEarlyExit).trim() !== '' && String(trade.reasonEarlyExit).trim() !== 'None');
 };
 
 export const isMistakeFreeTrade = (trade) => {
@@ -143,6 +151,7 @@ export const computeReviewMatrices = (allTradesList = []) => {
     return {
       hasAvoid: dragging.length > 0,
       avoid: dragging[0] || null,
+      allAvoid: dragging,
       hasStrength: winning.length > 0,
       best: winning[0] || null
     };
@@ -258,6 +267,10 @@ export const computeReviewMatrices = (allTradesList = []) => {
       instrument: instrument.avoid,
       hasInstrumentToAvoid: instrument.hasAvoid,
       allInstrumentsPositive: instrumentBuckets.length > 0 && instrumentBuckets.every(b => b.profit > 0),
+      allSessions: session.allAvoid,
+      allDays: day.allAvoid,
+      allSetups: setup.allAvoid,
+      allInstruments: instrument.allAvoid,
       edgeLeak: {
         grossLoss,
         avgLoss,
@@ -273,6 +286,7 @@ export const computeReviewMatrices = (allTradesList = []) => {
       },
       disciplineLeak: {
         topMistake,
+        rankedMistakes,
         hasTopMistake: Boolean(topMistake),
         mistakeCount: totalCount - mistakeFreeCount,
         mistakeRatePct,
@@ -322,4 +336,158 @@ export const computeReviewMatrices = (allTradesList = []) => {
       }
     }
   };
+};
+
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export const REVIEW_PERIOD_OPTIONS = [
+  { key: 'daily', label: 'Daily', fullLabel: 'Daily Performance Review', days: 1 },
+  { key: 'weekly', label: 'Weekly', fullLabel: 'Weekly Rolling Audit (7 Days)', days: 7 },
+  { key: 'monthly', label: 'Monthly', fullLabel: 'Monthly Macro Audit (30 Days)', days: 30 },
+  { key: 'yearly', label: 'Yearly', fullLabel: '1 Year Macro Audit (365 Days)', days: 365 }
+];
+
+export const computePeriodDateWindow = (periodKey = 'daily', referenceTodayStr = null) => {
+  const todayStr = isValidCalendarDate(referenceTodayStr)
+    ? referenceTodayStr.trim()
+    : getLocalTodayDateString();
+
+  const [y, m, d] = todayStr.split('-').map(Number);
+  const utcEnd = new Date(Date.UTC(y, m - 1, d));
+
+  const offsetDays = periodKey === 'weekly'
+    ? 7
+    : periodKey === 'monthly'
+      ? 30
+      : periodKey === 'yearly'
+        ? 365
+        : 0;
+
+  const utcStart = new Date(utcEnd);
+  utcStart.setUTCDate(utcEnd.getUTCDate() - offsetDays);
+  const startDate = utcStart.toISOString().slice(0, 10);
+
+  return {
+    startDate,
+    endDate: todayStr
+  };
+};
+
+export const formatReviewDateRange = (startDate, endDate, periodKey = 'daily') => {
+  const start = String(startDate || '').trim().slice(0, 10);
+  const end = String(endDate || '').trim().slice(0, 10);
+  if (!isValidCalendarDate(end)) return '';
+  if (periodKey === 'daily' || !isValidCalendarDate(start) || start === end) {
+    return formatAuditTradeDate(end);
+  }
+
+  const [sy, sm, sd] = start.split('-').map(Number);
+  const [ey, em, ed] = end.split('-').map(Number);
+  const startNoYear = `${sd} ${MONTHS_SHORT[sm - 1]}`;
+  const endFull = `${ed} ${MONTHS_SHORT[em - 1]} ${ey}`;
+
+  return sy === ey
+    ? `${startNoYear} – ${endFull}`
+    : `${startNoYear} ${sy} – ${endFull}`;
+};
+
+export const filterTradesForReviewPeriod = (trades = [], periodKey = 'daily', referenceTodayStr = null) => {
+  if (!Array.isArray(trades) || trades.length === 0) return [];
+  const { startDate, endDate } = computePeriodDateWindow(periodKey, referenceTodayStr);
+  const tradeDateOf = (t) => String(t?.date || '').trim().slice(0, 10);
+
+  return trades.filter((t) => {
+    const dt = tradeDateOf(t);
+    return dt >= startDate && dt <= endDate;
+  });
+};
+
+export const buildFallbackPeriodReview = (trades = [], periodKey = 'daily', referenceTodayStr = null) => {
+  const dateRange = computePeriodDateWindow(periodKey, referenceTodayStr);
+  const periodTrades = filterTradesForReviewPeriod(trades, periodKey, referenceTodayStr);
+  const completedTrades = periodTrades.filter(isCompletedTrade);
+
+  if (!completedTrades.length) {
+    return {
+      hasData: false,
+      tradeCount: 0,
+      wins: 0,
+      losses: 0,
+      be: 0,
+      winRate: 0,
+      totalR: 0,
+      avgR: 0,
+      totalProfitUSD: 0,
+      avgProfitUSD: 0,
+      avgDiscipline: 0,
+      earlyExits: 0,
+      earlyExitPct: 0,
+      bestTrade: null,
+      worstTrade: null,
+      hasLosses: false,
+      dateRange
+    };
+  }
+
+  const count = completedTrades.length;
+  const wins = completedTrades.filter((t) => normalizeTradeResult(t) === 'WIN').length;
+  const losses = completedTrades.filter((t) => normalizeTradeResult(t) === 'LOSS').length;
+  const be = completedTrades.filter((t) => normalizeTradeResult(t) === 'BE').length;
+  const totalR = completedTrades.reduce((sum, t) => sum + getTradeR(t), 0);
+  const avgR = totalR / count;
+  const winRate = (wins / count) * 100;
+  const earlyExits = completedTrades.filter(isEarlyExitTrade).length;
+  const avgDiscipline = completedTrades.reduce((sum, t) => sum + getTradeDisciplineScore(t), 0) / count;
+  const totalProfitUSD = completedTrades.reduce((sum, t) => sum + getTradeProfitUSD(t), 0);
+  const avgProfitUSD = totalProfitUSD / count;
+
+  const winningTrades = completedTrades.filter((t) => normalizeTradeResult(t) === 'WIN');
+  const bestTrade = winningTrades.length > 0
+    ? [...winningTrades].sort((a, b) => getTradeProfitUSD(b) - getTradeProfitUSD(a))[0]
+    : null;
+
+  const losingTrades = completedTrades.filter((t) => normalizeTradeResult(t) === 'LOSS');
+  const worstTrade = losingTrades.length > 0
+    ? [...losingTrades].sort((a, b) => getTradeProfitUSD(a) - getTradeProfitUSD(b))[0]
+    : null;
+
+  return {
+    hasData: true,
+    tradeCount: count,
+    wins,
+    losses,
+    be,
+    winRate,
+    totalR,
+    avgR,
+    totalProfitUSD,
+    avgProfitUSD,
+    earlyExits,
+    earlyExitPct: (earlyExits / count) * 100,
+    avgDiscipline,
+    bestTrade,
+    worstTrade,
+    hasLosses: losses > 0,
+    dateRange
+  };
+};
+
+export const resolveWeaknessCategoryState = ({
+  hasAudits,
+  hasAvoid,
+  allPositive,
+  primaryItem,
+  allItems = []
+}) => {
+  if (!hasAudits) {
+    return { status: 'insufficient', primary: null, items: [] };
+  }
+  if (hasAvoid && primaryItem) {
+    const extras = Array.isArray(allItems) && allItems.length > 0 ? allItems : [primaryItem];
+    return { status: 'weakness', primary: primaryItem, items: extras };
+  }
+  if (allPositive) {
+    return { status: 'clear', primary: null, items: [] };
+  }
+  return { status: 'insufficient', primary: null, items: [] };
 };

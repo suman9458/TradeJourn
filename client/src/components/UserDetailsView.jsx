@@ -28,6 +28,7 @@ import {
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { DeletedUsersSection } from './DeletedUsersSection';
 
 export const UserDetailsView = ({ theme }) => {
   const isLight = theme === 'light' || (typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'light');
@@ -53,6 +54,19 @@ export const UserDetailsView = ({ theme }) => {
   const [deletingId, setDeletingId] = useState(null);
   const [actionSuccess, setActionSuccess] = useState('');
 
+  // Admin Section View Tab: Active Directory vs Deleted Users Archive
+  const [directoryTab, setDirectoryTab] = useState('active'); // 'active' | 'deleted'
+  const [deletedUsers, setDeletedUsers] = useState([]);
+  const [deletedStats, setDeletedStats] = useState({
+    totalDeleted: 0,
+    selfDeletedCount: 0,
+    adminDeletedCount: 0,
+    totalDeletedTrades: 0,
+    totalDeletedPnL: 0
+  });
+  const [deletedLoading, setDeletedLoading] = useState(false);
+  const [purgingArchiveId, setPurgingArchiveId] = useState(null);
+
   // Deep Trader Inspection State
   const [selectedTrader, setSelectedTrader] = useState(null);
   const [deepLoading, setDeepLoading] = useState(false);
@@ -61,21 +75,67 @@ export const UserDetailsView = ({ theme }) => {
   const [modalTab, setModalTab] = useState('profile'); // 'profile' | 'trades' | 'analytics' | 'assets'
   const [copiedField, setCopiedField] = useState(null);
 
+  const fetchDeletedUsers = async () => {
+    setDeletedLoading(true);
+    try {
+      const res = await api.getAdminDeletedUsers();
+      if (res?.success) {
+        setDeletedUsers(res.deletedUsers || []);
+        if (res.stats) {
+          setDeletedStats(res.stats);
+        }
+      }
+    } catch {
+      // Non-blocking secondary load; active directory error banner handles auth issues
+    } finally {
+      setDeletedLoading(false);
+    }
+  };
+
   const fetchUsers = async () => {
     setLoading(true);
     setError('');
     try {
-      const res = await api.getAdminUsers();
-      if (res?.success) {
-        setUsers(res.users || []);
-        if (res.stats) {
-          setStats(res.stats);
+      const [activeRes] = await Promise.all([
+        api.getAdminUsers(),
+        fetchDeletedUsers()
+      ]);
+      if (activeRes?.success) {
+        setUsers(activeRes.users || []);
+        if (activeRes.stats) {
+          setStats(activeRes.stats);
         }
       }
     } catch (err) {
       setError(err.message || 'Failed to load user directory. Please ensure you are signed in as administrator.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handlePurgeArchive = async (targetArchive, closeModalCb) => {
+    const confirmMsg = `Permanently erase archived record for "${targetArchive.name}" (${targetArchive.userId})?\n\nThis removes the deleted account snapshot from the Admin archive permanently.`;
+    if (!window.confirm(confirmMsg)) return;
+
+    setPurgingArchiveId(targetArchive.id);
+    try {
+      const res = await api.purgeAdminDeletedUser(targetArchive.id);
+      if (res?.success) {
+        setDeletedUsers((prev) => prev.filter((item) => item.id !== targetArchive.id));
+        setDeletedStats((prev) => ({
+          ...prev,
+          totalDeleted: Math.max(0, (prev.totalDeleted || 0) - 1),
+          selfDeletedCount: targetArchive.deletionType === 'self' ? Math.max(0, (prev.selfDeletedCount || 0) - 1) : prev.selfDeletedCount,
+          adminDeletedCount: targetArchive.deletionType === 'admin' ? Math.max(0, (prev.adminDeletedCount || 0) - 1) : prev.adminDeletedCount
+        }));
+        if (closeModalCb) closeModalCb();
+        setActionSuccess(`Archived record for ${targetArchive.userId} permanently erased.`);
+        setTimeout(() => setActionSuccess(''), 3500);
+      }
+    } catch (err) {
+      showToast(err?.message || 'Failed to purge deleted user archive.', 'error', { dedupeKey: 'admin-purge-err' });
+    } finally {
+      setPurgingArchiveId(null);
     }
   };
 
@@ -172,7 +232,8 @@ export const UserDetailsView = ({ theme }) => {
         if (selectedTrader?.id === targetUser.id) {
           handleCloseModal();
         }
-        setActionSuccess(`User ${targetUser.userId} purged successfully.`);
+        fetchDeletedUsers();
+        setActionSuccess(`User ${targetUser.userId} archived to Deleted Users & purged from active directory.`);
         setTimeout(() => setActionSuccess(''), 3500);
       }
     } catch (err) {
@@ -329,6 +390,71 @@ export const UserDetailsView = ({ theme }) => {
         </div>
       )}
 
+      {/* Directory Switcher: Active Users vs Deleted Users Archive */}
+      <div style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '6px',
+        padding: '5px',
+        borderRadius: '12px',
+        marginBottom: '20px',
+        background: isLight ? '#ffffff' : 'rgba(16, 24, 38, 0.7)',
+        border: isLight ? '1px solid #e2e8f0' : '1px solid rgba(255, 255, 255, 0.08)'
+      }}>
+        <button
+          type="button"
+          onClick={() => setDirectoryTab('active')}
+          style={{
+            padding: '8px 16px',
+            borderRadius: '8px',
+            border: 'none',
+            background: directoryTab === 'active' ? 'rgba(0, 210, 255, 0.16)' : 'transparent',
+            color: directoryTab === 'active' ? 'var(--accent-cyan)' : (isLight ? '#475569' : '#94a3b8'),
+            fontSize: '0.84rem',
+            fontWeight: '700',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '7px'
+          }}
+        >
+          <Users size={15} />
+          <span>Active Users ({users.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setDirectoryTab('deleted')}
+          style={{
+            padding: '8px 16px',
+            borderRadius: '8px',
+            border: 'none',
+            background: directoryTab === 'deleted' ? 'rgba(239, 68, 68, 0.15)' : 'transparent',
+            color: directoryTab === 'deleted' ? '#ef4444' : (isLight ? '#475569' : '#94a3b8'),
+            fontSize: '0.84rem',
+            fontWeight: '700',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '7px'
+          }}
+        >
+          <Trash2 size={15} />
+          <span>Deleted Users ({deletedStats.totalDeleted ?? deletedUsers.length})</span>
+        </button>
+      </div>
+
+      {directoryTab === 'deleted' ? (
+        <DeletedUsersSection
+          isLight={isLight}
+          deletedUsers={deletedUsers}
+          deletedStats={deletedStats}
+          loading={deletedLoading}
+          purgingId={purgingArchiveId}
+          onPurgeArchive={handlePurgeArchive}
+        />
+      ) : (
+        <>
       {/* 2. KPI Summary Cards */}
       <div style={{
         display: 'grid',
@@ -1700,6 +1826,8 @@ export const UserDetailsView = ({ theme }) => {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

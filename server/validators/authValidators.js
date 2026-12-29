@@ -46,6 +46,11 @@ const forgotPasswordPinResetSchema = z.object({
   newPassword: z.string().min(8, 'New password must be at least 8 characters long').max(128, 'Password cannot exceed 128 characters')
 });
 
+const deleteAccountSchema = z.object({
+  securityPin: z.string().trim().regex(/^\d{4}$/, 'Your 4-digit Security PIN is required to delete your account'),
+  reason: z.string().trim().max(300, 'Reason cannot exceed 300 characters').optional().or(z.literal(''))
+});
+
 module.exports = {
   registerSchema,
   loginSchema,
@@ -53,6 +58,7 @@ module.exports = {
   forgotPasswordSendSchema,
   forgotPasswordVerifySchema,
   forgotPasswordResetSchema,
-  forgotPasswordPinResetSchema
+  forgotPasswordPinResetSchema,
+  deleteAccountSchema
 };
 

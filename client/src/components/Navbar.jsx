@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, FileText, RefreshCw, Menu, Clock, Sun, Moon, Settings } from 'lucide-react';
+import { Plus, FileText, Menu, Clock, Sun, Moon, Settings } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { NotificationBell } from './NotificationBell';
 import { formatShortDayDate, getTimeOfDayGreeting } from '../utils/tradeClassification';
@@ -50,8 +50,6 @@ const LiveClock = () => {
 export const Navbar = ({
   onOpenAddTrade,
   onExportPDF,
-  onRefresh,
-  onResetDataset,
   onToggleSidebar,
   onOpenProfile,
   onOpenSettings,
@@ -112,18 +110,6 @@ export const Navbar = ({
           <div className="clock-wrapper-desktop">
             <LiveClock />
           </div>
-
-          {(onResetDataset || onRefresh) && (
-            <button
-              type="button"
-              className="btn-secondary topbar-icon-btn"
-              onClick={onResetDataset || onRefresh}
-              title="Reset All Dataset Entries"
-              aria-label="Reset All Dataset Entries"
-            >
-              <RefreshCw size={15} />
-            </button>
-          )}
 
           <button
             type="button"

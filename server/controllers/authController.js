@@ -21,6 +21,7 @@ const {
   findUserByHandle,
   stripSensitiveUserFields
 } = require('../utils/userLookup');
+const { archiveAndDeleteUserAccount } = require('../services/accountDeletionService');
 
 const parseSessionClientInfo = (req) => {
   const ua = String(req?.headers?.['user-agent'] || '');
@@ -1109,6 +1110,112 @@ const logoutAllSessions = async (req, res, next) => {
   }
 };
 
+// @desc    Permanently delete the authenticated user's account after mandatory 4-digit PIN verification
+// @route   DELETE /api/auth/account
+// @access  Private
+const deleteOwnAccount = async (req, res, next) => {
+  try {
+    const cleanPin = String(req.body?.securityPin || '').trim();
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : '';
+
+    if (!/^\d{4}$/.test(cleanPin)) {
+      return res.status(400).json({
+        success: false,
+        code: 'PIN_REQUIRED',
+        message: 'Your 4-digit Security PIN is mandatory to delete your account.'
+      });
+    }
+
+    const user = await User.findById(req.user._id).select('+password +securityPin');
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User account not found.' });
+    }
+
+    const isDemo = Boolean(
+      user.isDemo
+      || user.role === 'demo'
+      || user.email === 'protrader@tradejourn.com'
+      || user.userId === '@protrader'
+    );
+    if (isDemo) {
+      return res.status(403).json({
+        success: false,
+        code: 'DEMO_READ_ONLY',
+        message: 'The public demonstration account cannot be deleted.'
+      });
+    }
+
+    if (user.userId === '@sumansingh9458') {
+      return res.status(400).json({
+        success: false,
+        code: 'PRIMARY_ADMIN_PROTECTED',
+        message: 'The primary system admin account (@sumansingh9458) cannot be deleted.'
+      });
+    }
+
+    if (!user.securityPin) {
+      return res.status(400).json({
+        success: false,
+        code: 'NO_PIN_CONFIGURED',
+        message: 'Please set a 4-digit Security PIN in Settings -> Security before deleting your account.'
+      });
+    }
+
+    if (user.pinLockedUntil && user.pinLockedUntil > new Date()) {
+      const waitMinutes = Math.ceil((user.pinLockedUntil - new Date()) / 60000);
+      return res.status(429).json({
+        success: false,
+        code: 'PIN_LOCKED',
+        message: `Too many incorrect PIN attempts. Account deletion is locked for ${waitMinutes} minute${waitMinutes === 1 ? '' : 's'}.`
+      });
+    }
+
+    const isPinValid = await user.comparePin(cleanPin);
+    if (!isPinValid) {
+      user.pinAttempts = (user.pinAttempts || 0) + 1;
+      if (user.pinAttempts >= 5) {
+        user.pinLockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+        user.pinAttempts = 0;
+        await user.save();
+        logEvent('warn', 'delete_account_pin_locked', { userId: String(user._id) });
+        return res.status(429).json({
+          success: false,
+          code: 'PIN_LOCKED',
+          message: 'Too many incorrect PIN attempts. PIN verification is locked for 15 minutes.'
+        });
+      }
+      await user.save();
+      const remaining = 5 - user.pinAttempts;
+      logEvent('warn', 'delete_account_pin_failed', { userId: String(user._id), remainingAttempts: remaining });
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_PIN',
+        message: `Incorrect 4-digit Security PIN. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`
+      });
+    }
+
+    const archived = await archiveAndDeleteUserAccount({
+      targetUser: user,
+      deletionType: 'self',
+      deletedByUser: user,
+      deletionReason: reason,
+      verifiedWithPin: true
+    });
+
+    logEvent('info', 'account_self_deleted', {
+      originalUserId: String(user._id),
+      archiveId: String(archived._id)
+    });
+
+    res.json({
+      success: true,
+      message: 'Your TradeJourn account has been permanently deleted.'
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   registerUser,
   loginUser,
@@ -1123,6 +1230,7 @@ module.exports = {
   forgotPasswordSendOtp,
   forgotPasswordVerifyOtp,
   forgotPasswordReset,
-  forgotPasswordResetWithPin
+  forgotPasswordResetWithPin,
+  deleteOwnAccount
 };
 

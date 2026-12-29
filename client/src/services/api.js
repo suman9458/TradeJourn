@@ -591,6 +591,17 @@ export const api = {
   linkMT5ManualTrade: (id, payload) => request(`/mt5/positions/${id}/link-trade`, { method: 'POST', body: JSON.stringify(payload) }),
   disconnectMT5Account: (id, deleteData = false) => request(`/mt5/accounts/${id}?deleteData=${deleteData}`, { method: 'DELETE' }),
 
+  // Competition Leaderboard (Live Top 100 by Net Profit)
+  getCompetitionLeaderboard: (params = {}, options = {}) => {
+    const isReqOpts = params && ('signal' in params || 'timeoutMs' in params || 'retry' in params);
+    const queryParams = isReqOpts ? {} : (params || {});
+    const reqOpts = isReqOpts ? params : options;
+    const qs = new URLSearchParams(
+      Object.entries(queryParams).filter(([, v]) => v !== undefined && v !== null && v !== '')
+    ).toString();
+    return request(`/competition/leaderboard${qs ? `?${qs}` : ''}`, reqOpts);
+  },
+
   // Health
   checkHealth: (options = {}) => request('/health', options),
 
@@ -615,5 +626,14 @@ export const api = {
   getAdminUsers: (options = {}) => request('/admin/users', options),
   getAdminUserDetails: (id, options = {}) => request(`/admin/users/${id}`, options),
   updateAdminUserRole: (id, role) => request(`/admin/users/${id}/role`, { method: 'PATCH', body: JSON.stringify({ role }) }),
-  deleteAdminUser: (id) => request(`/admin/users/${id}`, { method: 'DELETE' })
+  deleteAdminUser: (id) => request(`/admin/users/${id}`, { method: 'DELETE' }),
+  getAdminDeletedUsers: (options = {}) => request('/admin/deleted-users', options),
+  getAdminDeletedUserDetails: (id, options = {}) => request(`/admin/deleted-users/${id}`, options),
+  purgeAdminDeletedUser: (id) => request(`/admin/deleted-users/${id}`, { method: 'DELETE' }),
+
+  // Self-service account deletion (requires mandatory 4-digit PIN)
+  deleteOwnAccount: (payload) => request('/auth/account', {
+    method: 'DELETE',
+    body: JSON.stringify(payload)
+  })
 };

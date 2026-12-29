@@ -9,6 +9,7 @@ import {
   Database,
   Settings,
   Cpu,
+  Trophy,
   X,
   MessageSquare,
   Users
@@ -27,6 +28,7 @@ export const Sidebar = ({ activeTab, setActiveTab, isOpen, onClose }) => {
     { id: 'reviews', label: 'Performance Reviews', icon: CalendarCheck },
     { id: 'ai-coach', label: 'Ai Coach', icon: Bot, badge: 'PRO' },
     { id: 'mt5', label: 'MT5 Integration', icon: Cpu, badge: 'LIVE' },
+    { id: 'competition', label: 'Competition', icon: Trophy },
     { id: 'settings', label: 'Settings', icon: Settings },
     ...(user?.role === 'admin' ? [
       { id: 'user-details', label: 'User Details', icon: Users, badge: 'ADMIN' },

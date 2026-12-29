@@ -175,6 +175,18 @@ export const AuthProvider = ({ children }) => {
 
   const logoutAll = () => performSignOut(() => api.logoutAllSessions());
 
+  const deleteAccount = async ({ securityPin, reason = '' }) => {
+    const data = await api.deleteOwnAccount({ securityPin, reason });
+    clearSessionClientCaches();
+    setAuthNotice('Your TradeJourn account has been permanently deleted.');
+    setToken(null);
+    setUser(null);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.location.href = '/';
+    }
+    return data;
+  };
+
   const updateUserSettings = async (newSettings) => {
     const data = await api.updateSettings(newSettings);
     setUser(data.user);
@@ -197,6 +209,7 @@ export const AuthProvider = ({ children }) => {
         socialLogin,
         logout,
         logoutAll,
+        deleteAccount,
         updateUserSettings
       }}
     >

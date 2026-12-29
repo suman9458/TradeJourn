@@ -1,4 +1,6 @@
+const mongoose = require('mongoose');
 const User = require('../models/User');
+const DeletedUser = require('../models/DeletedUser');
 const Trade = require('../models/Trade');
 const Goal = require('../models/Goal');
 const Playbook = require('../models/Playbook');
@@ -7,6 +9,7 @@ const MT5Account = require('../models/MT5Account');
 const { sanitizeUserSettings } = require('../utils/logger');
 const { evaluateTradeCollectionIntegrity } = require('../utils/tradeIntegrity');
 const { computeUserIdHash, computeEmailHash, computePhoneHashes } = require('../utils/blindIndex');
+const { archiveAndDeleteUserAccount } = require('../services/accountDeletionService');
 
 // @desc    Get all users with live profile metadata, telemetry, and trade aggregates (Admin only)
 // @route   GET /api/admin/users
@@ -375,17 +378,194 @@ const deleteUser = async (req, res, next) => {
       });
     }
 
-    // Purge associated user documents
-    await Trade.deleteMany({ userId: targetUser._id });
-    await Goal.deleteMany({ userId: targetUser._id });
-    await Playbook.deleteMany({ userId: targetUser._id });
-    await Feedback.deleteMany({ userId: targetUser._id });
-    await MT5Account.deleteMany({ userId: targetUser._id });
-    await User.deleteOne({ _id: targetUser._id });
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    const archived = await archiveAndDeleteUserAccount({
+      targetUser,
+      deletionType: 'admin',
+      deletedByUser: req.user,
+      deletionReason: reason || 'Removed by administrator',
+      verifiedWithPin: false
+    });
 
     res.json({
       success: true,
-      message: `User account @${targetUser.userId.replace(/^@/, '')} and associated records purged successfully.`
+      message: `User account @${targetUser.userId.replace(/^@/, '')} archived and purged cleanly.`,
+      deletedArchiveId: archived._id
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Get list of all deleted user archives (Admin only)
+// @route   GET /api/admin/deleted-users
+// @access  Private / Admin
+const getDeletedUsers = async (req, res, next) => {
+  try {
+    const rawSearch = typeof req.query?.search === 'string' ? req.query.search.trim() : '';
+    const lowerSearch = rawSearch.toLowerCase();
+
+    const archives = await DeletedUser.find({})
+      .select('-archivedTrades -playbookSnapshot -goalsSnapshot -feedbacksSnapshot')
+      .sort({ deletedAt: -1 })
+      .lean();
+
+    const formatted = archives.map((a) => {
+      const perf = a.performanceSnapshot || {};
+      const counts = a.counts || {};
+      return {
+        id: a._id,
+        originalUserId: a.originalUserId,
+        name: a.name || 'Unnamed Trader',
+        userId: a.userId || '',
+        email: a.email || '',
+        phoneNumber: a.phoneNumber || '',
+        dob: a.dob || '',
+        avatar: a.avatar || '',
+        role: a.role || 'user',
+        tradingExperience: a.tradingExperience || 'Intermediate',
+        hasSecurityPin: Boolean(a.hasSecurityPin),
+        settings: sanitizeUserSettings(a.settings),
+        accountCreatedAt: a.accountCreatedAt,
+        deletedAt: a.deletedAt,
+        deletionType: a.deletionType || 'self',
+        deletedBy: a.deletedBy || '',
+        deletionReason: a.deletionReason || '',
+        verifiedWithPin: Boolean(a.verifiedWithPin),
+        totalTrades: Number(perf.totalTrades || counts.trades || 0),
+        wins: Number(perf.wins || 0),
+        losses: Number(perf.losses || 0),
+        breakevens: Number(perf.breakevens || 0),
+        winRate: Number(perf.winRate || 0),
+        totalPnL: Number(perf.totalPnL || 0),
+        totalPips: Number(perf.totalPips || 0),
+        counts: {
+          trades: Number(counts.trades || 0),
+          goals: Number(counts.goals || 0),
+          playbooks: Number(counts.playbooks || 0),
+          feedbacks: Number(counts.feedbacks || 0),
+          mt5Accounts: Number(counts.mt5Accounts || 0),
+          auditLogs: Number(counts.auditLogs || 0),
+          conversations: Number(counts.conversations || 0),
+          otpTokens: Number(counts.otpTokens || 0)
+        },
+        mt5AccountsCount: Number(counts.mt5Accounts || (Array.isArray(a.mt5AccountsSnapshot) ? a.mt5AccountsSnapshot.length : 0))
+      };
+    });
+
+    const filtered = lowerSearch
+      ? formatted.filter((u) => {
+          const hay = [u.name, u.userId, u.email, u.phoneNumber, u.role, u.deletedBy, u.deletionReason]
+            .map((v) => String(v || '').toLowerCase());
+          return hay.some((field) => field.includes(lowerSearch));
+        })
+      : formatted;
+
+    const stats = {
+      totalDeleted: filtered.length,
+      selfDeletedCount: filtered.filter((u) => u.deletionType === 'self').length,
+      adminDeletedCount: filtered.filter((u) => u.deletionType === 'admin').length,
+      totalDeletedTrades: filtered.reduce((sum, u) => sum + u.totalTrades, 0),
+      totalDeletedPnL: Math.round(filtered.reduce((sum, u) => sum + u.totalPnL, 0) * 100) / 100
+    };
+
+    res.json({
+      success: true,
+      stats,
+      deletedUsers: filtered
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Get complete archived snapshot and details of a deleted user (Admin only)
+// @route   GET /api/admin/deleted-users/:id
+// @access  Private / Admin
+const getDeletedUserDetails = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid deleted user archive ID.' });
+    }
+
+    const archive = await DeletedUser.findById(id).lean();
+    if (!archive) {
+      return res.status(404).json({ success: false, message: 'Deleted user record not found.' });
+    }
+
+    res.json({
+      success: true,
+      user: {
+        id: archive._id,
+        originalUserId: archive.originalUserId,
+        name: archive.name || 'Unnamed Trader',
+        userId: archive.userId || '',
+        email: archive.email || '',
+        phoneNumber: archive.phoneNumber || '',
+        dob: archive.dob || '',
+        avatar: archive.avatar || '',
+        role: archive.role || 'user',
+        tradingExperience: archive.tradingExperience || 'Intermediate',
+        hasSecurityPin: Boolean(archive.hasSecurityPin),
+        settings: sanitizeUserSettings(archive.settings),
+        createdAt: archive.accountCreatedAt,
+        updatedAt: archive.accountUpdatedAt,
+        deletedAt: archive.deletedAt,
+        deletionType: archive.deletionType || 'self',
+        deletedBy: archive.deletedBy || '',
+        deletionReason: archive.deletionReason || '',
+        verifiedWithPin: Boolean(archive.verifiedWithPin)
+      },
+      integritySummary: archive.integritySummary || {},
+      performance: archive.performanceSnapshot || {
+        totalTrades: 0,
+        wins: 0,
+        losses: 0,
+        breakevens: 0,
+        winRate: 0,
+        totalPnL: 0,
+        totalPips: 0,
+        grossProfit: 0,
+        grossLoss: 0,
+        profitFactor: 0,
+        instruments: [],
+        sessions: []
+      },
+      recentTrades: Array.isArray(archive.archivedTrades) ? archive.archivedTrades : [],
+      archivedTradesTotal: Number(archive.archivedTradesTotal || 0),
+      archivedTradesTruncated: Boolean(archive.archivedTradesTruncated),
+      playbook: archive.playbookSnapshot || null,
+      goals: Array.isArray(archive.goalsSnapshot) ? archive.goalsSnapshot : [],
+      mt5Accounts: Array.isArray(archive.mt5AccountsSnapshot) ? archive.mt5AccountsSnapshot : [],
+      feedbacks: Array.isArray(archive.feedbacksSnapshot) ? archive.feedbacksSnapshot : [],
+      counts: archive.counts || {}
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Permanently erase a deleted user archive record from Admin Deleted Users vault
+// @route   DELETE /api/admin/deleted-users/:id
+// @access  Private / Admin
+const purgeDeletedUserArchive = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid deleted user archive ID.' });
+    }
+
+    const existing = await DeletedUser.findById(id).select('_id userId').lean();
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Deleted user record not found.' });
+    }
+
+    await DeletedUser.deleteOne({ _id: existing._id });
+
+    res.json({
+      success: true,
+      message: 'Archived deleted user record permanently erased.'
     });
   } catch (error) {
     next(error);
@@ -396,5 +576,8 @@ module.exports = {
   getAllUsers,
   getUserDeepDetails,
   updateUserRole,
-  deleteUser
+  deleteUser,
+  getDeletedUsers,
+  getDeletedUserDetails,
+  purgeDeletedUserArchive
 };

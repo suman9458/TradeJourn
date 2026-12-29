@@ -22,6 +22,7 @@ const TAG_LENGTH_BYTES = 16;
 
 const DOMAIN_ENV_MAP = {
   user: 'USER_ENCRYPTION_KEY',
+  deleted_user: 'USER_ENCRYPTION_KEY',
   feedback: 'USER_ENCRYPTION_KEY',
   otp: 'USER_ENCRYPTION_KEY',
   mt5: 'MT5_ENCRYPTION_KEY'

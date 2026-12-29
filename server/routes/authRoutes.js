@@ -14,7 +14,8 @@ const {
   forgotPasswordSendOtp,
   forgotPasswordVerifyOtp,
   forgotPasswordReset,
-  forgotPasswordResetWithPin
+  forgotPasswordResetWithPin,
+  deleteOwnAccount
 } = require('../controllers/authController');
 const { protect, preventDemoModification } = require('../middleware/auth');
 const { validateBody } = require('../middleware/validate');
@@ -34,7 +35,8 @@ const {
   forgotPasswordSendSchema,
   forgotPasswordVerifySchema,
   forgotPasswordResetSchema,
-  forgotPasswordPinResetSchema
+  forgotPasswordPinResetSchema,
+  deleteAccountSchema
 } = require('../validators/authValidators');
 
 // Public Auth Routes protected by 100-concurrent-user DoS guard, 5 req/min per-IP limiters, 100 req/min global capacity, & target shield
@@ -52,5 +54,6 @@ router.get('/sessions', protect, getLoginSessions);
 router.delete('/sessions/:sessionId', protect, preventDemoModification, revokeLoginSession);
 router.post('/logout', protect, logoutUser);
 router.post('/logout-all', protect, preventDemoModification, logoutAllSessions);
+router.delete('/account', protect, preventDemoModification, passwordRecoveryLimiter, validateBody(deleteAccountSchema), deleteOwnAccount);
 
 module.exports = router;

@@ -12,6 +12,7 @@ import { AICoachView } from './AICoachView';
 import { ReviewsView } from './ReviewsView';
 import { TradesTableView } from './TradesTableView';
 import { MT5IntegrationView } from './MT5IntegrationView';
+import { CompetitionView } from './CompetitionView';
 import { QuickAddTradeModal } from './QuickAddTradeModal';
 import { ResetDatasetModal } from './ResetDatasetModal';
 import { ExportPDFModal } from './ExportPDFModal';
@@ -37,7 +38,7 @@ import {
   dismissNotificationPrompt
 } from '../utils/reminderHelper';
 
-const VALID_TABS = ['overview', 'calendar', 'charts', 'analytics', 'ai-coach', 'reviews', 'database', 'mt5', 'settings', 'feedback-responses', 'user-details'];
+const VALID_TABS = ['overview', 'calendar', 'charts', 'analytics', 'ai-coach', 'reviews', 'database', 'mt5', 'competition', 'settings', 'feedback-responses', 'user-details'];
 
 const TAB_TITLES = {
   overview: 'TradeJourn Own Journal Book - Dashboard',
@@ -48,6 +49,7 @@ const TAB_TITLES = {
   reviews: 'TradeJourn Own Journal Book - Performance Reviews',
   database: 'TradeJourn Own Journal Book - Trades',
   mt5: 'TradeJourn Own Journal Book - MT5 Integration',
+  competition: 'TradeJourn Own Journal Book - Competition',
   settings: 'TradeJourn Own Journal Book - Settings',
   'feedback-responses': 'TradeJourn Own Journal Book - Feedback Responses',
   'user-details': 'TradeJourn Own Journal Book - User Details'
@@ -532,8 +534,6 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
         <Navbar
           onOpenAddTrade={() => setIsAddTradeOpen(true)}
           onExportPDF={() => setIsExportPDFOpen(true)}
-          onRefresh={() => setIsResetModalOpen(true)}
-          onResetDataset={() => setIsResetModalOpen(true)}
           onToggleSidebar={() => setIsMobileNavOpen(prev => !prev)}
           onOpenProfile={() => setIsProfileOpen(true)}
           onOpenSettings={() => handleTabChange('settings')}
@@ -661,6 +661,10 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
 
           {activeTab === 'mt5' && (
             <MT5IntegrationView trades={recentTrades} stats={stats} />
+          )}
+
+          {activeTab === 'competition' && (
+            <CompetitionView refreshKey={refreshKey} theme={theme} />
           )}
 
           {activeTab === 'settings' && (

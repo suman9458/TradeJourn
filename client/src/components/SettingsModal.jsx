@@ -37,8 +37,9 @@ const detectClientSessionMeta = () => {
 };
 
 export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClearData }) => {
-  const { user, updateUserSettings, logout, logoutAll } = useAuth();
+  const { user, updateUserSettings, logout, logoutAll, deleteAccount } = useAuth();
   const isDemoProfile = user?.role === 'demo' || user?.isDemo || user?.email === 'protrader@tradejourn.com';
+  const isPrimaryAdmin = user?.userId === '@sumansingh9458';
   const [sessions, setSessions] = useState([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [sessionsError, setSessionsError] = useState('');
@@ -49,6 +50,11 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
   const [confirmLogoutAll, setConfirmLogoutAll] = useState(false);
   const [signingOutAll, setSigningOutAll] = useState(false);
   const [signingOutCurrent, setSigningOutCurrent] = useState(false);
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false);
+  const [deletePin, setDeletePin] = useState('');
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const formatSessionTime = (iso, isCurrent = false) => {
     if (isCurrent) return 'Active now';
@@ -169,6 +175,35 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
     if (!isPage && onClose) onClose();
     if (onClearData) onClearData();
   };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (deletingAccount || isDemoProfile || isPrimaryAdmin) return;
+    setDeleteError('');
+
+    if (!user?.hasSecurityPin) {
+      setDeleteError('Please configure your 4-digit Security PIN above first.');
+      return;
+    }
+
+    const cleanPin = String(deletePin || '').trim();
+    if (!/^\d{4}$/.test(cleanPin)) {
+      setDeleteError('Your 4-digit Security PIN is mandatory to delete your account.');
+      return;
+    }
+
+    setDeletingAccount(true);
+    try {
+      await deleteAccount({
+        securityPin: cleanPin,
+        reason: deleteReason.trim()
+      });
+      if (!isPage && onClose) onClose();
+    } catch (err) {
+      setDeleteError(err?.message || 'Failed to delete account. Check your 4-digit PIN.');
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
   const { currency: globalCurrency, setCurrency: setGlobalCurrency } = useCurrency();
   const isAdmin = user?.role === 'admin';
 
@@ -223,6 +258,10 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
       setErrorMsg('');
       setPhotoSuccess(false);
       setIsAvatarPreviewOpen(false);
+      setShowDeleteAccount(false);
+      setDeletePin('');
+      setDeleteReason('');
+      setDeleteError('');
     }
   }, [user, isOpen]);
 
@@ -1123,6 +1162,141 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
                     <span>Clear Data</span>
                   </button>
                 </div>
+              </div>
+
+              {/* 5. Delete Account Permanently (Mandatory 4-Digit PIN) */}
+              <div className="settings-sec-card danger">
+                <div className="settings-sec-header" style={{ marginBottom: showDeleteAccount || isDemoProfile || isPrimaryAdmin || !user?.hasSecurityPin ? '10px' : 0 }}>
+                  <div>
+                    <h4 className="settings-sec-title danger">
+                      <Trash2 size={15} />
+                      <span>Delete Account</span>
+                    </h4>
+                    <p className="settings-sec-subtitle">
+                      Permanently delete your TradeJourn account and terminate active access. Your 4-digit Security PIN is mandatory.
+                    </p>
+                  </div>
+                  {!showDeleteAccount && (
+                    <button
+                      type="button"
+                      className="settings-sec-btn-danger"
+                      onClick={() => {
+                        setDeleteError('');
+                        setDeletePin('');
+                        setDeleteReason('');
+                        setShowDeleteAccount(true);
+                      }}
+                      disabled={isDemoProfile || isPrimaryAdmin || !user?.hasSecurityPin}
+                    >
+                      <Trash2 size={14} />
+                      <span>Delete Account</span>
+                    </button>
+                  )}
+                </div>
+
+                {isDemoProfile ? (
+                  <div className="settings-sec-alert warn">
+                    Demo account cannot be deleted. Sign in with your personal account to delete an account.
+                  </div>
+                ) : isPrimaryAdmin ? (
+                  <div className="settings-sec-alert warn">
+                    The primary system administrator account (@sumansingh9458) is protected and cannot be deleted.
+                  </div>
+                ) : !user?.hasSecurityPin ? (
+                  <div className="settings-sec-alert warn">
+                    Mandatory 4-digit Security PIN required: set a Security PIN in &ldquo;Change Forgot Password PIN&rdquo; above before deleting your account.
+                  </div>
+                ) : showDeleteAccount ? (
+                  <div className="settings-delete-box">
+                    <div className="settings-delete-field">
+                      <label htmlFor="settings-delete-pin" className="settings-delete-label">
+                        Enter Mandatory 4-Digit Security PIN *
+                      </label>
+                      <input
+                        id="settings-delete-pin"
+                        type="password"
+                        maxLength={4}
+                        inputMode="numeric"
+                        pattern="[0-9]{4}"
+                        autoComplete="one-time-code"
+                        value={deletePin}
+                        onChange={(e) => {
+                          setDeleteError('');
+                          setDeletePin(e.target.value.replace(/\D/g, '').slice(0, 4));
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleConfirmDeleteAccount();
+                          }
+                        }}
+                        placeholder="••••"
+                        className="settings-delete-pin-input"
+                        disabled={deletingAccount}
+                      />
+                    </div>
+
+                    <div className="settings-delete-field">
+                      <label htmlFor="settings-delete-reason" className="settings-delete-label">
+                        Reason (Optional)
+                      </label>
+                      <input
+                        id="settings-delete-reason"
+                        type="text"
+                        maxLength={300}
+                        value={deleteReason}
+                        onChange={(e) => setDeleteReason(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleConfirmDeleteAccount();
+                          }
+                        }}
+                        placeholder="Optional feedback on why you are closing your account..."
+                        className="settings-delete-reason-input"
+                        disabled={deletingAccount}
+                      />
+                    </div>
+
+                    {deleteError && (
+                      <div className="settings-sec-alert error">{deleteError}</div>
+                    )}
+
+                    <div className="settings-delete-actions">
+                      <button
+                        type="button"
+                        className="settings-sec-btn-outline"
+                        onClick={() => {
+                          setShowDeleteAccount(false);
+                          setDeletePin('');
+                          setDeleteReason('');
+                          setDeleteError('');
+                        }}
+                        disabled={deletingAccount}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="settings-sec-btn-danger"
+                        onClick={handleConfirmDeleteAccount}
+                        disabled={deletingAccount || deletePin.length !== 4}
+                      >
+                        {deletingAccount ? (
+                          <>
+                            <Loader2 size={14} className="animate-spin" />
+                            <span>Deleting Account...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Trash2 size={14} />
+                            <span>Confirm Delete Account</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
               </div>
             </div>
           )}

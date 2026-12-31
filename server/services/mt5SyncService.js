@@ -381,7 +381,7 @@ async function ensurePendingJournalForPosition(account, userId, position) {
     pips,
     takeProfit: position.netProfit,
     takeProfitUSD: position.netProfit,
-    setupRating: 'A+',
+    setupRating: 'A',
     entryType: 'Confirmation',
     confirmation: 'Yes',
     emotion: 'Calm',

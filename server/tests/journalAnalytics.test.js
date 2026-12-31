@@ -313,7 +313,8 @@ function filterMockTrades(query = {}) {
     if (query.result && typeof query.result === 'string' && t.result !== query.result) return false;
     if (query.instrument instanceof RegExp && !query.instrument.test(t.instrument)) return false;
     if (query.session instanceof RegExp && !query.session.test(t.session)) return false;
-    if (query.setupRating && t.setupRating !== query.setupRating) return false;
+    if (query.setupRating && typeof query.setupRating === 'object' && Array.isArray(query.setupRating.$in) && !query.setupRating.$in.includes(t.setupRating)) return false;
+    if (query.setupRating && typeof query.setupRating === 'string' && t.setupRating !== query.setupRating) return false;
     if (query.entryType && t.entryType !== query.entryType) return false;
     if (query.date) {
       if (query.date.$gte && t.date < query.date.$gte) return false;
@@ -545,22 +546,22 @@ describe('TradeJourn Personal Trading Analytics - Deterministic Verification Sui
     assert.equal(comparison.hasData, true);
     assert.equal(comparison.totalTradesAnalyzed, 10);
 
-    // Should classify A+, A, B, C
-    const aPlus = comparison.comparison.find(c => c.strategyName === 'A+');
+    // Should classify A, B, C (merging legacy A+ into A)
+    const aTier = comparison.comparison.find(c => c.strategyName === 'A');
     const bTier = comparison.comparison.find(c => c.strategyName === 'B');
 
-    assert.ok(aPlus, 'A+ setup must exist');
+    assert.ok(aTier, 'A setup must exist');
     assert.ok(bTier, 'B setup must exist');
 
-    // A+: 4 trades (T1, T2, T5, T9) -> 3W / 0L / 1BE -> Net: 293+195-5+395 = $878.00
-    assert.equal(aPlus.sampleSize, 4);
-    assert.equal(aPlus.wins, 3);
-    assert.equal(aPlus.losses, 0);
-    assert.equal(aPlus.breakevens, 1);
-    assert.equal(aPlus.winRate, '75%');
-    assert.equal(aPlus.winRateExcludingBE, '100%');
-    assert.equal(aPlus.netProfitUSD, '+$878.00');
-    assert.equal(aPlus.expectancyUSD, '+$219.50 per trade');
+    // A (includes legacy A+ + A): 7 trades (T1, T2, T4, T5, T8, T9, T10) -> 5W / 0L / 2BE -> Net: $1,610.00
+    assert.equal(aTier.sampleSize, 7);
+    assert.equal(aTier.wins, 5);
+    assert.equal(aTier.losses, 0);
+    assert.equal(aTier.breakevens, 2);
+    assert.equal(aTier.winRate, '71.4%');
+    assert.equal(aTier.winRateExcludingBE, '100%');
+    assert.equal(aTier.netProfitUSD, '+$1,610.00');
+    assert.equal(aTier.expectancyUSD, '+$230.00 per trade');
 
     // B: 2 trades (T3, T6) -> 0W / 2L / 0BE -> Net: -105 - 158 = -$263.00
     assert.equal(bTier.sampleSize, 2);
@@ -568,8 +569,8 @@ describe('TradeJourn Personal Trading Analytics - Deterministic Verification Sui
     assert.equal(bTier.losses, 2);
     assert.equal(bTier.netProfitUSD, '-$263.00');
 
-    // Best strategy must be A+
-    assert.equal(comparison.bestStrategy.name, 'A+');
+    // Best strategy must be A
+    assert.equal(comparison.bestStrategy.name, 'A');
     assert.ok(comparison.correlationVsCausationSynthesis.includes('correlation'));
   });
 
@@ -689,7 +690,7 @@ describe('TradeJourn Personal Trading Analytics - Deterministic Verification Sui
     });
 
     assert.equal(response.success, true);
-    assert.ok(response.answer.includes('A+'));
+    assert.ok(response.answer.includes('**A**'));
     assert.ok(response.answer.includes('Best Performing Strategy'));
     assert.ok(response.answer.includes('Correlation vs Causation'));
   });

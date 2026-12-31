@@ -4,6 +4,7 @@ const {
   isValidTimeHHmm,
   normalizeDirection,
   normalizeTradeResult,
+  normalizeSetupRating,
   getEffectiveR,
   getEffectivePips,
   getEffectiveProfitUSD
@@ -119,7 +120,7 @@ const tradeSchema = new mongoose.Schema(
     setupRating: {
       type: String,
       enum: ['A+', 'A', 'B+', 'B', 'C', 'D', 'No Setup'],
-      default: 'A+'
+      default: 'A'
     },
     entryType: {
       type: String,
@@ -338,7 +339,10 @@ tradeSchema.pre('save', function (next) {
   const result = normalizeTradeResult(this);
   this.result = result;
 
-  const setupRating = this.setupRating || 'No Setup';
+  if (this.isNew || this.isModified('setupRating')) {
+    this.setupRating = normalizeSetupRating(this.setupRating, 'A');
+  }
+  const setupRating = normalizeSetupRating(this.setupRating, 'D');
   const emotion = this.emotion || 'Calm';
   const confirmation = this.confirmation || 'No';
   const mistakes = Array.isArray(this.mistakes) ? this.mistakes : [];
@@ -415,7 +419,7 @@ tradeSchema.pre('save', function (next) {
     }
   }
 
-  const setupScore = ['A+', 'A', 'B+', 'B'].includes(setupRating) ? 25 : 0;
+  const setupScore = ['A', 'B'].includes(setupRating) ? 25 : 0;
   const confirmationScore = confirmation === 'Yes' ? 25 : confirmation === 'Partial' ? 12.5 : 0;
   const emotionalScore = this.emotionalTradeFlag === 0 ? 25 : 0;
   const mistakeScore = mistakes.length === 0 || mistakes.includes('None') ? 25 : 0;

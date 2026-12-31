@@ -15,7 +15,8 @@ import {
 } from '../../utils/reviewMetrics';
 import {
   getTradeDisplaySide,
-  getTradePips
+  getTradePips,
+  normalizeSetupRating
 } from '../../utils/tradeClassification';
 import { formatAuditTradeDate } from '../../utils/tradeAuditModalMetrics';
 
@@ -76,7 +77,7 @@ export const TradeHighlightCard = ({
   const sessionText = String(trade.session || '').trim() || 'Session';
   const dateText = formatAuditTradeDate(trade.date);
   const timeText = String(trade.time || '').trim();
-  const setupRating = String(trade.setupRating || '').trim();
+  const setupRating = normalizeSetupRating(trade.setupRating, '');
   const mistakes = Array.isArray(trade.mistakes)
     ? trade.mistakes.map((m) => String(m || '').trim()).filter((m) => m && m !== 'None')
     : [];

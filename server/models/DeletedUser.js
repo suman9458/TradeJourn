@@ -7,6 +7,7 @@ const deletedUserSchema = new mongoose.Schema(
     originalUserId: {
       type: String,
       required: true,
+      unique: true,
       index: true
     },
     name: {

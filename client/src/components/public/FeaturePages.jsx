@@ -203,7 +203,7 @@ export const TradingAnalyticsPage = ({ onNavigate }) => (
           <article className="pub-feature-card">
             <h2>Session, Weekday &amp; Setup Edge</h2>
             <p>
-              Inspect win rate, average pips, and net profit grouped across London, New York, and Asian sessions, Mondays through Fridays, market bias, setup grades (A+ through D), and execution mistakes.
+              Inspect win rate, average pips, and net profit grouped across London, New York, and Asian sessions, Mondays through Fridays, market bias, setup grades (A through D), and execution mistakes.
             </p>
           </article>
           <article className="pub-feature-card">
@@ -256,7 +256,7 @@ export const AiTradingCoachPage = ({ onNavigate, onExploreDemo, demoLoading }) =
           <ul className="pub-check-list">
             <li><CheckCircle2 size={16} /> <span><strong>Session Profitability:</strong> Compares London, New York, and Asian net R and win rates.</span></li>
             <li><CheckCircle2 size={16} /> <span><strong>Consecutive Loss Drawdowns:</strong> Identifies whether worst losses happen after 2+ losing executions.</span></li>
-            <li><CheckCircle2 size={16} /> <span><strong>Setup Expectancy:</strong> Contrasts A+ setups against unconfirmed or No Setup clicks.</span></li>
+            <li><CheckCircle2 size={16} /> <span><strong>Setup Expectancy:</strong> Contrasts A setups against C or D setups.</span></li>
             <li><CheckCircle2 size={16} /> <span><strong>Mistake Cost Quantification:</strong> Totals exact dollar/R drain from FOMO, Revenge Trading, or early exits.</span></li>
           </ul>
 

@@ -141,6 +141,7 @@ describe('tradeAuditModalMetrics helpers', () => {
     assert.equal(model.instrumentCategory, 'gold');
     assert.equal(model.side, 'Buy');
     assert.equal(model.result, 'WIN');
+    assert.equal(model.setupRating, 'A');
     assert.equal(model.netPnl, 320);
     assert.equal(model.takeProfitValue, 320);
     assert.equal(resolveTradeTakeProfitValue(winTrade), 320);

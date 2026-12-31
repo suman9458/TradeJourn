@@ -1,5 +1,6 @@
 import {
   normalizeTradeResult,
+  normalizeSetupRating,
   isCompletedTrade,
   getTradeProfitUSD,
   getTradePips,
@@ -7,7 +8,7 @@ import {
   isWinningTrade
 } from './tradeClassification.js';
 
-const SETUP_GRADE_ORDER = ['A+', 'A', 'B+', 'B', 'C', 'D', 'No Setup', 'Unassigned'];
+const SETUP_GRADE_ORDER = ['A', 'B', 'C', 'D', 'Unassigned'];
 const WEEKDAY_ORDER = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const WEEKDAY_SHORT = {
   Monday: 'Mon',
@@ -39,12 +40,11 @@ export const formatPercentLabel = (val) => {
 };
 
 export const getSetupBadgeTone = (rating) => {
-  const upper = String(rating || '').trim().toUpperCase();
-  if (upper === 'A+') return 'emerald';
-  if (upper === 'A') return 'green';
-  if (upper === 'B+' || upper === 'B') return 'blue';
+  const upper = normalizeSetupRating(rating, '').toUpperCase();
+  if (upper === 'A') return 'emerald';
+  if (upper === 'B') return 'blue';
   if (upper === 'C') return 'orange';
-  if (upper === 'D' || upper === 'NO SETUP' || upper === 'UNASSIGNED') return 'red';
+  if (upper === 'D' || String(rating || '').trim().toUpperCase() === 'UNASSIGNED') return 'red';
   return 'neutral';
 };
 
@@ -155,9 +155,51 @@ export function computeDeepAnalyticsSummary({ stats = null, breakdowns = null, t
  */
 export function computeSetupQualityRows({ breakdowns = null, trades = [], sortMode = 'profit' } = {}) {
   const hasServer = Boolean(breakdowns && Array.isArray(breakdowns.setups));
-  const rawRows = hasServer
-    ? breakdowns.setups.filter(Boolean).map((row) => normalizeServerStatRow(row, 'setup', 'Unassigned'))
-    : aggregateTradesByField(trades, 'setup', (t) => t.setupRating, 'Unassigned');
+  let rawRows;
+  if (hasServer) {
+    const mergedMap = new Map();
+    for (const row of breakdowns.setups.filter(Boolean)) {
+      const norm = normalizeServerStatRow(row, 'setup', 'Unassigned');
+      if (norm.count <= 0) continue;
+      const key = normalizeSetupRating(norm.setup, 'Unassigned') || 'Unassigned';
+      const existing = mergedMap.get(key);
+      if (!existing) {
+        mergedMap.set(key, {
+          ...norm,
+          setup: key,
+          _wins: (norm.winRate / 100) * norm.count,
+          _pipsSum: (norm.avgPips || 0) * norm.count,
+          _hasPips: norm.avgPips !== null
+        });
+      } else {
+        existing.count += norm.count;
+        existing._wins += (norm.winRate / 100) * norm.count;
+        existing.totalProfit += norm.totalProfit;
+        existing.totalR += norm.totalR;
+        if (norm.avgPips !== null) {
+          existing._pipsSum += norm.avgPips * norm.count;
+          existing._hasPips = true;
+        }
+      }
+    }
+    rawRows = Array.from(mergedMap.values()).map((entry) => ({
+      setup: entry.setup,
+      count: entry.count,
+      winRate: entry.count > 0 ? clampPercent((entry._wins / entry.count) * 100) : 0,
+      avgPips: entry._hasPips && entry.count > 0 ? Math.round(entry._pipsSum / entry.count) : null,
+      avgProfit: entry.count > 0 ? entry.totalProfit / entry.count : 0,
+      totalProfit: entry.totalProfit,
+      avgR: entry.count > 0 ? entry.totalR / entry.count : null,
+      totalR: entry.totalR
+    }));
+  } else {
+    rawRows = aggregateTradesByField(
+      trades,
+      'setup',
+      (t) => normalizeSetupRating(t.setupRating, 'Unassigned'),
+      'Unassigned'
+    );
+  }
 
   const rows = rawRows.filter((r) => r.count > 0);
   if (sortMode === 'az') {

@@ -374,7 +374,20 @@ const deleteUser = async (req, res, next) => {
     if (targetUser.userId === '@sumansingh9458') {
       return res.status(400).json({
         success: false,
+        code: 'PRIMARY_ADMIN_PROTECTED',
         message: 'The primary system admin account (@sumansingh9458) cannot be deleted.'
+      });
+    }
+    if (
+      targetUser.isDemo
+      || targetUser.role === 'demo'
+      || targetUser.email === 'protrader@tradejourn.com'
+      || targetUser.userId === '@protrader'
+    ) {
+      return res.status(403).json({
+        success: false,
+        code: 'DEMO_READ_ONLY',
+        message: 'The public demonstration account cannot be deleted.'
       });
     }
 

@@ -222,7 +222,7 @@ export const DEMO_TRADES = [
     rResult: -1.9,
     result: 'LOSS',
     session: 'New York',
-    strategy: 'No Setup',
+    strategy: 'D',
     emotion: 'Revenge',
     mistakes: 'Revenge Trading',
     notes: 'Largest loss occurred right after two consecutive losing trades due to oversized emotional entry.'
@@ -472,7 +472,7 @@ export const CORE_FEATURES = [
   {
     id: 'strategy-playbook',
     title: 'Strategy & Playbook Matrix',
-    summary: 'Compare A+, A, B, and No-Setup performance alongside custom Entry, Risk, Exit, and Psychology rules.',
+    summary: 'Compare A, B, C, and D setup performance alongside custom Entry, Risk, Exit, and Psychology rules.',
     tag: 'Edge Discovery'
   },
   {

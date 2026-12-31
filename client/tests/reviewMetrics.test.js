@@ -140,7 +140,7 @@ describe('reviewMetrics quantitative formulas', () => {
     assert.equal(formatProfitFactor(res.strengths.day.profitFactor), '∞');
 
     assert.equal(res.strengths.hasBestSetup, true);
-    assert.equal(res.strengths.setup.name, 'A+');
+    assert.equal(res.strengths.setup.name, 'A');
     assert.equal(res.strengths.setup.avgR, 3);
 
     assert.equal(res.strengths.hasBestInstrument, true);
@@ -447,13 +447,13 @@ describe('reviewMetrics quantitative formulas', () => {
     assert.equal(counts.session.London, 1);
     assert.equal(counts.result.WIN, 1);
     assert.equal(counts.result.PENDING, 1);
-    assert.equal(counts.setupRating['A+'], 1);
+    assert.equal(counts.setupRating.A, 1);
     assert.equal(counts.setupRating.D, 1);
     assert.equal(counts.emotion.EMOTIONAL_ALL, 3);
 
     const monthLondonWin = sampleTrades.filter(t => matchesStructuredTradeFilters(
       t,
-      { timeframe: 'month', session: 'London', result: 'WIN', setupRating: 'A+', emotion: '' },
+      { timeframe: 'month', session: 'London', result: 'WIN', setupRating: 'A', emotion: '' },
       '2026-08-05'
     ));
     assert.equal(monthLondonWin.length, 1);
@@ -767,10 +767,12 @@ describe('reviewMetrics quantitative formulas', () => {
     assert.deepEqual(summary, { totalTrades: 1000, netProfit: 80000 });
 
     const setupBest = computeSetupQualityRows({ breakdowns: sampleBreakdowns, sortMode: 'profit' });
-    assert.deepEqual(setupBest.map((s) => s.setup), ['A+', 'No Setup', 'C']);
+    assert.deepEqual(setupBest.map((s) => s.setup), ['A', 'D', 'C']);
     const setupAZ = computeSetupQualityRows({ breakdowns: sampleBreakdowns, sortMode: 'az' });
-    assert.deepEqual(setupAZ.map((s) => s.setup), ['A+', 'C', 'No Setup']);
+    assert.deepEqual(setupAZ.map((s) => s.setup), ['A', 'C', 'D']);
     assert.equal(sampleBreakdowns.setups[0].setup, 'C'); // Original untouched
+    assert.equal(getSetupBadgeTone('A'), 'emerald');
+    assert.equal(getSetupBadgeTone('D'), 'red');
     assert.equal(getSetupBadgeTone('A+'), 'emerald');
     assert.equal(getSetupBadgeTone('No Setup'), 'red');
 

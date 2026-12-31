@@ -193,6 +193,26 @@ export const AuthProvider = ({ children }) => {
     return data.user;
   };
 
+  const changeSecurityPin = async (payload) => {
+    const data = await api.changeSecurityPin(payload);
+    if (data?.user) {
+      setUser(data.user);
+    }
+    return data;
+  };
+
+  const changePassword = async (payload) => {
+    const data = await api.changePassword(payload);
+    clearSessionClientCaches();
+    setAuthNotice('Password updated successfully. Please sign in with your new password.');
+    setToken(null);
+    setUser(null);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.location.href = '/';
+    }
+    return data;
+  };
+
   const clearAuthNotice = useCallback(() => setAuthNotice(null), []);
 
   return (
@@ -210,7 +230,9 @@ export const AuthProvider = ({ children }) => {
         logout,
         logoutAll,
         deleteAccount,
-        updateUserSettings
+        updateUserSettings,
+        changeSecurityPin,
+        changePassword
       }}
     >
       {children}

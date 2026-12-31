@@ -125,6 +125,10 @@ function stripSensitiveUserFields(userObj) {
   delete copy.phoneHash;
   delete copy.phoneLast10Hash;
   delete copy.revokedSessionIds;
+  delete copy.sensitiveAuthExpiresAt;
+  delete copy.sensitiveAuthMethod;
+  delete copy.sensitiveAuthSessionId;
+  delete copy.sensitiveAuthTokenVersion;
   return copy;
 }
 

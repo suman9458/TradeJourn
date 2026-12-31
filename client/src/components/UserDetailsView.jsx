@@ -29,6 +29,7 @@ import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { DeletedUsersSection } from './DeletedUsersSection';
+import { normalizeSetupRating } from '../utils/tradeClassification';
 
 export const UserDetailsView = ({ theme }) => {
   const isLight = theme === 'light' || (typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'light');
@@ -1589,7 +1590,7 @@ export const UserDetailsView = ({ theme }) => {
                                         background: 'rgba(255, 255, 255, 0.05)',
                                         border: '1px solid rgba(255, 255, 255, 0.1)'
                                       }}>
-                                        {t.setupRating || '-'}
+                                        {normalizeSetupRating(t.setupRating, '') || '-'}
                                       </span>
                                     </td>
                                     <td style={{ padding: '10px 14px' }}>

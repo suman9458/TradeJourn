@@ -4,6 +4,7 @@ const { fetchEvaluatedTradesForUser } = require('../services/verifiedTradeServic
 const {
   normalizeDirection,
   normalizeTradeResult,
+  normalizeSetupRating,
   isCompletedResult,
   getEffectiveR,
   getEffectivePips,
@@ -308,7 +309,7 @@ const getKPIs = async (req, res, next) => {
 
     const streaks = computeStreaks(completedTrades);
 
-    const aPlusTrades = completedTrades.filter((t) => t.setupRating === 'A+');
+    const aPlusTrades = completedTrades.filter((t) => normalizeSetupRating(t.setupRating, 'D') === 'A');
     const aPlusWins = aPlusTrades.filter((t) => normalizeTradeResult(t) === 'WIN').length;
     const aPlusWinRate = aPlusTrades.length ? (aPlusWins / aPlusTrades.length) * 100 : 0;
 
@@ -326,7 +327,7 @@ const getKPIs = async (req, res, next) => {
         : 100;
       return sum + (Number.isNaN(score) ? 100 : score);
     }, 0) / totalTrades;
-    const noSetupCount = completedTrades.filter((t) => t.setupRating === 'No Setup').length;
+    const noSetupCount = completedTrades.filter((t) => normalizeSetupRating(t.setupRating, 'D') === 'D').length;
     const confirmedCount = completedTrades.filter((t) => t.confirmation === 'Yes').length;
     const lowEmotionCount = completedTrades.filter((t) => t.emotionalTradeFlag === 0).length;
 
@@ -352,7 +353,8 @@ const getKPIs = async (req, res, next) => {
     const sessionProfitMap = {};
     for (const t of completedTrades) {
       const pnl = getEffectiveProfitUSD(t);
-      if (t.setupRating) setupProfitMap[t.setupRating] = (setupProfitMap[t.setupRating] || 0) + pnl;
+      const normSetup = normalizeSetupRating(t.setupRating, 'D');
+      if (normSetup) setupProfitMap[normSetup] = (setupProfitMap[normSetup] || 0) + pnl;
       if (t.session) sessionProfitMap[t.session] = (sessionProfitMap[t.session] || 0) + pnl;
     }
     const bestSetupEntry = Object.entries(setupProfitMap).sort((a, b) => b[1] - a[1])[0];
@@ -439,7 +441,17 @@ const getBreakdowns = async (req, res, next) => {
           setups: [
             {
               $group: {
-                _id: '$setupRating',
+                _id: {
+                  $switch: {
+                    branches: [
+                      { case: { $in: ['$setupRating', ['A', 'A+']] }, then: 'A' },
+                      { case: { $in: ['$setupRating', ['B', 'B+']] }, then: 'B' },
+                      { case: { $eq: ['$setupRating', 'C'] }, then: 'C' },
+                      { case: { $in: ['$setupRating', ['D', 'No Setup']] }, then: 'D' }
+                    ],
+                    default: 'D'
+                  }
+                },
                 count: { $sum: 1 },
                 wins: { $sum: { $cond: [{ $eq: ['$normResult', 'WIN'] }, 1, 0] } },
                 totalR: { $sum: '$effR' },
@@ -921,7 +933,7 @@ const getEarlyExitAnalytics = async (req, res, next) => {
       const emotion = t.emotion || 'Calm';
       emotionMap[emotion] = (emotionMap[emotion] || 0) + 1;
 
-      const setup = t.setupRating || 'No Setup';
+      const setup = normalizeSetupRating(t.setupRating, 'D');
       setupMap[setup] = (setupMap[setup] || 0) + 1;
 
       if (normalizeTradeResult(t) === 'LOSS') losingEarlyCount++;

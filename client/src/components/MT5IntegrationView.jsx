@@ -43,6 +43,7 @@ import {
   ChevronDown
 } from 'lucide-react';
 import { api } from '../services/api';
+import { normalizeSetupRating } from '../utils/tradeClassification';
 import { compressImageFile, processAndUploadChartImage, getTradeImages, processAndUploadMultipleImages } from '../utils/imageHelper';
 import { ALL_CURRENCIES, getCurrencySymbol } from '../utils/currencyHelper';
 import { useCurrency } from '../context/CurrencyContext';
@@ -100,7 +101,7 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
   // Complete Journal Modal
   const [journalModalTrade, setJournalModalTrade] = useState(null);
   const [journalForm, setJournalForm] = useState({
-    setupRating: 'A+',
+    setupRating: 'A',
     session: 'London',
     entryType: 'Confirmation',
     confirmation: 'Yes',
@@ -412,7 +413,7 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
     setJournalModalTrade(trade);
     const imgs = getTradeImages(trade);
     setJournalForm({
-      setupRating: trade.setupRating || 'A+',
+      setupRating: normalizeSetupRating(trade.setupRating, 'A'),
       session: trade.session || 'London',
       entryType: trade.entryType || 'Confirmation',
       confirmation: trade.confirmation || 'Yes',
@@ -1279,12 +1280,10 @@ export const MT5IntegrationView = ({ trades = [], stats = null }) => {
                   onChange={e => setJournalForm({ ...journalForm, setupRating: e.target.value })}
                   style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', background: 'var(--bg-core)', color: 'var(--text-primary)', border: '1px solid var(--border-medium)' }}
                 >
-                  <option value="A+">A+ (Highest Conviction)</option>
-                  <option value="A">A (Standard Edge)</option>
-                  <option value="B+">B+ (Moderate)</option>
-                  <option value="B">B (Acceptable)</option>
-                  <option value="C">C (Sub-Optimal)</option>
-                  <option value="D">D (Rule Breach)</option>
+                  <option value="A">A (Highest Conviction)</option>
+                  <option value="B">B (Solid Playbook)</option>
+                  <option value="C">C (Marginal Edge)</option>
+                  <option value="D">D (Low Edge / Impulse)</option>
                 </select>
               </div>
 

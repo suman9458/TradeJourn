@@ -3,6 +3,7 @@ import autoTable from 'jspdf-autotable';
 import { getPdfCurrencyDisplay, convertAmount, DEFAULT_EXCHANGE_RATES } from './currencyHelper';
 import {
   normalizeTradeResult,
+  normalizeSetupRating,
   getTradeProfitUSD,
   getTradeR,
   getTradePips,
@@ -257,7 +258,7 @@ export const exportTradeHistoryPDF = ({ trades = [], user = {}, stats = null, op
       rr: `${rResult >= 0 ? '+' : ''}${rResult.toFixed(2)}R`,
       pips: `${rawPips >= 0 ? '+' : ''}${rawPips.toFixed(1)}`,
       pnl: formatCurrency(profitVal),
-      grade: t.setupRating || t.tradeGrade || '-',
+      grade: normalizeSetupRating(t.setupRating, '') || t.tradeGrade || '-',
       emotion: t.emotion || 'Calm',
       notes: notesStr
     };

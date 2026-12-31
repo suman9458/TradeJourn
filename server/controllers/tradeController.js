@@ -17,6 +17,7 @@ const { IntegrityViolationError } = require('../utils/cryptoErrors');
 const {
   normalizeDirection,
   normalizeTradeResult,
+  normalizeSetupRating,
   normalizeTimeHHmm,
   buildBaseTradeIdentifier,
   getEffectiveR,
@@ -24,6 +25,15 @@ const {
   getEffectiveProfitUSD,
   getReferenceDateWindow
 } = require('../utils/tradeClassification');
+
+const expandSetupFilterValues = (raw) => {
+  const norm = normalizeSetupRating(raw, '');
+  if (norm === 'A') return ['A', 'A+'];
+  if (norm === 'B') return ['B', 'B+'];
+  if (norm === 'C') return ['C'];
+  if (norm === 'D') return ['D', 'No Setup'];
+  return [String(raw || '').trim()];
+};
 
 const {
   DEMO_TRADE_COUNT,
@@ -106,7 +116,10 @@ const getTrades = async (req, res, next) => {
     } = getReferenceDateWindow(todayDate);
 
     if (isValidParam(session)) query.session = session.trim();
-    if (isValidParam(setupRating)) query.setupRating = setupRating.trim();
+    if (isValidParam(setupRating)) {
+      const expanded = expandSetupFilterValues(setupRating);
+      query.setupRating = expanded.length === 1 ? expanded[0] : { $in: expanded };
+    }
     if (isValidParam(result)) {
       const resUpper = result.trim().toUpperCase();
       if (resUpper === 'PENDING' || resUpper === 'DRAFT') {
@@ -174,8 +187,8 @@ const getTrades = async (req, res, next) => {
             { result: { $exists: false } }
           ]
         });
-      } else if (view === 'A+ Trades') {
-        query.setupRating = 'A+';
+      } else if (view === 'A Trades' || view === 'A+ Trades') {
+        query.setupRating = { $in: ['A', 'A+'] };
       } else if (view === 'Early Exits') {
         andConditions.push({
           $or: [
@@ -247,7 +260,7 @@ const getTrades = async (req, res, next) => {
                     ]
                   }
                 }, { $count: 'n' }],
-                aPlus: [{ $match: { setupRating: 'A+' } }, { $count: 'n' }],
+                aPlus: [{ $match: { setupRating: { $in: ['A', 'A+'] } } }, { $count: 'n' }],
                 earlyExits: [{
                   $match: {
                     $or: [
@@ -319,13 +332,10 @@ const getTrades = async (req, res, next) => {
         PENDING: getN(rawCounts.pending)
       },
       setupRating: {
-        'A+': setupMap['A+'] || 0,
-        A: setupMap.A || 0,
-        'B+': setupMap['B+'] || 0,
-        B: setupMap.B || 0,
+        A: (setupMap.A || 0) + (setupMap['A+'] || 0),
+        B: (setupMap.B || 0) + (setupMap['B+'] || 0),
         C: setupMap.C || 0,
-        D: setupMap.D || 0,
-        'No Setup': setupMap['No Setup'] || 0
+        D: (setupMap.D || 0) + (setupMap['No Setup'] || 0)
       },
       emotion: {
         EMOTIONAL_ALL: getN(rawCounts.emotional),
@@ -343,7 +353,7 @@ const getTrades = async (req, res, next) => {
       'Losing Trades': getN(rawCounts.loss),
       'Breakeven Trades': getN(rawCounts.be),
       'Pending / Draft': getN(rawCounts.pending),
-      'A+ Trades': getN(rawCounts.aPlus),
+      'A Trades': getN(rawCounts.aPlus),
       'Early Exits': getN(rawCounts.earlyExits),
       'Emotional Trades': getN(rawCounts.emotional),
       'Mistake Trades': getN(rawCounts.mistakes),
@@ -805,7 +815,7 @@ const exportTradesCSV = async (req, res, next) => {
         sanitizeCsvCell(t.instrument || ''),
         sanitizeCsvCell(normalizeDirection(t.direction) || (t.bias === 'Bearish' ? 'Sell' : 'Buy')),
         sanitizeCsvCell(t.session || ''),
-        sanitizeCsvCell(t.setupRating || ''),
+        sanitizeCsvCell(normalizeSetupRating(t.setupRating, 'D')),
         sanitizeCsvCell(t.bias || ''),
         sanitizeCsvCell(isCompromised ? 'TAMPERED_EXCLUDED' : normalizeTradeResult(t)),
         isCompromised ? '' : (t.rr !== undefined && t.rr !== null ? t.rr : 0),
@@ -972,7 +982,7 @@ const importTradesCSV = async (req, res, next) => {
         instrument: instrumentVal,
         direction: dirVal,
         session: String(r.session || r.Session || 'London').trim() || 'London',
-        setupRating: String(r.setupRating || r['setup rating'] || 'A+').trim() || 'A+',
+        setupRating: normalizeSetupRating(r.setupRating || r['setup rating'], 'A'),
         bias: String(r.bias || r.Bias || (dirVal === 'Sell' ? 'Bearish' : 'Bullish')).trim(),
         result: resultVal,
         rr: rrVal,

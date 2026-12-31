@@ -15,6 +15,7 @@ const Goal = require('../../models/Goal');
 const { fetchEvaluatedTradesForUser } = require('../verifiedTradeService');
 const { verifyTradeIntegrity, INTEGRITY_STATUS } = require('../../utils/tradeIntegrity');
 const { reportTradeIntegrityFailure } = require('../auditService');
+const { normalizeSetupRating } = require('../../utils/tradeClassification');
 
 async function fetchVerifiedAiTrades(userId, query, { sort = null, source = 'ai_journal_tool' } = {}) {
   const evaluated = await fetchEvaluatedTradesForUser(userId, query, { sort, source });
@@ -90,7 +91,12 @@ async function getTradeStats(userId, filters = {}) {
     query.session = new RegExp(`^${escapeRegex(filters.session.trim())}$`, 'i');
   }
   if (filters.setupRating) {
-    query.setupRating = filters.setupRating;
+    const norm = normalizeSetupRating(filters.setupRating, '');
+    if (norm === 'A') query.setupRating = { $in: ['A', 'A+'] };
+    else if (norm === 'B') query.setupRating = { $in: ['B', 'B+'] };
+    else if (norm === 'C') query.setupRating = 'C';
+    else if (norm === 'D') query.setupRating = { $in: ['D', 'No Setup'] };
+    else query.setupRating = filters.setupRating;
   }
   if (filters.entryType) {
     query.entryType = filters.entryType;
@@ -328,7 +334,12 @@ async function getTradeHistory(userId, options = {}) {
     query.session = new RegExp(`^${escapeRegex(options.session.trim())}$`, 'i');
   }
   if (options.setupRating) {
-    query.setupRating = options.setupRating;
+    const norm = normalizeSetupRating(options.setupRating, '');
+    if (norm === 'A') query.setupRating = { $in: ['A', 'A+'] };
+    else if (norm === 'B') query.setupRating = { $in: ['B', 'B+'] };
+    else if (norm === 'C') query.setupRating = 'C';
+    else if (norm === 'D') query.setupRating = { $in: ['D', 'No Setup'] };
+    else query.setupRating = options.setupRating;
   }
   if (options.entryType) {
     query.entryType = options.entryType;
@@ -371,7 +382,7 @@ async function getTradeHistory(userId, options = {}) {
       pips: Number(t.pips || 0),
       holdingDuration: formatDuration(durationMin),
       session: t.session || 'London',
-      setup: t.setupRating || 'A+',
+      setup: normalizeSetupRating(t.setupRating, 'A'),
       entryType: t.entryType || 'Confirmation',
       emotion: t.emotion || 'Calm',
       discipline: Number(t.disciplineScore || 100),
@@ -436,7 +447,7 @@ async function getTradeDetails(userId, { tradeId, tradeName } = {}) {
     holdingDuration: formatDuration(durationMin),
     session: trade.session,
     levelTraded: trade.levelTraded,
-    setupRating: trade.setupRating,
+    setupRating: normalizeSetupRating(trade.setupRating, 'D'),
     entryType: trade.entryType,
     confirmation: trade.confirmation,
     entryPrice: trade.entryPrice || 'Unrecorded',
@@ -691,7 +702,9 @@ async function compareStrategies(userId, { dimension = 'setupRating', minTrades 
   const groupMap = {};
 
   trades.forEach(t => {
-    const key = (t[validDimension] || 'Unclassified').trim();
+    const key = validDimension === 'setupRating'
+      ? normalizeSetupRating(t.setupRating, 'D')
+      : (t[validDimension] || 'Unclassified').trim();
     if (!groupMap[key]) {
       groupMap[key] = {
         name: key,
@@ -1070,7 +1083,7 @@ async function reviewTrade(userId, { tradeId, tradeName } = {}) {
     instrument: trade.instrument,
     direction: trade.direction,
     session: trade.session,
-    setupRating: trade.setupRating,
+    setupRating: normalizeSetupRating(trade.setupRating, 'D'),
     entryType: trade.entryType,
     result: trade.result,
     grossProfitUSD: formatSignedCurrency(gross),
@@ -1090,7 +1103,7 @@ async function reviewTrade(userId, { tradeId, tradeName } = {}) {
       ? 'Undisciplined Win: Profits made while breaking process rules reinforce bad habits. Strive for disciplined execution over lucky outcomes.'
       : trade.result === 'LOSS' && !isEmotional && mistakes.length === 0
       ? 'Good Loss: You executed your plan, protected capital, and accepted the statistical business cost of trading.'
-      : 'Maintain your edge by taking only verified A+ setups with clear technical invalidation.'
+      : 'Maintain your edge by taking only verified A setups with clear technical invalidation.'
   };
 }
 
@@ -1369,7 +1382,7 @@ const JOURNAL_FUNCTION_DECLARATIONS = [
       properties: {
         instrument: { type: 'STRING', description: 'Optional instrument filter (e.g. EURUSD, XAUUSD)' },
         session: { type: 'STRING', description: 'Optional trading session filter (e.g. London, New York)' },
-        setupRating: { type: 'STRING', description: 'Optional setup rating filter (e.g. A+, A, B)' },
+        setupRating: { type: 'STRING', description: 'Optional setup rating filter (e.g. A, B, C, D)' },
         entryType: { type: 'STRING', description: 'Optional entry type filter (e.g. Confirmation, Breakout, Retest)' },
         startDate: { type: 'STRING', description: 'Optional start date filter (YYYY-MM-DD)' },
         endDate: { type: 'STRING', description: 'Optional end date filter (YYYY-MM-DD)' }
@@ -1438,7 +1451,7 @@ const JOURNAL_FUNCTION_DECLARATIONS = [
   },
   {
     name: 'compare_strategies',
-    description: 'Deterministically compare performance across setup ratings (A+, A, B) or entry types (Breakout, Retest, Confirmation) with sample sizes, win rates, net profit, and expectancy.',
+    description: 'Deterministically compare performance across setup ratings (A, B, C, D) or entry types (Breakout, Retest, Confirmation) with sample sizes, win rates, net profit, and expectancy.',
     parameters: {
       type: 'OBJECT',
       properties: {

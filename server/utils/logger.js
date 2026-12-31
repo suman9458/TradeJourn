@@ -4,7 +4,7 @@
  * and sensitive user/trade payloads from logs and error strings.
  */
 
-const SENSITIVE_KEY_PATTERN = /^(password|newpassword|securitypin|pin|pinhash|pinhashversion|token|idtoken|resettoken|jwt|apikey|geminiapikey|aiapikey|apikeyhash|authorization|cookie|secret|mongodb_uri|twilio_auth_token|smtp_pass|meta_api_token|cloudinary_api_secret|investorpassword|tradedata|notes|user_encryption_key|mt5_encryption_key|blind_index_key|pin_pepper|trade_integrity_key|audit_integrity_key|name|email|phonenumber|phone|dob|useridhash|emailhash|phonehash|phonelast10hash|useridrawhash|loginhash|useremail|userhandle|username|fullname|identifier|destination|login|mt5login|balance|equity)$/i;
+const SENSITIVE_KEY_PATTERN = /^(password|currentpassword|newpassword|securitypin|currentpin|newpin|pin|pinhash|pinhashversion|otp|otphash|reauthotp|verificationtoken|reauthtoken|sensitiveauthexpiresat|sensitiveauthmethod|sensitiveauthsessionid|sensitiveauthtokenversion|token|idtoken|resettoken|jwt|apikey|geminiapikey|aiapikey|apikeyhash|authorization|cookie|secret|mongodb_uri|twilio_auth_token|smtp_pass|meta_api_token|cloudinary_api_secret|investorpassword|tradedata|notes|user_encryption_key|mt5_encryption_key|blind_index_key|pin_pepper|trade_integrity_key|audit_integrity_key|name|email|phonenumber|phone|dob|useridhash|emailhash|phonehash|phonelast10hash|useridrawhash|loginhash|useremail|userhandle|username|fullname|identifier|destination|login|mt5login|balance|equity)$/i;
 
 /**
  * Scrubs secrets, credentials, connection strings, and query-param keys from text.

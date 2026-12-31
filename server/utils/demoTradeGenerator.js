@@ -2,6 +2,7 @@ const Trade = require('../models/Trade');
 const {
   normalizeDirection,
   normalizeTradeResult,
+  normalizeSetupRating,
   getEffectivePips,
   getEffectiveProfitUSD,
   isValidCalendarDate,
@@ -78,73 +79,73 @@ function buildTradingDates(dayCount, referenceTodayStr = null) {
 const SUPER_CYCLE_DAYS = [
   // Day 0 (Today on first cycle): 4 trades -> +$250, +41 pips -> WIN DAY (2W, 1L, 1BE)
   [
-    { result: 'WIN', rr: 2.0, pips: 32, time: '08:30', session: 'London', setupRating: 'A+', entryType: 'Confirmation', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'EURUSD', direction: 'Buy', bias: 'Bullish' },
+    { result: 'WIN', rr: 2.0, pips: 32, time: '08:30', session: 'London', setupRating: 'A', entryType: 'Confirmation', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'EURUSD', direction: 'Buy', bias: 'Bullish' },
     { result: 'WIN', rr: 1.5, pips: 27, time: '14:15', session: 'New York', setupRating: 'A', entryType: 'Breakout', confirmation: 'Yes', emotion: 'Confident', reasonEarlyExit: 'None', marketCondition: 'Volatile', mistakes: ['None'], instrument: 'XAUUSD', direction: 'Buy', bias: 'Bullish' },
     { result: 'LOSS', rr: 1.5, pips: -18, time: '15:40', session: 'New York', setupRating: 'C', entryType: 'Early Entry', confirmation: 'No', emotion: 'FOMO', reasonEarlyExit: 'None', marketCondition: 'Choppy', mistakes: ['Early Entry', 'FOMO'], instrument: 'GBPUSD', direction: 'Sell', bias: 'Bearish' },
     { result: 'BE', rr: 1.5, pips: 0, time: '16:20', session: 'London + New York', setupRating: 'B', entryType: 'Retest', confirmation: 'Partial', emotion: 'Hesitant', reasonEarlyExit: 'Moved SL', marketCondition: 'Ranging', mistakes: ['Moved SL'], instrument: 'NAS100', direction: 'Buy', bias: 'Bullish' }
   ],
   // Day 1: 4 trades -> +$650, +114 pips -> WIN DAY (3W, 1L, 0BE)
   [
-    { result: 'WIN', rr: 3.0, pips: 60, time: '09:05', session: 'London', setupRating: 'A+', entryType: 'Liquidity Sweep', confirmation: 'Yes', emotion: 'Focused', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'NAS100', direction: 'Sell', bias: 'Bearish' },
+    { result: 'WIN', rr: 3.0, pips: 60, time: '09:05', session: 'London', setupRating: 'A', entryType: 'Liquidity Sweep', confirmation: 'Yes', emotion: 'Focused', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'NAS100', direction: 'Sell', bias: 'Bearish' },
     { result: 'LOSS', rr: 1.5, pips: -20, time: '11:10', session: 'London', setupRating: 'B', entryType: 'Breakout', confirmation: 'Partial', emotion: 'Impatient', reasonEarlyExit: 'None', marketCondition: 'Ranging', mistakes: ['Late Entry'], instrument: 'USDJPY', direction: 'Buy', bias: 'Bullish' },
-    { result: 'WIN', rr: 2.0, pips: 32, time: '13:45', session: 'London + New York', setupRating: 'A+', entryType: 'Confirmation', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'EURUSD', direction: 'Buy', bias: 'Bullish' },
+    { result: 'WIN', rr: 2.0, pips: 32, time: '13:45', session: 'London + New York', setupRating: 'A', entryType: 'Confirmation', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'EURUSD', direction: 'Buy', bias: 'Bullish' },
     { result: 'WIN', rr: 2.5, pips: 42, time: '15:20', session: 'New York', setupRating: 'A', entryType: 'Retest', confirmation: 'Yes', emotion: 'Confident', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'XAUUSD', direction: 'Buy', bias: 'Bullish' }
   ],
   // Day 2: 3 trades -> -$50, -27 pips -> LOSS DAY (1W, 2L, 0BE)
   [
     { result: 'LOSS', rr: 1.5, pips: -22, time: '03:15', session: 'Asian', setupRating: 'D', entryType: 'Early Entry', confirmation: 'No', emotion: 'Impatient', reasonEarlyExit: 'None', marketCondition: 'Choppy', mistakes: ['Early Entry', 'Entered Without Setup'], instrument: 'USDJPY', direction: 'Sell', bias: 'Bullish' },
-    { result: 'LOSS', rr: 2.0, pips: -25, time: '04:40', session: 'Asian', setupRating: 'No Setup', entryType: 'Other', confirmation: 'No', emotion: 'Revenge', reasonEarlyExit: 'None', marketCondition: 'Choppy', mistakes: ['Revenge Trading'], instrument: 'GBPUSD', direction: 'Buy', bias: 'Bearish' },
+    { result: 'LOSS', rr: 2.0, pips: -25, time: '04:40', session: 'Asian', setupRating: 'D', entryType: 'Other', confirmation: 'No', emotion: 'Revenge', reasonEarlyExit: 'None', marketCondition: 'Choppy', mistakes: ['Revenge Trading'], instrument: 'GBPUSD', direction: 'Buy', bias: 'Bearish' },
     { result: 'WIN', rr: 1.5, pips: 20, time: '09:30', session: 'London', setupRating: 'A', entryType: 'Confirmation', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Ranging', mistakes: ['None'], instrument: 'EURUSD', direction: 'Sell', bias: 'Bearish' }
   ],
   // Day 3: 5 trades -> +$400, +64 pips -> WIN DAY (3W, 2L, 0BE)
   [
-    { result: 'WIN', rr: 2.0, pips: 36, time: '08:20', session: 'London', setupRating: 'A+', entryType: 'Liquidity Sweep', confirmation: 'Yes', emotion: 'Focused', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'EURUSD', direction: 'Buy', bias: 'Bullish' },
-    { result: 'WIN', rr: 2.5, pips: 45, time: '10:05', session: 'London', setupRating: 'A+', entryType: 'Confirmation', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'GBPUSD', direction: 'Buy', bias: 'Bullish' },
+    { result: 'WIN', rr: 2.0, pips: 36, time: '08:20', session: 'London', setupRating: 'A', entryType: 'Liquidity Sweep', confirmation: 'Yes', emotion: 'Focused', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'EURUSD', direction: 'Buy', bias: 'Bullish' },
+    { result: 'WIN', rr: 2.5, pips: 45, time: '10:05', session: 'London', setupRating: 'A', entryType: 'Confirmation', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'GBPUSD', direction: 'Buy', bias: 'Bullish' },
     { result: 'LOSS', rr: 1.5, pips: -19, time: '13:30', session: 'London + New York', setupRating: 'B', entryType: 'Breakout', confirmation: 'Partial', emotion: 'Anxious', reasonEarlyExit: 'Fear', marketCondition: 'Volatile', mistakes: ['Early Exit'], instrument: 'US30', direction: 'Sell', bias: 'Bearish' },
     { result: 'WIN', rr: 1.5, pips: 26, time: '14:50', session: 'New York', setupRating: 'A', entryType: 'Retest', confirmation: 'Yes', emotion: 'Confident', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'NIFTY50', direction: 'Buy', bias: 'Bullish' },
     { result: 'LOSS', rr: 1.5, pips: -24, time: '16:10', session: 'New York', setupRating: 'C', entryType: 'Early Entry', confirmation: 'No', emotion: 'FOMO', reasonEarlyExit: 'None', marketCondition: 'Choppy', mistakes: ['FOMO'], instrument: 'BTCUSD', direction: 'Buy', bias: 'Bullish' }
   ],
   // Day 4: 4 trades -> +$250, +39 pips -> WIN DAY (2W, 1L, 1BE)
   [
-    { result: 'WIN', rr: 2.0, pips: 34, time: '08:45', session: 'London', setupRating: 'A+', entryType: 'Confirmation', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'GBPUSD', direction: 'Sell', bias: 'Bearish' },
-    { result: 'WIN', rr: 1.5, pips: 25, time: '11:30', session: 'London', setupRating: 'B+', entryType: 'Retest', confirmation: 'Yes', emotion: 'Focused', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'BANKNIFTY', direction: 'Buy', bias: 'Bullish' },
+    { result: 'WIN', rr: 2.0, pips: 34, time: '08:45', session: 'London', setupRating: 'A', entryType: 'Confirmation', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'GBPUSD', direction: 'Sell', bias: 'Bearish' },
+    { result: 'WIN', rr: 1.5, pips: 25, time: '11:30', session: 'London', setupRating: 'B', entryType: 'Retest', confirmation: 'Yes', emotion: 'Focused', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'BANKNIFTY', direction: 'Buy', bias: 'Bullish' },
     { result: 'LOSS', rr: 1.5, pips: -20, time: '14:00', session: 'New York', setupRating: 'D', entryType: 'Other', confirmation: 'No', emotion: 'Overconfident', reasonEarlyExit: 'None', marketCondition: 'Volatile', mistakes: ['Oversized Lot'], instrument: 'XAUUSD', direction: 'Sell', bias: 'Bullish' },
-    { result: 'BE', rr: 1.5, pips: 0, time: '15:35', session: 'New York', setupRating: 'B+', entryType: 'Breakout', confirmation: 'Yes', emotion: 'Hesitant', reasonEarlyExit: 'Moved SL', marketCondition: 'Ranging', mistakes: ['Moved SL'], instrument: 'EURUSD', direction: 'Buy', bias: 'Bullish' }
+    { result: 'BE', rr: 1.5, pips: 0, time: '15:35', session: 'New York', setupRating: 'B', entryType: 'Breakout', confirmation: 'Yes', emotion: 'Hesitant', reasonEarlyExit: 'Moved SL', marketCondition: 'Ranging', mistakes: ['Moved SL'], instrument: 'EURUSD', direction: 'Buy', bias: 'Bullish' }
   ],
   // Day 5: 4 trades -> $0 net, 0 pips -> BREAK-EVEN DAY (1W +$200/+30p, 2L -$100/-15p each, 1BE $0/0p)
   [
     { result: 'WIN', rr: 2.0, pips: 30, time: '08:15', session: 'London', setupRating: 'A', entryType: 'Confirmation', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'EURUSD', direction: 'Buy', bias: 'Bullish' },
     { result: 'LOSS', rr: 1.5, pips: -15, time: '10:30', session: 'London', setupRating: 'C', entryType: 'Early Entry', confirmation: 'No', emotion: 'Impatient', reasonEarlyExit: 'None', marketCondition: 'Ranging', mistakes: ['Early Entry'], instrument: 'USDJPY', direction: 'Sell', bias: 'Bearish' },
     { result: 'LOSS', rr: 1.5, pips: -15, time: '14:15', session: 'New York', setupRating: 'B', entryType: 'Breakout', confirmation: 'Partial', emotion: 'Fear', reasonEarlyExit: 'Fear', marketCondition: 'Choppy', mistakes: ['Early Exit'], instrument: 'XAUUSD', direction: 'Buy', bias: 'Bullish' },
-    { result: 'BE', rr: 1.5, pips: 0, time: '15:45', session: 'New York', setupRating: 'B+', entryType: 'Retest', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'Moved SL', marketCondition: 'Ranging', mistakes: ['None'], instrument: 'GBPUSD', direction: 'Sell', bias: 'Bearish' }
+    { result: 'BE', rr: 1.5, pips: 0, time: '15:45', session: 'New York', setupRating: 'B', entryType: 'Retest', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'Moved SL', marketCondition: 'Ranging', mistakes: ['None'], instrument: 'GBPUSD', direction: 'Sell', bias: 'Bearish' }
   ],
   // Day 6: 4 trades -> +$600, +98 pips -> WIN DAY (3W, 1L, 0BE)
   [
-    { result: 'WIN', rr: 2.5, pips: 48, time: '08:50', session: 'London', setupRating: 'A+', entryType: 'Liquidity Sweep', confirmation: 'Yes', emotion: 'Focused', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'XAUUSD', direction: 'Buy', bias: 'Bullish' },
-    { result: 'WIN', rr: 2.5, pips: 44, time: '10:40', session: 'London', setupRating: 'A+', entryType: 'Confirmation', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'NAS100', direction: 'Buy', bias: 'Bullish' },
+    { result: 'WIN', rr: 2.5, pips: 48, time: '08:50', session: 'London', setupRating: 'A', entryType: 'Liquidity Sweep', confirmation: 'Yes', emotion: 'Focused', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'XAUUSD', direction: 'Buy', bias: 'Bullish' },
+    { result: 'WIN', rr: 2.5, pips: 44, time: '10:40', session: 'London', setupRating: 'A', entryType: 'Confirmation', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'NAS100', direction: 'Buy', bias: 'Bullish' },
     { result: 'LOSS', rr: 2.0, pips: -22, time: '13:15', session: 'London + New York', setupRating: 'A', entryType: 'Retest', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Volatile', mistakes: ['None'], instrument: 'EURUSD', direction: 'Sell', bias: 'Bearish' },
     { result: 'WIN', rr: 2.0, pips: 28, time: '15:00', session: 'New York', setupRating: 'A', entryType: 'Breakout', confirmation: 'Yes', emotion: 'Confident', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'US30', direction: 'Buy', bias: 'Bullish' }
   ],
   // Day 7: 3 trades -> -$300, -68 pips -> LOSS DAY (0W, 3L, 0BE)
   [
     { result: 'LOSS', rr: 1.5, pips: -22, time: '02:30', session: 'Asian', setupRating: 'D', entryType: 'Early Entry', confirmation: 'No', emotion: 'Bored', reasonEarlyExit: 'None', marketCondition: 'Low Volatility', mistakes: ['Overtrading'], instrument: 'USDJPY', direction: 'Buy', bias: 'Neutral' },
-    { result: 'LOSS', rr: 1.5, pips: -24, time: '04:10', session: 'Asian', setupRating: 'No Setup', entryType: 'Other', confirmation: 'No', emotion: 'Revenge', reasonEarlyExit: 'None', marketCondition: 'Choppy', mistakes: ['Revenge Trading', 'FOMO'], instrument: 'XAUUSD', direction: 'Sell', bias: 'Bullish' },
+    { result: 'LOSS', rr: 1.5, pips: -24, time: '04:10', session: 'Asian', setupRating: 'D', entryType: 'Other', confirmation: 'No', emotion: 'Revenge', reasonEarlyExit: 'None', marketCondition: 'Choppy', mistakes: ['Revenge Trading', 'FOMO'], instrument: 'XAUUSD', direction: 'Sell', bias: 'Bullish' },
     { result: 'LOSS', rr: 2.0, pips: -22, time: '09:15', session: 'London', setupRating: 'C', entryType: 'Breakout', confirmation: 'No', emotion: 'Frustrated', reasonEarlyExit: 'None', marketCondition: 'Choppy', mistakes: ['Entered Without Setup'], instrument: 'GBPUSD', direction: 'Buy', bias: 'Bearish' }
   ],
   // Day 8: 5 trades -> +$750, +131 pips -> WIN DAY (4W, 1L, 0BE)
   [
-    { result: 'WIN', rr: 2.0, pips: 35, time: '08:25', session: 'London', setupRating: 'A+', entryType: 'Confirmation', confirmation: 'Yes', emotion: 'Focused', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'EURUSD', direction: 'Sell', bias: 'Bearish' },
+    { result: 'WIN', rr: 2.0, pips: 35, time: '08:25', session: 'London', setupRating: 'A', entryType: 'Confirmation', confirmation: 'Yes', emotion: 'Focused', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'EURUSD', direction: 'Sell', bias: 'Bearish' },
     { result: 'WIN', rr: 2.0, pips: 32, time: '09:50', session: 'London', setupRating: 'A', entryType: 'Retest', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'GBPUSD', direction: 'Sell', bias: 'Bearish' },
-    { result: 'WIN', rr: 2.5, pips: 52, time: '13:40', session: 'London + New York', setupRating: 'A+', entryType: 'Liquidity Sweep', confirmation: 'Yes', emotion: 'Confident', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'XAUUSD', direction: 'Sell', bias: 'Bearish' },
+    { result: 'WIN', rr: 2.5, pips: 52, time: '13:40', session: 'London + New York', setupRating: 'A', entryType: 'Liquidity Sweep', confirmation: 'Yes', emotion: 'Confident', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'XAUUSD', direction: 'Sell', bias: 'Bearish' },
     { result: 'LOSS', rr: 2.0, pips: -18, time: '14:55', session: 'New York', setupRating: 'B', entryType: 'Breakout', confirmation: 'Partial', emotion: 'FOMO', reasonEarlyExit: 'None', marketCondition: 'Volatile', mistakes: ['Late Entry'], instrument: 'NAS100', direction: 'Buy', bias: 'Bullish' },
     { result: 'WIN', rr: 2.0, pips: 30, time: '16:05', session: 'New York', setupRating: 'A', entryType: 'Confirmation', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'BTCUSD', direction: 'Buy', bias: 'Bullish' }
   ],
   // Day 9: 4 trades -> +$650, +115 pips -> WIN DAY (3W, 0L, 1BE)
   [
-    { result: 'WIN', rr: 2.5, pips: 46, time: '08:10', session: 'London', setupRating: 'A+', entryType: 'Liquidity Sweep', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'EURUSD', direction: 'Buy', bias: 'Bullish' },
+    { result: 'WIN', rr: 2.5, pips: 46, time: '08:10', session: 'London', setupRating: 'A', entryType: 'Liquidity Sweep', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'EURUSD', direction: 'Buy', bias: 'Bullish' },
     { result: 'WIN', rr: 2.0, pips: 35, time: '10:15', session: 'London', setupRating: 'A', entryType: 'Confirmation', confirmation: 'Yes', emotion: 'Focused', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'US30', direction: 'Buy', bias: 'Bullish' },
-    { result: 'WIN', rr: 2.0, pips: 34, time: '14:20', session: 'New York', setupRating: 'A+', entryType: 'Retest', confirmation: 'Yes', emotion: 'Confident', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'GOLD', direction: 'Buy', bias: 'Bullish' },
-    { result: 'BE', rr: 1.5, pips: 0, time: '15:50', session: 'New York', setupRating: 'B+', entryType: 'Breakout', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'Moved SL', marketCondition: 'Ranging', mistakes: ['None'], instrument: 'NIFTY50', direction: 'Sell', bias: 'Bearish' }
+    { result: 'WIN', rr: 2.0, pips: 34, time: '14:20', session: 'New York', setupRating: 'A', entryType: 'Retest', confirmation: 'Yes', emotion: 'Confident', reasonEarlyExit: 'None', marketCondition: 'Trending', mistakes: ['None'], instrument: 'GOLD', direction: 'Buy', bias: 'Bullish' },
+    { result: 'BE', rr: 1.5, pips: 0, time: '15:50', session: 'New York', setupRating: 'B', entryType: 'Breakout', confirmation: 'Yes', emotion: 'Calm', reasonEarlyExit: 'Moved SL', marketCondition: 'Ranging', mistakes: ['None'], instrument: 'NIFTY50', direction: 'Sell', bias: 'Bearish' }
   ]
 ];
 
@@ -239,7 +240,7 @@ function buildTradeDocumentsForInsert(userId, rawTrades) {
   return rawTrades.map((raw) => {
     const direction = normalizeDirection(raw.direction) || (raw.bias === 'Bearish' ? 'Sell' : 'Buy');
     const result = normalizeTradeResult(raw);
-    const setupRating = raw.setupRating || 'No Setup';
+    const setupRating = normalizeSetupRating(raw.setupRating, 'D');
     const emotion = raw.emotion || 'Calm';
     const confirmation = raw.confirmation || 'No';
     const mistakes = Array.isArray(raw.mistakes) && raw.mistakes.length > 0 ? raw.mistakes : ['None'];
@@ -265,7 +266,7 @@ function buildTradeDocumentsForInsert(userId, rawTrades) {
       signedProfit = getEffectiveProfitUSD({ ...raw, result, rResult, pips });
     }
 
-    const setupScore = ['A+', 'A', 'B+', 'B'].includes(setupRating) ? 25 : 0;
+    const setupScore = ['A', 'B'].includes(setupRating) ? 25 : 0;
     const confirmationScore = confirmation === 'Yes' ? 25 : confirmation === 'Partial' ? 12.5 : 0;
     const emotionalScore = emotionalTradeFlag === 0 ? 25 : 0;
     const mistakeScore = mistakes.length === 0 || mistakes.includes('None') ? 25 : 0;

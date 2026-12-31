@@ -322,7 +322,7 @@ function classifyIntentInternal(rawText) {
         needsMarket: false,
         fastAnswer: isHindi
           ? "Aapka bahut swagat hai! Apne trading rules par strictly disciplined rahiye. Koi aur sawaal ho toh zaroor batayein.\n\n💡 **Suggested Follow-ups:**\n• \"Mera next trade session plan kya hona chahiye?\"\n• \"Analyse Gold on 1h chart\""
-          : "You're very welcome! Protect your capital, wait for your A+ setups, and let me know whenever you want to review another trade or concept.\n\n💡 **Suggested Follow-ups:**\n• \"What should my pre-session checklist include?\"\n• \"Analyse EURUSD on 1h chart\""
+          : "You're very welcome! Protect your capital, wait for your A setups, and let me know whenever you want to review another trade or concept.\n\n💡 **Suggested Follow-ups:**\n• \"What should my pre-session checklist include?\"\n• \"Analyse EURUSD on 1h chart\""
       };
     }
   }

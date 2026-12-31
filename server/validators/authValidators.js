@@ -51,6 +51,32 @@ const deleteAccountSchema = z.object({
   reason: z.string().trim().max(300, 'Reason cannot exceed 300 characters').optional().or(z.literal(''))
 });
 
+const reauthenticateSchema = z.object({
+  currentPassword: z.string().min(1, 'Current password is required').max(128, 'Password cannot exceed 128 characters').optional(),
+  otp: z.string().trim().regex(/^\d{6}$/, 'Verification code must be exactly 6 digits').optional(),
+  idToken: z.string().trim().min(10, 'Google OAuth idToken must be valid').max(4096).optional()
+}).refine((data) => Boolean(data.currentPassword || data.otp || data.idToken), {
+  message: 'Please provide currentPassword, a 6-digit verification code, or a Google sign-in token to re-authenticate.'
+});
+
+const changeSecurityPinSchema = z.object({
+  newPin: z.string().trim().regex(/^\d{4}$/, 'Security PIN must be exactly 4 digits').optional(),
+  securityPin: z.string().trim().regex(/^\d{4}$/, 'Security PIN must be exactly 4 digits').optional(),
+  currentPin: z.string().trim().regex(/^\d{4}$/, 'Current Security PIN must be exactly 4 digits').optional().or(z.literal('')),
+  currentPassword: z.string().max(128, 'Password cannot exceed 128 characters').optional().or(z.literal('')),
+  otp: z.string().trim().regex(/^\d{6}$/, 'Verification code must be exactly 6 digits').optional().or(z.literal('')),
+  idToken: z.string().trim().max(4096).optional().or(z.literal(''))
+}).refine((data) => Boolean(data.newPin || data.securityPin), {
+  message: 'New 4-digit Security PIN is required.'
+});
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().max(128, 'Password cannot exceed 128 characters').optional().or(z.literal('')),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters long').max(128, 'Password cannot exceed 128 characters'),
+  otp: z.string().trim().regex(/^\d{6}$/, 'Verification code must be exactly 6 digits').optional().or(z.literal('')),
+  idToken: z.string().trim().max(4096).optional().or(z.literal(''))
+});
+
 module.exports = {
   registerSchema,
   loginSchema,
@@ -59,6 +85,9 @@ module.exports = {
   forgotPasswordVerifySchema,
   forgotPasswordResetSchema,
   forgotPasswordPinResetSchema,
-  deleteAccountSchema
+  deleteAccountSchema,
+  reauthenticateSchema,
+  changeSecurityPinSchema,
+  changePasswordSchema
 };
 

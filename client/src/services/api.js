@@ -139,7 +139,10 @@ export function normalizeHttpError(status, data, response = null, endpoint = '',
       const isAuthRoute = endpoint.startsWith('/auth/login')
         || endpoint.startsWith('/auth/register')
         || endpoint.startsWith('/auth/forgot-password')
-        || endpoint.startsWith('/auth/social');
+        || endpoint.startsWith('/auth/social')
+        || endpoint.startsWith('/auth/reauthenticate')
+        || endpoint.startsWith('/auth/security-pin')
+        || endpoint.startsWith('/auth/password');
       return new ApiError(
         isAuthRoute
           ? (serverMessage || 'Invalid credentials. Please try again.')
@@ -397,11 +400,18 @@ export const request = async (endpoint, options = {}) => {
       // Handle HTTP 401 cleanly without ever switching users into demo mode
       if (response.status === 401) {
         const apiErr = normalizeHttpError(401, data, response, endpoint, method);
+        const isSessionInvalidationCode = new Set([
+          'UNAUTHORIZED',
+          'INVALID_TOKEN',
+          'SESSION_EXPIRED',
+          'TOKEN_INVALIDATED',
+          'USER_NOT_FOUND'
+        ]).has(apiErr.code);
         const isAuthCredentialCheck = endpoint.startsWith('/auth/login')
           || endpoint.startsWith('/auth/register')
           || endpoint.startsWith('/auth/forgot-password')
           || endpoint.startsWith('/auth/social');
-        if (!isAuthCredentialCheck) {
+        if (!isAuthCredentialCheck && isSessionInvalidationCode) {
           clearStoredToken();
           emitUnauthorized(apiErr.code);
         }
@@ -478,6 +488,10 @@ export const api = {
   getLoginSessions: () => request('/auth/sessions'),
   revokeLoginSession: (sessionId) => request(`/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
   logoutAllSessions: () => request('/auth/logout-all', { method: 'POST', timeoutMs: 5000 }),
+  sendReauthOtp: () => request('/auth/reauthenticate/send-otp', { method: 'POST' }),
+  reauthenticate: (payload) => request('/auth/reauthenticate', { method: 'POST', body: JSON.stringify(payload) }),
+  changeSecurityPin: (payload) => request('/auth/security-pin', { method: 'PUT', body: JSON.stringify(payload) }),
+  changePassword: (payload) => request('/auth/password', { method: 'PUT', body: JSON.stringify(payload) }),
   updateSettings: (payload) => {
     const body = (
       payload?.settings
@@ -488,7 +502,13 @@ export const api = {
       || payload?.tradingExperience
       || payload?.avatar !== undefined
       || payload?.securityPin !== undefined
+      || payload?.newPin !== undefined
+      || payload?.currentPin !== undefined
       || payload?.password !== undefined
+      || payload?.newPassword !== undefined
+      || payload?.currentPassword !== undefined
+      || payload?.otp !== undefined
+      || payload?.idToken !== undefined
     )
       ? payload
       : { settings: payload };

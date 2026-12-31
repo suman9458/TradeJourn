@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Settings, Check, User, Calendar, Mail, Phone, AtSign, Sparkles, Sliders, ShieldCheck, ExternalLink, Camera, Upload, Trash2, Loader2, KeyRound, Monitor, Smartphone, LogOut, RefreshCw, AlertTriangle, Pencil } from 'lucide-react';
+import { X, Settings, Check, User, Calendar, Mail, Phone, AtSign, Sparkles, Sliders, ShieldCheck, ExternalLink, Camera, Upload, Trash2, Loader2, KeyRound, Lock, Monitor, Smartphone, LogOut, RefreshCw, AlertTriangle, Pencil } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { api } from '../services/api';
@@ -37,16 +37,31 @@ const detectClientSessionMeta = () => {
 };
 
 export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClearData }) => {
-  const { user, updateUserSettings, logout, logoutAll, deleteAccount } = useAuth();
+  const { user, updateUserSettings, changeSecurityPin, changePassword, logout, logoutAll, deleteAccount } = useAuth();
   const isDemoProfile = user?.role === 'demo' || user?.isDemo || user?.email === 'protrader@tradejourn.com';
   const isPrimaryAdmin = user?.userId === '@sumansingh9458';
+  const hasLocalPassword = user?.hasLocalPassword !== false;
   const [sessions, setSessions] = useState([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [sessionsError, setSessionsError] = useState('');
   const [revokingSessionId, setRevokingSessionId] = useState('');
+  const [currentPin, setCurrentPin] = useState('');
+  const [pinCurrentPassword, setPinCurrentPassword] = useState('');
+  const [pinReauthOtp, setPinReauthOtp] = useState('');
+  const [pinOtpSending, setPinOtpSending] = useState(false);
+  const [pinOtpNotice, setPinOtpNotice] = useState('');
   const [pinSaving, setPinSaving] = useState(false);
   const [pinSaved, setPinSaved] = useState(false);
   const [pinError, setPinError] = useState('');
+  const [pwCurrentPassword, setPwCurrentPassword] = useState('');
+  const [pwNewPassword, setPwNewPassword] = useState('');
+  const [pwConfirmPassword, setPwConfirmPassword] = useState('');
+  const [pwReauthOtp, setPwReauthOtp] = useState('');
+  const [pwOtpSending, setPwOtpSending] = useState(false);
+  const [pwOtpNotice, setPwOtpNotice] = useState('');
+  const [pwSaving, setPwSaving] = useState(false);
+  const [pwSaved, setPwSaved] = useState(false);
+  const [pwError, setPwError] = useState('');
   const [confirmLogoutAll, setConfirmLogoutAll] = useState(false);
   const [signingOutAll, setSigningOutAll] = useState(false);
   const [signingOutCurrent, setSigningOutCurrent] = useState(false);
@@ -118,9 +133,28 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
     }
   };
 
+  const handleSendPinOtp = async () => {
+    if (pinOtpSending || isDemoProfile) return;
+    setPinError('');
+    setPinOtpNotice('');
+    setPinOtpSending(true);
+    try {
+      const res = await api.sendReauthOtp();
+      setPinOtpNotice(res?.message || 'Verification code sent.');
+    } catch (err) {
+      setPinError(err?.message || 'Failed to send verification code.');
+    } finally {
+      setPinOtpSending(false);
+    }
+  };
+
   const handleSavePin = async () => {
     setPinError('');
     setPinSaved(false);
+    if (isDemoProfile) {
+      setPinError('Demo account cannot modify its Security PIN.');
+      return;
+    }
     if (!securityPin || securityPin === '••••') {
       setPinError('Enter a new 4-digit PIN before saving.');
       return;
@@ -129,16 +163,105 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
       setPinError('Security PIN must be exactly 4 numeric digits.');
       return;
     }
+    if (user?.hasSecurityPin && !/^\d{4}$/.test(currentPin.trim())) {
+      setPinError('Please enter your current 4-digit PIN.');
+      return;
+    }
+    if (hasLocalPassword && !pinCurrentPassword) {
+      setPinError('Please enter your current account password to verify your identity.');
+      return;
+    }
+    if (!hasLocalPassword && !/^\d{6}$/.test(pinReauthOtp.trim())) {
+      setPinError('Please request and enter the 6-digit verification code.');
+      return;
+    }
+
     setPinSaving(true);
     try {
-      await updateUserSettings({ securityPin });
+      await api.reauthenticate(
+        hasLocalPassword
+          ? { currentPassword: pinCurrentPassword }
+          : { otp: pinReauthOtp.trim() }
+      );
+      await changeSecurityPin({
+        currentPin: user?.hasSecurityPin ? currentPin.trim() : undefined,
+        newPin: securityPin.trim()
+      });
       setSecurityPin('••••');
+      setCurrentPin('');
+      setPinCurrentPassword('');
+      setPinReauthOtp('');
+      setPinOtpNotice('');
       setPinSaved(true);
       setTimeout(() => setPinSaved(false), 3000);
     } catch (err) {
       setPinError(err?.message || 'Failed to update Security PIN');
     } finally {
       setPinSaving(false);
+    }
+  };
+
+  const handleSendPasswordOtp = async () => {
+    if (pwOtpSending || isDemoProfile) return;
+    setPwError('');
+    setPwOtpNotice('');
+    setPwOtpSending(true);
+    try {
+      const res = await api.sendReauthOtp();
+      setPwOtpNotice(res?.message || 'Verification code sent.');
+    } catch (err) {
+      setPwError(err?.message || 'Failed to send verification code.');
+    } finally {
+      setPwOtpSending(false);
+    }
+  };
+
+  const handleChangePassword = async () => {
+    setPwError('');
+    setPwSaved(false);
+    if (isDemoProfile) {
+      setPwError('Demo account cannot change password.');
+      return;
+    }
+    if (hasLocalPassword && !pwCurrentPassword) {
+      setPwError('Please enter your current password.');
+      return;
+    }
+    if (!hasLocalPassword && !/^\d{6}$/.test(pwReauthOtp.trim())) {
+      setPwError('Please request and enter the 6-digit verification code.');
+      return;
+    }
+    if (!pwNewPassword || pwNewPassword.trim().length < 8) {
+      setPwError('New password must be at least 8 characters long.');
+      return;
+    }
+    if (pwNewPassword.trim() !== pwConfirmPassword.trim()) {
+      setPwError('New passwords do not match.');
+      return;
+    }
+
+    setPwSaving(true);
+    try {
+      await api.reauthenticate(
+        hasLocalPassword
+          ? { currentPassword: pwCurrentPassword }
+          : { otp: pwReauthOtp.trim() }
+      );
+      await changePassword({
+        currentPassword: hasLocalPassword ? pwCurrentPassword : '',
+        newPassword: pwNewPassword.trim()
+      });
+      setPwCurrentPassword('');
+      setPwNewPassword('');
+      setPwConfirmPassword('');
+      setPwReauthOtp('');
+      setPwOtpNotice('');
+      setPwSaved(true);
+      if (!isPage && onClose) onClose();
+    } catch (err) {
+      setPwError(err?.message || 'Failed to update password');
+    } finally {
+      setPwSaving(false);
     }
   };
 
@@ -262,6 +385,17 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
       setDeletePin('');
       setDeleteReason('');
       setDeleteError('');
+      setCurrentPin('');
+      setPinCurrentPassword('');
+      setPinReauthOtp('');
+      setPinOtpNotice('');
+      setPinError('');
+      setPwCurrentPassword('');
+      setPwNewPassword('');
+      setPwConfirmPassword('');
+      setPwReauthOtp('');
+      setPwOtpNotice('');
+      setPwError('');
     }
   }, [user, isOpen]);
 
@@ -370,20 +504,11 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
         settings: updatedSettings
       };
 
-      if (securityPin.trim() && securityPin.trim() !== '••••' && securityPin.trim() !== '****') {
-        if (!/^\d{4}$/.test(securityPin.trim())) {
-          setErrorMsg('Security PIN must be exactly 4 digits (e.g. 1234)');
-          setSaving(false);
-          return;
-        }
-        updatePayload.securityPin = securityPin.trim();
-      }
-
       const updatedUser = await updateUserSettings(updatePayload);
       setGeminiApiKey('');
       setAiApiKey('');
       setSecurityPin(updatedUser?.hasSecurityPin || user?.hasSecurityPin ? '••••' : '');
-      if (updatedUser?.hasSecurityPin || updatePayload.securityPin) {
+      if (updatedUser?.hasSecurityPin) {
         const userKey = user?._id || user?.id || user?.userId || 'current_user';
         localStorage.setItem(`tradejourn_pin_set_${userKey}`, 'true');
       }
@@ -1018,6 +1143,83 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
                   )}
                 </div>
 
+                {(!user?.hasSecurityPin || securityPin !== '••••') && !isDemoProfile && (
+                  <div style={{ display: 'grid', gap: '8px', marginBottom: '10px' }}>
+                    {user?.hasSecurityPin && (
+                      <div className="settings-pin-row">
+                        <div className="settings-pin-input-wrap">
+                          <input
+                            type="password"
+                            maxLength={4}
+                            inputMode="numeric"
+                            pattern="[0-9]{4}"
+                            value={currentPin}
+                            onChange={(e) => {
+                              setPinError('');
+                              setPinSaved(false);
+                              setCurrentPin(e.target.value.replace(/\D/g, '').slice(0, 4));
+                            }}
+                            placeholder="Current 4-digit PIN"
+                            autoComplete="one-time-code"
+                            disabled={pinSaving}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {hasLocalPassword ? (
+                      <div className="settings-pin-row">
+                        <div className="settings-pin-input-wrap">
+                          <input
+                            type="password"
+                            value={pinCurrentPassword}
+                            onChange={(e) => {
+                              setPinError('');
+                              setPinSaved(false);
+                              setPinCurrentPassword(e.target.value);
+                            }}
+                            placeholder="Current account password (re-authentication)"
+                            autoComplete="current-password"
+                            disabled={pinSaving}
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="settings-pin-row">
+                        <div className="settings-pin-input-wrap">
+                          <input
+                            type="text"
+                            maxLength={6}
+                            inputMode="numeric"
+                            pattern="[0-9]{6}"
+                            value={pinReauthOtp}
+                            onChange={(e) => {
+                              setPinError('');
+                              setPinSaved(false);
+                              setPinReauthOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
+                            }}
+                            placeholder="6-digit Email/SMS verification code"
+                            autoComplete="one-time-code"
+                            disabled={pinSaving}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          className="settings-sec-btn-outline"
+                          onClick={handleSendPinOtp}
+                          disabled={pinOtpSending || pinSaving}
+                        >
+                          {pinOtpSending ? 'Sending...' : 'Send Code'}
+                        </button>
+                      </div>
+                    )}
+
+                    {pinOtpNotice && (
+                      <div className="settings-sec-alert success">{pinOtpNotice}</div>
+                    )}
+                  </div>
+                )}
+
                 <div className="settings-pin-row">
                   <div className="settings-pin-input-wrap">
                     <input
@@ -1038,19 +1240,23 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
                         setPinSaved(false);
                         setSecurityPin(e.target.value.replace(/\D/g, '').slice(0, 4));
                       }}
-                      placeholder={user?.hasSecurityPin ? '••••' : 'Enter 4-digit PIN (e.g. 1234)'}
+                      placeholder={user?.hasSecurityPin ? 'New 4-digit PIN (e.g. 5678)' : 'Enter 4-digit PIN (e.g. 1234)'}
                       style={{
                         letterSpacing: securityPin === '••••' ? '6px' : 'normal',
                         fontFamily: securityPin === '••••' ? 'monospace' : 'inherit',
                         fontSize: securityPin === '••••' ? '1.05rem' : 'inherit'
                       }}
                       autoComplete="off"
+                      disabled={isDemoProfile || pinSaving}
                     />
-                    {user?.hasSecurityPin && securityPin === '••••' && (
+                    {user?.hasSecurityPin && securityPin === '••••' && !isDemoProfile && (
                       <button
                         type="button"
                         onClick={() => {
                           setSecurityPin('');
+                          setCurrentPin('');
+                          setPinCurrentPassword('');
+                          setPinReauthOtp('');
                           setPinError('');
                           setPinSaved(false);
                         }}
@@ -1064,7 +1270,14 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
                     type="button"
                     className="btn-primary settings-pin-save-btn"
                     onClick={handleSavePin}
-                    disabled={pinSaving || securityPin === '••••' || securityPin.length !== 4}
+                    disabled={
+                      isDemoProfile
+                      || pinSaving
+                      || securityPin === '••••'
+                      || securityPin.length !== 4
+                      || (user?.hasSecurityPin && currentPin.length !== 4)
+                      || (hasLocalPassword ? !pinCurrentPassword : pinReauthOtp.length !== 6)
+                    }
                   >
                     {pinSaving ? (
                       <>
@@ -1085,6 +1298,132 @@ export const SettingsModal = ({ isOpen = false, onClose, isPage = false, onClear
                 {pinError && <div className="settings-sec-alert error" style={{ marginTop: '8px' }}>{pinError}</div>}
                 {pinSaved && <div className="settings-sec-alert success" style={{ marginTop: '8px' }}>Forgot password PIN updated cleanly.</div>}
               </div>
+
+              {/* 2B. Change Account Password */}
+              {!isDemoProfile && (
+                <div className="settings-sec-card">
+                  <div className="settings-sec-header">
+                    <div>
+                      <h4 className="settings-sec-title">
+                        <Lock size={15} />
+                        <span>{hasLocalPassword ? 'Change Account Password' : 'Set Account Password'}</span>
+                      </h4>
+                      <p className="settings-sec-subtitle">
+                        {hasLocalPassword
+                          ? 'Verify your current password before changing it. Updating your password signs out all active sessions.'
+                          : 'Verify with an Email/SMS code to set a local password. Setting a password signs out all active sessions.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gap: '8px' }}>
+                    {hasLocalPassword ? (
+                      <div className="settings-pin-row">
+                        <div className="settings-pin-input-wrap">
+                          <input
+                            type="password"
+                            value={pwCurrentPassword}
+                            onChange={(e) => {
+                              setPwError('');
+                              setPwSaved(false);
+                              setPwCurrentPassword(e.target.value);
+                            }}
+                            placeholder="Current password"
+                            autoComplete="current-password"
+                            disabled={pwSaving}
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="settings-pin-row">
+                        <div className="settings-pin-input-wrap">
+                          <input
+                            type="text"
+                            maxLength={6}
+                            inputMode="numeric"
+                            pattern="[0-9]{6}"
+                            value={pwReauthOtp}
+                            onChange={(e) => {
+                              setPwError('');
+                              setPwSaved(false);
+                              setPwReauthOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
+                            }}
+                            placeholder="6-digit Email/SMS verification code"
+                            autoComplete="one-time-code"
+                            disabled={pwSaving}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          className="settings-sec-btn-outline"
+                          onClick={handleSendPasswordOtp}
+                          disabled={pwOtpSending || pwSaving}
+                        >
+                          {pwOtpSending ? 'Sending...' : 'Send Code'}
+                        </button>
+                      </div>
+                    )}
+
+                    {pwOtpNotice && (
+                      <div className="settings-sec-alert success">{pwOtpNotice}</div>
+                    )}
+
+                    <div className="settings-pin-row">
+                      <div className="settings-pin-input-wrap">
+                        <input
+                          type="password"
+                          value={pwNewPassword}
+                          onChange={(e) => {
+                            setPwError('');
+                            setPwSaved(false);
+                            setPwNewPassword(e.target.value);
+                          }}
+                          placeholder="New password (min 8 chars)"
+                          autoComplete="new-password"
+                          disabled={pwSaving}
+                        />
+                      </div>
+                      <div className="settings-pin-input-wrap">
+                        <input
+                          type="password"
+                          value={pwConfirmPassword}
+                          onChange={(e) => {
+                            setPwError('');
+                            setPwSaved(false);
+                            setPwConfirmPassword(e.target.value);
+                          }}
+                          placeholder="Confirm new password"
+                          autoComplete="new-password"
+                          disabled={pwSaving}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-primary settings-pin-save-btn"
+                        onClick={handleChangePassword}
+                        disabled={
+                          pwSaving
+                          || pwNewPassword.trim().length < 8
+                          || pwNewPassword.trim() !== pwConfirmPassword.trim()
+                          || (hasLocalPassword ? !pwCurrentPassword : pwReauthOtp.length !== 6)
+                        }
+                      >
+                        {pwSaving ? (
+                          <>
+                            <Loader2 size={14} className="animate-spin" />
+                            <span>Updating...</span>
+                          </>
+                        ) : (
+                          <span>Update Password</span>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {pwError && <div className="settings-sec-alert error" style={{ marginTop: '8px' }}>{pwError}</div>}
+                  {pwSaved && <div className="settings-sec-alert success" style={{ marginTop: '8px' }}>Password updated. Please sign in again.</div>}
+                </div>
+              )}
 
               {/* 3. Account Sign-Out (Current & All Sessions) */}
               <div className="settings-sec-card">

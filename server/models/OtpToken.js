@@ -26,6 +26,12 @@ const otpTokenSchema = new mongoose.Schema(
       type: String,
       required: true
     },
+    purpose: {
+      type: String,
+      enum: ['forgot_password', 'reauth'],
+      default: 'forgot_password',
+      index: true
+    },
     attempts: {
       type: Number,
       default: 0

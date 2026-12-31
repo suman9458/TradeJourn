@@ -34,6 +34,7 @@ import { TradeAuditModal } from './tradeAudit/TradeAuditModal';
 import { processAndUploadChartImage, getTradeImages } from '../utils/imageHelper';
 import {
   normalizeTradeResult,
+  normalizeSetupRating,
   getTradeProfitUSD,
   getTradeDisplaySide,
   getTradePips,
@@ -932,9 +933,14 @@ export const TradesTableView = ({
 
                       {/* Setup Quality Pill */}
                       <div className="gallery-badge-grade">
-                        <span className={`pill-grade ${(trade.setupRating || '').toLowerCase().replace(/[^a-z]/g, '')}`}>
-                          {trade.setupRating}
-                        </span>
+                        {(() => {
+                          const grade = normalizeSetupRating(trade.setupRating, '');
+                          return grade ? (
+                            <span className={`pill-grade ${grade.toLowerCase().replace(/[^a-z]/g, '')}`}>
+                              {grade}
+                            </span>
+                          ) : null;
+                        })()}
                       </div>
                     </div>
 
@@ -1089,7 +1095,7 @@ export const TradesTableView = ({
                       <div className="ledger-mobile-card-expanded" onClick={(e) => e.stopPropagation()}>
                         <div className="ledger-mobile-detail-grid">
                           <div><span>Session</span><strong>{trade.session || '-'}</strong></div>
-                          <div><span>Setup Grade</span><strong>{trade.setupRating || '-'}</strong></div>
+                          <div><span>Setup Grade</span><strong>{normalizeSetupRating(trade.setupRating, '') || '-'}</strong></div>
                           <div><span>Pips</span><strong>{effPips}</strong></div>
                           <div><span>Macro Bias</span><strong>{trade.bias || '-'}</strong></div>
                           <div><span>Discipline</span><strong>{trade.disciplineScore ?? 0}/100</strong></div>
@@ -1287,9 +1293,14 @@ export const TradesTableView = ({
                         </td>
                         <td>{trade.session}</td>
                         <td>
-                          <span className={`pill-grade ${(trade.setupRating || '').toLowerCase().replace(/[^a-z]/g, '')}`}>
-                            {trade.setupRating}
-                          </span>
+                          {(() => {
+                            const grade = normalizeSetupRating(trade.setupRating, '');
+                            return (
+                              <span className={`pill-grade ${grade.toLowerCase().replace(/[^a-z]/g, '')}`}>
+                                {grade || '-'}
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td style={{ fontFamily: 'var(--font-mono)', fontWeight: '500', color: normRes === 'WIN' ? 'var(--profit)' : normRes === 'LOSS' ? 'var(--loss)' : 'var(--text-muted)' }}>
                           {(normRes === 'PENDING' || normRes === 'DRAFT') ? (

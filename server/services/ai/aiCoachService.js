@@ -12,6 +12,7 @@
 const mongoose = require('mongoose');
 const User = require('../../models/User');
 const { fetchEvaluatedTradesForUser } = require('../verifiedTradeService');
+const { normalizeSetupRating } = require('../../utils/tradeClassification');
 const { classifyIntent, stripSuggestedSections, MARKET_SYMBOLS_MAP } = require('./intentClassifier');
 const {
   JOURNAL_FUNCTION_DECLARATIONS,
@@ -143,7 +144,7 @@ function buildGroundedAnswer(intent, journalContext, marketContext, language = '
 • **Verdict**: Result **${journalContext.result}** (${journalContext.profitUSD} | Realized: **${journalContext.realizedR}R** vs Planned: **${journalContext.plannedRR}R**)
 • **Discipline Score**: **${journalContext.disciplineScore}/100** | Grade: **${journalContext.tradeGrade}**
 • **Instrument**: ${journalContext.instrument} (${journalContext.direction}) | Date: ${journalContext.date} ${journalContext.time}
-• **Session**: ${journalContext.session} | Setup: ${journalContext.setupRating} (${journalContext.entryType})
+• **Session**: ${journalContext.session} | Setup: ${normalizeSetupRating(journalContext.setupRating, 'D')} (${journalContext.entryType})
 
 📋 **PLAYBOOK RULE VERIFICATION**:
 ${journalContext.ruleChecks.map(r => `• ${r.rule}: [${r.status}] ${r.note}`).join('\n')}
@@ -245,7 +246,7 @@ ${journalContext.coachingRule}
       return `📖 **PLAYBOOK EXECUTION AUDIT** (${lt.instrument || 'Trade'} on ${lt.date}):
 • **Rule Compliance**: ${lt.confirmation === 'Yes' ? '✅ **Rules Followed**' : '⚠️ **Lacked Confirmation**'}
 • **Discipline Score**: **${lt.disciplineScore ? `${lt.disciplineScore}/100` : 'Not scored'}**
-• **Result**: **${lt.result}** (${lt.pips || 0} pips, ${lt.rResult || 0}R) | Setup: **${lt.setupRating || 'N/A'}**
+• **Result**: **${lt.result}** (${lt.pips || 0} pips, ${lt.rResult || 0}R) | Setup: **${normalizeSetupRating(lt.setupRating, '') || 'N/A'}**
 
 💡 **Rule Takeaway**: Always wait for full setup confirmation before entering to protect your capital.
 
@@ -413,8 +414,8 @@ ${followups.map(f => `• *${f.startsWith('"') ? f : `"${f}"`}*`).join('\n')}`;
   if (intent === 'STRATEGY_COMPARISON' && journalContext && journalContext.comparison) {
     if (!journalContext.comparison.length) {
       return isHi
-        ? `⚖️ **Strategy Audit**: Setup compare karne ke liye journal me trades nahi hain. 'Quick Add Trade' se trades log karein aur setup rating (A+, A, B) tag karein.\n\n💡 **Suggested Follow-ups:**\n• *"Quick Add Trade se pehla trade add karein"*\n• *"A+ setup kaise define karein?"*`
-        : `⚖️ **Strategy Audit**: Insufficient trade records to compare strategies. Log trades and tag their setup rating (A+, A, B) or entry type to unlock comparative audits.\n\n💡 **Suggested Follow-ups:**\n• *"Log trades with setup ratings"*\n• *"How should I define my A+ setup criteria?"*`;
+        ? `⚖️ **Strategy Audit**: Setup compare karne ke liye journal me trades nahi hain. 'Quick Add Trade' se trades log karein aur setup rating (A, B, C, D) tag karein.\n\n💡 **Suggested Follow-ups:**\n• *"Quick Add Trade se pehla trade add karein"*\n• *"A setup kaise define karein?"*`
+        : `⚖️ **Strategy Audit**: Insufficient trade records to compare strategies. Log trades and tag their setup rating (A, B, C, D) or entry type to unlock comparative audits.\n\n💡 **Suggested Follow-ups:**\n• *"Log trades with setup ratings"*\n• *"How should I define my A setup criteria?"*`;
     }
 
     return `⚖️ **STRATEGY & SETUP PERFORMANCE AUDIT** (${journalContext.dimension === 'entryType' ? 'Entry Types' : 'Setup Ratings'} | N=${journalContext.totalTradesAnalyzed} trades):

@@ -5,6 +5,7 @@
 
 import {
   normalizeTradeResult,
+  normalizeSetupRating,
   getTradeProfitUSD,
   getTradeR,
   getLocalTodayDateString,
@@ -142,7 +143,7 @@ export const computeReviewMatrices = (allTradesList = []) => {
 
   const sessionBuckets = buildBucketStats(trades, getTradeSessionKey);
   const dayBuckets = buildBucketStats(trades, getTradeWeekday);
-  const setupBuckets = buildBucketStats(trades, (t) => (t?.setupRating && t.setupRating.trim()) || 'Unrated');
+  const setupBuckets = buildBucketStats(trades, (t) => normalizeSetupRating(t?.setupRating, 'Unrated'));
   const instrumentBuckets = buildBucketStats(trades, getTradeInstrumentKey);
 
   const pickAvoidAndStrength = (buckets, sortAvoid = sortWorstFirst) => {
@@ -161,8 +162,8 @@ export const computeReviewMatrices = (allTradesList = []) => {
   const sortSetupAvoid = (a, b) => {
     if ((a.profit < 0) !== (b.profit < 0)) return a.profit < 0 ? -1 : 1;
     if (a.profit !== b.profit) return a.profit - b.profit;
-    const aHigh = a.name === 'A+' || a.name === 'A';
-    const bHigh = b.name === 'A+' || b.name === 'A';
+    const aHigh = a.name === 'A';
+    const bHigh = b.name === 'A';
     if (aHigh !== bHigh) return aHigh ? 1 : -1;
     return b.lossRate - a.lossRate || b.count - a.count;
   };

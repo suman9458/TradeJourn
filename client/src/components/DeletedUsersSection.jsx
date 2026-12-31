@@ -22,6 +22,7 @@ import {
   FileText
 } from 'lucide-react';
 import { api } from '../services/api';
+import { normalizeSetupRating } from '../utils/tradeClassification';
 
 export const DeletedUsersSection = ({
   isLight,
@@ -919,7 +920,7 @@ export const DeletedUsersSection = ({
                                         {t.direction?.toUpperCase()}
                                       </span>
                                     </td>
-                                    <td style={{ padding: '10px 14px' }}>{t.setupRating || '-'}</td>
+                                    <td style={{ padding: '10px 14px' }}>{normalizeSetupRating(t.setupRating, '') || '-'}</td>
                                     <td style={{ padding: '10px 14px' }}>
                                       <span style={{
                                         fontSize: '0.72rem',

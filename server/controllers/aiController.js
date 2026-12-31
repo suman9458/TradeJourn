@@ -10,6 +10,7 @@ const {
 const { fetchEvaluatedTradesForUser } = require('../services/verifiedTradeService');
 const {
   normalizeTradeResult,
+  normalizeSetupRating,
   isCompletedResult,
   getEffectiveR,
   getEffectiveProfitUSD
@@ -52,10 +53,10 @@ const getRuleBasedCoachAnalysis = async (req, res, next) => {
 
     // Strengths
     const strengths = [];
-    const aPlus = trades.filter(t => t.setupRating === 'A+');
-    if (aPlus.length) {
-      const aPlusWinRate = (aPlus.filter(t => normalizeTradeResult(t) === 'WIN').length / aPlus.length) * 100;
-      strengths.push(`A+ setups demonstrate a ${aPlusWinRate.toFixed(1)}% win rate across ${aPlus.length} trades.`);
+    const aTrades = trades.filter(t => normalizeSetupRating(t.setupRating, 'D') === 'A');
+    if (aTrades.length) {
+      const aWinRate = (aTrades.filter(t => normalizeTradeResult(t) === 'WIN').length / aTrades.length) * 100;
+      strengths.push(`A setups demonstrate a ${aWinRate.toFixed(1)}% win rate across ${aTrades.length} trades.`);
     }
 
     const sessionMap = {};

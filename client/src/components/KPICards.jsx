@@ -48,7 +48,7 @@ export const KPICards = ({ stats }) => {
     { label: 'Max Loss Streak', value: stats.maxLossStreak, tone: 'negative', icon: AlertTriangle, sub: 'Historical Stress' },
     { label: 'Total Pips Captured', value: Math.round(stats.totalPips || 0), tone: 'neutral', icon: Target, sub: 'Market Movement' },
     { label: 'Average Pips / Trade', value: Math.round(stats.avgPips || 0), tone: 'neutral', icon: Target, sub: 'Average Range' },
-    { label: 'A+ Setup Win Rate', value: `${(stats.aPlusWinRate || 0).toFixed(1)}%`, tone: 'positive', icon: Award, sub: 'High Conviction Edge' },
+    { label: 'A Setup Win Rate', value: `${(stats.aPlusWinRate || 0).toFixed(1)}%`, tone: 'positive', icon: Award, sub: 'High Conviction Edge' },
     { label: 'Early Exit Count', value: stats.earlyExitCount, tone: 'warning', icon: Clock, sub: 'Premature Profit Takes' },
     { label: 'Emotional Trades', value: stats.emotionalTradeCount, tone: 'warning', icon: Brain, sub: 'Psychological Friction' }
   ];

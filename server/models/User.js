@@ -94,6 +94,35 @@ const userSchema = new mongoose.Schema(
       minlength: [6, 'Password must be at least 6 characters'],
       select: false
     },
+    authProvider: {
+      type: String,
+      enum: ['local', 'google'],
+      default: 'local'
+    },
+    hasLocalPassword: {
+      type: Boolean,
+      default: true
+    },
+    sensitiveAuthExpiresAt: {
+      type: Date,
+      select: false,
+      default: null
+    },
+    sensitiveAuthMethod: {
+      type: String,
+      select: false,
+      default: ''
+    },
+    sensitiveAuthSessionId: {
+      type: String,
+      select: false,
+      default: ''
+    },
+    sensitiveAuthTokenVersion: {
+      type: Number,
+      select: false,
+      default: null
+    },
     avatar: {
       type: String,
       default: ''
@@ -157,6 +186,10 @@ userSchema.set('toJSON', {
     delete ret.phoneHash;
     delete ret.phoneLast10Hash;
     delete ret.revokedSessionIds;
+    delete ret.sensitiveAuthExpiresAt;
+    delete ret.sensitiveAuthMethod;
+    delete ret.sensitiveAuthSessionId;
+    delete ret.sensitiveAuthTokenVersion;
     return ret;
   }
 });

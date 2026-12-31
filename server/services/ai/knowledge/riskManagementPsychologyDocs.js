@@ -191,7 +191,7 @@ const RISK_MANAGEMENT_PSYCHOLOGY_DOCS = [
     \`Kelly % = 0.55 - (0.45 / 1.5) = 0.55 - 0.30 = 0.25 (25% Full Kelly!)\`
     If \`Kelly % <= 0\`, **your strategy has negative mathematical expectancy—DO NOT TRADE IT.**
   - **CRITICAL Institutional Risk Caveat (NEVER Trade Full Kelly!)**:
-    Full Kelly (\`25%\` per trade!) maximizes theoretical log-wealth ONLY assuming stationary known \`W\` and \`R\`, while inflicting **catastrophic 40%–70% drawdowns** from routine losing streaks. Pros strictly run **Quarter-Kelly or Half-Kelly** as a conviction multiplier capped **strictly inside a 0.5%–2.0% Percentage Risk limit** (e.g. A+ setup = 1.5%, B setup = 0.5%).
+    Full Kelly (\`25%\` per trade!) maximizes theoretical log-wealth ONLY assuming stationary known \`W\` and \`R\`, while inflicting **catastrophic 40%–70% drawdowns** from routine losing streaks. Pros strictly run **Quarter-Kelly or Half-Kelly** as a conviction multiplier capped **strictly inside a 0.5%–2.0% Percentage Risk limit** (e.g. A setup = 1.5%, B setup = 0.5%).
 
 • **6. Fact vs Hypothesis**:
   - **Established Fact**: ATR Volatility Sizing and Percentage Risk strictly bound per-trade variance across disparate assets.
@@ -230,7 +230,7 @@ const RISK_MANAGEMENT_PSYCHOLOGY_DOCS = [
   - *Antidote*: Accept uncertainty—strip charts down to Market Structure + 1–2 non-collinear tools, and shift focus strictly to **process metrics & statistical Expectancy**.
 
 • **2. Recency Bias ("Tunnel Vision on the Last Candle")**:
-  - *Symptom*: Over-weighting your last 2 losses (causing hesitation on A+ setups) OR chasing the most recent huge 5m green bar while ignoring the Higher-Timeframe downtrend.
+  - *Symptom*: Over-weighting your last 2 losses (causing hesitation on A setups) OR chasing the most recent huge 5m green bar while ignoring the Higher-Timeframe downtrend.
   - *Antidote*: Evaluate performance strictly in **rolling 20-trade sample blocks** and begin every session with Top-Down Weekly/Daily HTF analysis.
 
 • **3. Anchoring Bias / Focalism ("Married to Entry Price")**:
@@ -247,7 +247,7 @@ const RISK_MANAGEMENT_PSYCHOLOGY_DOCS = [
 
 • **6. Attribution Bias ("Ego Defense on P&L")**:
   - *Symptom*: Crediting every green trade to *"my brilliant skill"*, while blaming every red trade on *"stop-hunting manipulation, broker slippage, or news luck."* Prevents learning completely!
-  - *Antidote*: Cure via an unfiltered **Trading Journal (TradeJourn Discipline Score)**: score Process Rule Adherence separately from Dollar P&L—a lucky winner that broke rules must be graded F, while a disciplined SL hit gets an A+.
+  - *Antidote*: Cure via an unfiltered **Trading Journal (TradeJourn Discipline Score)**: score Process Rule Adherence separately from Dollar P&L—a lucky winner that broke rules must be graded F, while a disciplined SL hit gets an A grade.
 
 • **7. Fact vs Hypothesis**:
   - **Established Fact**: Behavioral economics (Kahneman, Tversky, Thaler) empirically confirms humans experience losses ~2–2.5× more intensely than equivalent gains, triggering anchoring and premature winner exits alongside loser-holding.`,

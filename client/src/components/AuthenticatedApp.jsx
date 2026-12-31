@@ -14,6 +14,7 @@ import { TradesTableView } from './TradesTableView';
 import { MT5IntegrationView } from './MT5IntegrationView';
 import { CompetitionView } from './CompetitionView';
 import { QuickAddTradeModal } from './QuickAddTradeModal';
+import { TradeAuditModal } from './tradeAudit/TradeAuditModal';
 import { ResetDatasetModal } from './ResetDatasetModal';
 import { ExportPDFModal } from './ExportPDFModal';
 import { SettingsModal } from './SettingsModal';
@@ -70,6 +71,7 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
 
   // Modals & Navigation
   const [isAddTradeOpen, setIsAddTradeOpen] = useState(false);
+  const [inspectedAddedTrade, setInspectedAddedTrade] = useState(null);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [isExportPDFOpen, setIsExportPDFOpen] = useState(false);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
@@ -695,6 +697,17 @@ export const AuthenticatedApp = ({ theme, toggleTheme }) => {
         isOpen={isAddTradeOpen}
         onClose={() => setIsAddTradeOpen(false)}
         onTradeSaved={handleRefresh}
+        onViewTrade={(createdTrade) => setInspectedAddedTrade(createdTrade)}
+      />
+
+      <TradeAuditModal
+        trade={inspectedAddedTrade}
+        user={user}
+        onClose={() => setInspectedAddedTrade(null)}
+        onTradeSynced={(updatedTrade) => {
+          setInspectedAddedTrade(updatedTrade);
+          handleRefresh();
+        }}
       />
 
       <SetupPinModal

@@ -3,7 +3,8 @@ const {
   isValidCalendarDate,
   isValidTimeHHmm,
   normalizeDirection,
-  normalizeTradeResult
+  normalizeTradeResult,
+  normalizeSetupRating
 } = require('../utils/tradeClassification');
 
 const directionSchema = z
@@ -71,7 +72,14 @@ const baseTradeFields = {
   pips: z.coerce.number().finite().min(-1000000).max(1000000).optional(),
   takeProfit: z.coerce.number().finite().min(-100000000).max(100000000).optional(),
   takeProfitUSD: z.coerce.number().finite().min(-100000000).max(100000000).optional(),
-  setupRating: z.enum(['A+', 'A', 'B+', 'B', 'C', 'D', 'No Setup']).optional(),
+  setupRating: z
+    .string()
+    .trim()
+    .transform((val) => (val ? normalizeSetupRating(val, '') : undefined))
+    .refine((val) => val === undefined || ['A', 'B', 'C', 'D'].includes(val), {
+      message: 'Setup rating must be A, B, C, or D.'
+    })
+    .optional(),
   confirmation: z.enum(['Yes', 'No', 'Partial']).optional(),
   emotion: z.enum([
     'Calm',

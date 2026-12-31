@@ -67,7 +67,7 @@ test('SEO router serves robots.txt, sitemap.xml, prerendered public HTML, noinde
   const homeRes = await fetch(`${baseUrl}/`);
   assert.equal(homeRes.status, 200);
   const homeHtml = await homeRes.text();
-  assert.match(homeHtml, /<title>TradeJourn – Trading Journal &amp; Performance Analytics<\/title>/);
+  assert.match(homeHtml, /<title>TradeJourn Own Journal Book – Trading Journal &amp; Performance Analytics<\/title>/);
   assert.match(homeHtml, /<link rel="canonical" href="https:\/\/tradejourn\.in\/" \/>/);
   assert.match(homeHtml, /<meta name="robots" content="index, follow" \/>/);
   assert.match(homeHtml, /<meta name="google-site-verification" content="verifyTokenSample12345" \/>/);

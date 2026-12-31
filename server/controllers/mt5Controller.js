@@ -10,7 +10,8 @@ const { resequenceMinuteBuckets } = require('../services/tradeIdentifierService'
 const {
   buildBaseTradeIdentifier,
   isCanonicalTradeIdentifier,
-  normalizeTimeHHmm
+  normalizeTimeHHmm,
+  normalizeSetupRating
 } = require('../utils/tradeClassification');
 const { AppError, errorHandler } = require('../middleware/errorHandler');
 const { isDemoAccount } = require('../middleware/auth');
@@ -559,7 +560,7 @@ exports.updateJournal = async (req, res, next) => {
       trade.tradeName = buildBaseTradeIdentifier(trade.instrument, trade.date, trade.time);
     }
 
-    if (setupRating) trade.setupRating = setupRating;
+    if (setupRating) trade.setupRating = normalizeSetupRating(setupRating, 'A');
     if (session) trade.session = session;
     if (entryType) trade.entryType = entryType;
     if (confirmation) trade.confirmation = confirmation;

@@ -1,9 +1,15 @@
 import React, { useState } from 'react';
 import { X, KeyRound, ShieldCheck, Check, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { api } from '../services/api';
 
 export const SetupPinModal = ({ isOpen, onClose }) => {
-  const { user, updateUserSettings } = useAuth();
+  const { user, changeSecurityPin } = useAuth();
+  const hasLocalPassword = user?.hasLocalPassword !== false;
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [reauthOtp, setReauthOtp] = useState('');
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpNotice, setOtpNotice] = useState('');
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [showPin, setShowPin] = useState(false);
@@ -13,12 +19,37 @@ export const SetupPinModal = ({ isOpen, onClose }) => {
 
   if (!isOpen) return null;
 
+  const handleSendOtp = async () => {
+    if (otpSending) return;
+    setError('');
+    setOtpNotice('');
+    setOtpSending(true);
+    try {
+      const res = await api.sendReauthOtp();
+      setOtpNotice(res?.message || 'Verification code sent.');
+    } catch (err) {
+      setError(err?.message || 'Failed to send verification code.');
+    } finally {
+      setOtpSending(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
     const cleanPin = pin.trim();
     const cleanConfirm = confirmPin.trim();
+
+    if (hasLocalPassword && !currentPassword) {
+      setError('Please enter your current password to verify your identity.');
+      return;
+    }
+
+    if (!hasLocalPassword && !/^\d{6}$/.test(reauthOtp.trim())) {
+      setError('Please request and enter the 6-digit verification code.');
+      return;
+    }
 
     if (!cleanPin || cleanPin.length !== 4 || !/^\d{4}$/.test(cleanPin)) {
       setError('Please enter a valid 4-digit numeric PIN (e.g. 1234)');
@@ -32,12 +63,19 @@ export const SetupPinModal = ({ isOpen, onClose }) => {
 
     setSaving(true);
     try {
-      await updateUserSettings({ securityPin: cleanPin });
+      await api.reauthenticate(
+        hasLocalPassword
+          ? { currentPassword }
+          : { otp: reauthOtp.trim() }
+      );
+      await changeSecurityPin({ newPin: cleanPin });
       if (user) {
         const userKey = user._id || user.id || user.userId || 'current_user';
         localStorage.setItem(`tradejourn_pin_set_${userKey}`, 'true');
         sessionStorage.setItem('tradejourn_dismissed_pin_prompt', 'true');
       }
+      setCurrentPassword('');
+      setReauthOtp('');
       setSavedSuccess(true);
       setTimeout(() => {
         setSavedSuccess(false);
@@ -179,6 +217,84 @@ export const SetupPinModal = ({ isOpen, onClose }) => {
           </div>
         ) : (
           <form onSubmit={handleSubmit} style={{ display: 'grid', gap: '14px' }}>
+            {hasLocalPassword ? (
+              <div>
+                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary, #94a3b8)', marginBottom: '6px' }}>
+                  Current Account Password (Required)
+                </label>
+                <input
+                  type="password"
+                  required
+                  placeholder="Enter your password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '11px 14px',
+                    background: '#060c14',
+                    border: '1px solid rgba(255, 255, 255, 0.12)',
+                    borderRadius: '8px',
+                    color: '#fff',
+                    fontSize: '0.9rem',
+                    outline: 'none'
+                  }}
+                  autoComplete="current-password"
+                  autoFocus
+                />
+              </div>
+            ) : (
+              <div>
+                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary, #94a3b8)', marginBottom: '6px' }}>
+                  Verify Identity (6-Digit Code)
+                </label>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    type="text"
+                    required
+                    maxLength={6}
+                    inputMode="numeric"
+                    pattern="[0-9]{6}"
+                    placeholder="6-digit code"
+                    value={reauthOtp}
+                    onChange={(e) => setReauthOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    style={{
+                      flex: 1,
+                      padding: '11px 14px',
+                      background: '#060c14',
+                      border: '1px solid rgba(255, 255, 255, 0.12)',
+                      borderRadius: '8px',
+                      color: '#fff',
+                      fontSize: '0.9rem',
+                      outline: 'none'
+                    }}
+                    autoComplete="one-time-code"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSendOtp}
+                    disabled={otpSending}
+                    style={{
+                      padding: '0 12px',
+                      background: 'rgba(255, 255, 255, 0.08)',
+                      border: '1px solid rgba(255, 255, 255, 0.16)',
+                      borderRadius: '8px',
+                      color: '#fff',
+                      fontSize: '0.78rem',
+                      fontWeight: 600,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {otpSending ? 'Sending...' : 'Send Code'}
+                  </button>
+                </div>
+                {otpNotice && (
+                  <p style={{ margin: '6px 0 0', fontSize: '0.74rem', color: 'var(--profit, #00f59b)' }}>
+                    {otpNotice}
+                  </p>
+                )}
+              </div>
+            )}
+
             <div>
               <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary, #94a3b8)', marginBottom: '6px' }}>
                 Create 4-Digit PIN
@@ -206,7 +322,7 @@ export const SetupPinModal = ({ isOpen, onClose }) => {
                     fontFamily: 'monospace',
                     outline: 'none'
                   }}
-                  autoFocus
+                  autoComplete="off"
                 />
                 <button
                   type="button"
@@ -278,7 +394,12 @@ export const SetupPinModal = ({ isOpen, onClose }) => {
               </button>
               <button
                 type="submit"
-                disabled={saving || pin.length !== 4 || confirmPin.length !== 4}
+                disabled={
+                  saving
+                  || pin.length !== 4
+                  || confirmPin.length !== 4
+                  || (hasLocalPassword ? !currentPassword : reauthOtp.length !== 6)
+                }
                 style={{
                   flex: 2,
                   padding: '11px',
@@ -288,8 +409,8 @@ export const SetupPinModal = ({ isOpen, onClose }) => {
                   color: '#060c14',
                   fontSize: '0.84rem',
                   fontWeight: 700,
-                  cursor: (saving || pin.length !== 4 || confirmPin.length !== 4) ? 'not-allowed' : 'pointer',
-                  opacity: (saving || pin.length !== 4 || confirmPin.length !== 4) ? 0.6 : 1,
+                  cursor: (saving || pin.length !== 4 || confirmPin.length !== 4 || (hasLocalPassword ? !currentPassword : reauthOtp.length !== 6)) ? 'not-allowed' : 'pointer',
+                  opacity: (saving || pin.length !== 4 || confirmPin.length !== 4 || (hasLocalPassword ? !currentPassword : reauthOtp.length !== 6)) ? 0.6 : 1,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',

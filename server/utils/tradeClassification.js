@@ -8,6 +8,23 @@ const VALID_TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const COMPLETED_RESULTS = new Set(['WIN', 'LOSS', 'BE']);
 const NON_COMPLETED_RESULTS = new Set(['PENDING', 'DRAFT', 'UNKNOWN']);
+const SETUP_RATINGS = ['A', 'B', 'C', 'D'];
+
+/**
+ * Normalizes legacy/free-form setup ratings strictly into canonical grades A, B, C, or D.
+ * Preserves compatibility with historical signed records storing A+, B+, or No Setup.
+ */
+function normalizeSetupRating(val, fallback = 'A') {
+  if (val === undefined || val === null || String(val).trim() === '') {
+    return fallback;
+  }
+  const upper = String(val).trim().toUpperCase();
+  if (upper === 'A+' || upper === 'A') return 'A';
+  if (upper === 'B+' || upper === 'B') return 'B';
+  if (upper === 'C') return 'C';
+  if (upper === 'D' || upper === 'NO SETUP' || upper === 'NO_SETUP' || upper === 'UNASSIGNED') return 'D';
+  return SETUP_RATINGS.includes(upper) ? upper : fallback;
+}
 
 /**
  * Validates strict YYYY-MM-DD calendar date including leap-year rules (e.g. rejects 2026-02-31 and 2026-02-29).
@@ -322,6 +339,8 @@ module.exports = {
   VALID_TIME_REGEX,
   COMPLETED_RESULTS,
   NON_COMPLETED_RESULTS,
+  SETUP_RATINGS,
+  normalizeSetupRating,
   isValidCalendarDate,
   isValidTimeHHmm,
   normalizeTimeHHmm,

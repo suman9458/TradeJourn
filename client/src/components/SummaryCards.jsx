@@ -1,6 +1,7 @@
 import React from 'react';
 import { Activity, ShieldAlert, Award, Brain } from 'lucide-react';
 import { useCurrency } from '../context/CurrencyContext';
+import { normalizeSetupRating } from '../utils/tradeClassification';
 
 export const SummaryCards = ({ stats, trades = [] }) => {
   const { currency, symbol, format } = useCurrency();
@@ -33,14 +34,14 @@ export const SummaryCards = ({ stats, trades = [] }) => {
     ['Active Loss Streak', stats.currentLossStreak],
     ['Historical Max Win Streak', stats.maxWinStreak],
     ['Historical Max Loss Streak', stats.maxLossStreak],
-    ['A+ Setup Hit Rate', `${(stats.aPlusWinRate || 0).toFixed(1)}%`],
+    ['A Setup Hit Rate', `${(stats.aPlusWinRate || 0).toFixed(1)}%`],
     ['Early Exits Recorded', stats.earlyExitCount],
     ['Emotional Frictions', stats.emotionalTradeCount]
   ];
 
   const noSetupCount = stats.noSetupCount !== undefined
     ? stats.noSetupCount
-    : trades.filter(t => t.setupRating === 'No Setup').length;
+    : trades.filter(t => normalizeSetupRating(t.setupRating, 'D') === 'D').length;
   const confirmedCount = stats.confirmedCount !== undefined
     ? stats.confirmedCount
     : trades.filter(t => t.confirmation === 'Yes').length;
@@ -52,7 +53,7 @@ export const SummaryCards = ({ stats, trades = [] }) => {
     ['Discipline Score Average', `${Math.round(stats.disciplineScoreAverage || 0)}/100`],
     ['Highest Yield Setup', stats.bestSetup || '-'],
     ['Dominant Session', stats.bestSession || '-'],
-    ['Unplanned / No Setup', noSetupCount],
+    ['D Setup Trades', noSetupCount],
     ['Confirmed Entries', confirmedCount],
     ['Emotion-Controlled Trades', lowEmotionCount]
   ];

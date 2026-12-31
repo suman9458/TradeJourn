@@ -8,7 +8,7 @@ const http = require('node:http');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const { MongoMemoryServer, MongoMemoryReplSet } = require('mongodb-memory-server');
 
 const User = require('../models/User');
 const DeletedUser = require('../models/DeletedUser');
@@ -17,8 +17,13 @@ const Goal = require('../models/Goal');
 const Playbook = require('../models/Playbook');
 const Feedback = require('../models/Feedback');
 const MT5Account = require('../models/MT5Account');
+const MT5AuditLog = require('../models/MT5AuditLog');
+const MT5Deal = require('../models/MT5Deal');
+const MT5Position = require('../models/MT5Position');
 const TradeAuditLog = require('../models/TradeAuditLog');
 const OtpToken = require('../models/OtpToken');
+const Conversation = require('../models/Conversation');
+const { archiveAndDeleteUserAccount } = require('../services/accountDeletionService');
 
 const authRoutes = require('../routes/authRoutes');
 const tradeRoutes = require('../routes/tradeRoutes');
@@ -80,7 +85,7 @@ describe('Self-Service Account Deletion & Admin Deleted Users Archive', () => {
   let baseUrl;
 
   before(async () => {
-    mongoServer = await MongoMemoryServer.create();
+    mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
     await mongoose.connect(mongoServer.getUri());
     await Promise.all([
       User.init(),
@@ -90,8 +95,12 @@ describe('Self-Service Account Deletion & Admin Deleted Users Archive', () => {
       Playbook.init(),
       Feedback.init(),
       MT5Account.init(),
+      MT5AuditLog.init(),
+      MT5Deal.init(),
+      MT5Position.init(),
       TradeAuditLog.init(),
-      OtpToken.init()
+      OtpToken.init(),
+      Conversation.init()
     ]);
 
     const app = buildTestApp();
@@ -120,8 +129,12 @@ describe('Self-Service Account Deletion & Admin Deleted Users Archive', () => {
       Playbook.deleteMany({}),
       Feedback.deleteMany({}),
       MT5Account.deleteMany({}),
+      MT5AuditLog.deleteMany({}),
+      MT5Deal.deleteMany({}),
+      MT5Position.deleteMany({}),
       TradeAuditLog.deleteMany({}),
-      OtpToken.deleteMany({})
+      OtpToken.deleteMany({}),
+      Conversation.deleteMany({})
     ]);
   });
 
@@ -494,5 +507,304 @@ describe('Self-Service Account Deletion & Admin Deleted Users Archive', () => {
     );
     assert.equal(purgeRes.status, 200);
     assert.equal(await DeletedUser.countDocuments({ _id: listed.id }), 0);
+  });
+
+  it('rolls back completely when failure occurs during archive creation, collection purges, user delete, or commit', async () => {
+    const trader = await User.create({
+      name: 'Rollback Trader',
+      userId: '@rollback_fx',
+      email: 'rollback@example.com',
+      password: 'Password@123',
+      securityPin: '0042'
+    });
+    const token = signToken(trader);
+
+    const acc = await MT5Account.create({
+      userId: trader._id,
+      accountName: 'Main MT5',
+      serverName: 'Broker-Demo',
+      login: '777888999',
+      apiKeyHash: 'secret-key-001',
+      balance: 10000,
+      equity: 10000
+    });
+    await Trade.create({
+      userId: trader._id,
+      tradeName: 'eurusd301220261000',
+      date: '2026-12-30',
+      time: '10:00',
+      instrument: 'EURUSD',
+      direction: 'Buy',
+      result: 'WIN',
+      rr: 2,
+      rResult: 2,
+      pips: 25,
+      takeProfit: 200,
+      takeProfitUSD: 200
+    });
+    await Goal.create({ userId: trader._id, accountSize: 50000, profitTarget: 4000 });
+    await Playbook.create({ userId: trader._id, entryRules: ['Wait for BOS'] });
+    await Feedback.create({ userId: trader._id, userName: trader.name, userHandle: trader.userId, type: 'Bug', message: 'Check' });
+    await MT5AuditLog.create({ userId: trader._id, accountId: acc._id, event: 'paired' });
+    await MT5Deal.create({
+      userId: trader._id,
+      accountId: acc._id,
+      dealTicket: 1001,
+      positionId: 2001,
+      symbol: 'EURUSD',
+      normalizedSymbol: 'EURUSD',
+      type: 'BUY',
+      entry: 'IN',
+      volume: 0.1,
+      price: 1.1,
+      timeUTC: new Date(),
+      profit: 10
+    });
+    await MT5Position.create({
+      userId: trader._id,
+      accountId: acc._id,
+      positionId: 2001,
+      symbol: 'EURUSD',
+      normalizedSymbol: 'EURUSD',
+      direction: 'Buy',
+      volume: 0.1,
+      openPrice: 1.1,
+      openTimeUTC: new Date()
+    });
+    await OtpToken.create({ userId: trader._id, identifier: trader.email, destination: trader.email, otpHash: 'hash', expiresAt: new Date(Date.now() + 60000) });
+    await Conversation.create({ userId: trader._id, conversationId: `conv_${Date.now()}`, title: 'Chat' });
+    await TradeAuditLog.create({
+      tradeId: new mongoose.Types.ObjectId(),
+      userId: trader._id,
+      sequenceNumber: 1,
+      eventType: 'Trade Created',
+      recordVersion: 1,
+      previousAuditHash: 'GENESIS',
+      currentAuditSignature: 'sig_1',
+      auditKeyVersion: 1
+    });
+
+    const assertAllLiveDataIntact = async (label) => {
+      assert.equal(await DeletedUser.countDocuments({ originalUserId: String(trader._id) }), 0, `${label}: 0 archives`);
+      assert.equal(await User.countDocuments({ _id: trader._id }), 1, `${label}: user intact`);
+      assert.equal(await Trade.countDocuments({ userId: trader._id }), 1, `${label}: trade intact`);
+      assert.equal(await Goal.countDocuments({ userId: trader._id }), 1, `${label}: goal intact`);
+      assert.equal(await Playbook.countDocuments({ userId: trader._id }), 1, `${label}: playbook intact`);
+      assert.equal(await Feedback.countDocuments({ userId: trader._id }), 1, `${label}: feedback intact`);
+      assert.equal(await MT5Account.countDocuments({ userId: trader._id }), 1, `${label}: mt5 account intact`);
+      assert.equal(await MT5AuditLog.countDocuments({ userId: trader._id }), 1, `${label}: mt5 audit intact`);
+      assert.equal(await MT5Deal.countDocuments({ userId: trader._id }), 1, `${label}: mt5 deal intact`);
+      assert.equal(await MT5Position.countDocuments({ userId: trader._id }), 1, `${label}: mt5 pos intact`);
+      assert.equal(await OtpToken.countDocuments({ userId: trader._id }), 1, `${label}: otp intact`);
+      assert.equal(await Conversation.countDocuments({ userId: trader._id }), 1, `${label}: conversation intact`);
+      assert.equal(await TradeAuditLog.countDocuments({ userId: trader._id }), 1, `${label}: audit log intact`);
+    };
+
+    // Stage 1 failure: Archive creation failure
+    const origCreate = DeletedUser.create;
+    DeletedUser.create = async () => { throw new Error('Simulated archive write failure'); };
+    try {
+      const r = await jsonRequest(baseUrl, 'DELETE', '/api/auth/account', {
+        token,
+        ip: '198.51.100.30',
+        body: { securityPin: '0042' }
+      });
+      assert.equal(r.status, 500);
+    } finally {
+      DeletedUser.create = origCreate;
+    }
+    await assertAllLiveDataIntact('archive failure');
+
+    // Stage 2 failure: Mid-purge failure after archive & Trade.deleteMany ran inside tx
+    const origMt5DeleteMany = MT5Account.deleteMany;
+    MT5Account.deleteMany = () => { throw new Error('Simulated mid-purge MT5 deletion failure'); };
+    try {
+      const r = await jsonRequest(baseUrl, 'DELETE', '/api/auth/account', {
+        token,
+        ip: '198.51.100.31',
+        body: { securityPin: '0042' }
+      });
+      assert.equal(r.status, 500);
+    } finally {
+      MT5Account.deleteMany = origMt5DeleteMany;
+    }
+    await assertAllLiveDataIntact('mid-purge failure');
+
+    // Stage 3 failure: Final User.deleteOne fails after all collection purges inside tx
+    const origUserDeleteOne = User.deleteOne;
+    User.deleteOne = () => { throw new Error('Simulated User.deleteOne failure'); };
+    try {
+      const r = await jsonRequest(baseUrl, 'DELETE', '/api/auth/account', {
+        token,
+        ip: '198.51.100.32',
+        body: { securityPin: '0042' }
+      });
+      assert.equal(r.status, 500);
+    } finally {
+      User.deleteOne = origUserDeleteOne;
+    }
+    await assertAllLiveDataIntact('final user deletion failure');
+
+    // Stage 4 failure: commitTransaction failure rolls back entire tx
+    const origStartSession = mongoose.startSession;
+    mongoose.startSession = async (...args) => {
+      const realSession = await origStartSession.apply(mongoose, args);
+      realSession.commitTransaction = async () => {
+        throw new Error('Simulated commit failure');
+      };
+      return realSession;
+    };
+    try {
+      const r = await jsonRequest(baseUrl, 'DELETE', '/api/auth/account', {
+        token,
+        ip: '198.51.100.33',
+        body: { securityPin: '0042' }
+      });
+      assert.equal(r.status, 500);
+    } finally {
+      mongoose.startSession = origStartSession;
+    }
+    await assertAllLiveDataIntact('commit failure');
+
+    // Stage 5: Retry succeeds atomically -> creates exact 1 archive and removes ALL 12 live collections
+    const okRes = await jsonRequest(baseUrl, 'DELETE', '/api/auth/account', {
+      token,
+      ip: '198.51.100.34',
+      body: { securityPin: '0042' }
+    });
+    assert.equal(okRes.status, 200);
+    assert.equal(await DeletedUser.countDocuments({ originalUserId: String(trader._id) }), 1);
+    assert.equal(await User.countDocuments({ _id: trader._id }), 0);
+    assert.equal(await MT5AuditLog.countDocuments({ userId: trader._id }), 0);
+    assert.equal(await MT5Deal.countDocuments({ userId: trader._id }), 0);
+    assert.equal(await MT5Position.countDocuments({ userId: trader._id }), 0);
+    assert.equal(await OtpToken.countDocuments({ userId: trader._id }), 0);
+    assert.equal(await Conversation.countDocuments({ userId: trader._id }), 0);
+  });
+
+  it('prevents duplicate archives under concurrent deletion requests and retries', async () => {
+    const admin = await User.create({
+      name: 'Admin Conc',
+      userId: '@sumansingh9458',
+      email: 'admin.conc@example.com',
+      password: 'Password@123',
+      role: 'admin'
+    });
+    const trader = await User.create({
+      name: 'Concurrent User',
+      userId: '@conc_fx',
+      email: 'conc@example.com',
+      password: 'Password@123',
+      securityPin: '0099'
+    });
+    await Trade.create({
+      userId: trader._id,
+      tradeName: 'xauusd301220261100',
+      date: '2026-12-30',
+      time: '11:00',
+      instrument: 'XAUUSD',
+      direction: 'Sell',
+      result: 'LOSS',
+      rr: 1.5,
+      rResult: -1,
+      pips: -15,
+      takeProfit: -100,
+      takeProfitUSD: -100
+    });
+
+    const selfToken = signToken(trader);
+    const adminToken = signToken(admin);
+
+    // Concurrent self + self + admin deletion requests simultaneously
+    const [r1, r2, r3] = await Promise.all([
+      jsonRequest(baseUrl, 'DELETE', '/api/auth/account', {
+        token: selfToken,
+        ip: '198.51.100.40',
+        body: { securityPin: '0099' }
+      }),
+      jsonRequest(baseUrl, 'DELETE', '/api/auth/account', {
+        token: selfToken,
+        ip: '198.51.100.41',
+        body: { securityPin: '0099' }
+      }),
+      jsonRequest(baseUrl, 'DELETE', `/api/admin/users/${trader._id}`, {
+        token: adminToken,
+        ip: '198.51.100.42'
+      })
+    ]);
+
+    const successes = [r1, r2, r3].filter((r) => r.status === 200);
+    const nonSuccesses = [r1, r2, r3].filter((r) => r.status !== 200);
+    assert.equal(successes.length, 1, 'Exactly one concurrent deletion must succeed');
+    assert.equal(nonSuccesses.length, 2, 'Competing deletion calls must be rejected');
+    assert.equal(await DeletedUser.countDocuments({ originalUserId: String(trader._id) }), 1);
+    assert.equal(await User.countDocuments({ _id: trader._id }), 0);
+    assert.equal(await Trade.countDocuments({ userId: trader._id }), 0);
+
+    // Delayed retry must fail cleanly without creating any duplicate archive
+    const retryAdmin = await jsonRequest(baseUrl, 'DELETE', `/api/admin/users/${trader._id}`, {
+      token: adminToken,
+      ip: '198.51.100.43'
+    });
+    assert.equal(retryAdmin.status, 404);
+    assert.equal(await DeletedUser.countDocuments({ originalUserId: String(trader._id) }), 1);
+
+    // Direct service invocation retry must reject without duplicating
+    await assert.rejects(
+      () => archiveAndDeleteUserAccount({
+        targetUser: trader,
+        deletionType: 'admin',
+        deletedByUser: admin
+      }),
+      (err) => err && (err.code === 'USER_NOT_FOUND' || err.code === 'ACCOUNT_ALREADY_DELETED')
+    );
+    assert.equal(await DeletedUser.countDocuments({ originalUserId: String(trader._id) }), 1);
+  });
+
+  it('fails safely without deleting anything when MongoDB transactions are unavailable (standalone fallback forbidden)', async () => {
+    await mongoose.disconnect();
+    const standalone = await MongoMemoryServer.create();
+    try {
+      await mongoose.connect(standalone.getUri());
+      await Promise.all([User.init(), DeletedUser.init(), Trade.init()]);
+
+      const trader = await User.create({
+        name: 'Standalone User',
+        userId: '@standalone_fx',
+        email: 'standalone@example.com',
+        password: 'Password@123',
+        securityPin: '0042'
+      });
+      await Trade.create({
+        userId: trader._id,
+        tradeName: 'gbpusd301220261200',
+        date: '2026-12-30',
+        time: '12:00',
+        instrument: 'GBPUSD',
+        direction: 'Buy',
+        result: 'WIN',
+        rr: 2,
+        rResult: 2,
+        pips: 20,
+        takeProfit: 150,
+        takeProfitUSD: 150
+      });
+
+      const res = await jsonRequest(baseUrl, 'DELETE', '/api/auth/account', {
+        token: signToken(trader),
+        ip: '198.51.100.50',
+        body: { securityPin: '0042' }
+      });
+
+      assert.equal(res.status, 503);
+      assert.equal(res.data.code, 'TRANSACTIONS_UNAVAILABLE');
+      assert.equal(await DeletedUser.countDocuments({ originalUserId: String(trader._id) }), 0);
+      assert.equal(await User.countDocuments({ _id: trader._id }), 1);
+      assert.equal(await Trade.countDocuments({ userId: trader._id }), 1);
+    } finally {
+      await mongoose.disconnect();
+      await standalone.stop();
+      await mongoose.connect(mongoServer.getUri());
+    }
   });
 });

@@ -29,7 +29,14 @@ const generateOtp = () => {
  * @param {string} options.userName - User display name
  * @param {string} [options.preferredChannel] - 'sms' | 'email' | 'auto'
  */
-const sendOtp = async ({ destination, otp, userName = 'Trader', preferredChannel = 'auto' }) => {
+const sendOtp = async ({
+  destination,
+  otp,
+  userName = 'Trader',
+  preferredChannel = 'auto',
+  purposeLabel = 'Password Reset',
+  suppressConsolePreview = false
+}) => {
   const isEmail = destination.includes('@');
   const channel = preferredChannel !== 'auto' ? preferredChannel : isEmail ? 'email' : 'sms';
 
@@ -89,13 +96,13 @@ const sendOtp = async ({ destination, otp, userName = 'Trader', preferredChannel
       const mailOptions = {
         from: process.env.EMAIL_FROM || '"TradeJourn Security" <no-reply@tradejourn.com>',
         to: destination,
-        subject: `Your TradeJourn Password Reset Code: ${otp}`,
-        text: `Hello ${userName},\n\nYour 6-digit password reset verification code is: ${otp}\n\nThis code will expire in 10 minutes.\n\nIf you did not request this code, you can safely ignore this email.\n\n- TradeJourn Security Team`,
+        subject: `Your TradeJourn ${purposeLabel} Code: ${otp}`,
+        text: `Hello ${userName},\n\nYour 6-digit ${purposeLabel.toLowerCase()} verification code is: ${otp}\n\nThis code will expire in 10 minutes.\n\nIf you did not request this code, you can safely ignore this email.\n\n- TradeJourn Security Team`,
         html: `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 540px; margin: 0 auto; padding: 32px 24px; background-color: #0b0f19; color: #f8fafc; border-radius: 16px; border: 1px solid #1e293b;">
             <div style="text-align: center; margin-bottom: 24px;">
               <div style="display: inline-block; padding: 8px 16px; background: linear-gradient(135deg, #7c3aed, #00f59b); border-radius: 10px; color: #04080e; font-weight: 900; font-size: 18px;">TJ</div>
-              <h1 style="color: #ffffff; font-size: 22px; margin: 16px 0 6px; letter-spacing: -0.02em;">Password Reset Verification</h1>
+              <h1 style="color: #ffffff; font-size: 22px; margin: 16px 0 6px; letter-spacing: -0.02em;">${purposeLabel} Verification</h1>
               <p style="color: #94a3b8; font-size: 14px; margin: 0;">TradeJourn Own Journal Book • Account Security</p>
             </div>
             <div style="background-color: #111827; border-radius: 12px; padding: 24px; text-align: center; border: 1px solid #374151; margin-bottom: 24px;">
@@ -106,7 +113,7 @@ const sendOtp = async ({ destination, otp, userName = 'Trader', preferredChannel
               <p style="color: #94a3b8; font-size: 12px; margin: 16px 0 0;">Expires in <strong>10 minutes</strong>. Do not share this code.</p>
             </div>
             <p style="color: #64748b; font-size: 12px; text-align: center; margin: 0;">
-              If you didn't request a password reset, you can safely ignore this email.
+              If you didn't request this verification code, you can safely ignore this email.
             </p>
           </div>
         `
@@ -139,8 +146,8 @@ const sendOtp = async ({ destination, otp, userName = 'Trader', preferredChannel
     );
   }
 
-  // SEC-09: Never print unmasked OTP codes in production logs
-  if (process.env.NODE_ENV !== 'production') {
+  // SEC-09: Never print unmasked OTP codes in production logs or when preview logging is suppressed
+  if (process.env.NODE_ENV !== 'production' && !suppressConsolePreview) {
     console.log('\n======================================================');
     console.log('🔐 [TRADEJOURN OTP SYSTEM - DEV / LOCAL PREVIEW]');
     console.log(`Recipient: ${maskDestination(destination)}`);
@@ -153,7 +160,7 @@ const sendOtp = async ({ destination, otp, userName = 'Trader', preferredChannel
     delivered: true,
     channel: hasTwilio ? 'sms' : hasSmtp ? 'email' : 'dev',
     maskedDestination: maskDestination(destination),
-    devOtp: process.env.NODE_ENV !== 'production' ? otp : undefined
+    devOtp: (!suppressConsolePreview && process.env.NODE_ENV !== 'production') ? otp : undefined
   };
 };
 

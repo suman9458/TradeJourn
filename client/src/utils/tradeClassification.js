@@ -8,6 +8,22 @@ const VALID_TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export const COMPLETED_RESULTS = new Set(['WIN', 'LOSS', 'BE']);
 export const NON_COMPLETED_RESULTS = new Set(['PENDING', 'DRAFT', 'UNKNOWN']);
+export const SETUP_RATINGS = ['A', 'B', 'C', 'D'];
+
+/**
+ * Normalizes any setup rating (including legacy A+, B+, No Setup) strictly into A, B, C, or D.
+ */
+export const normalizeSetupRating = (val, fallback = '') => {
+  if (val === undefined || val === null || String(val).trim() === '') {
+    return fallback;
+  }
+  const upper = String(val).trim().toUpperCase();
+  if (upper === 'A+' || upper === 'A') return 'A';
+  if (upper === 'B+' || upper === 'B') return 'B';
+  if (upper === 'C') return 'C';
+  if (upper === 'D' || upper === 'NO SETUP' || upper === 'NO_SETUP' || upper === 'UNASSIGNED') return 'D';
+  return SETUP_RATINGS.includes(upper) ? upper : (fallback || upper);
+};
 
 export const isValidCalendarDate = (dateStr) => {
   if (typeof dateStr !== 'string') return false;
@@ -374,13 +390,10 @@ export const LEDGER_FILTER_GROUPS = [
     key: 'setupRating',
     label: 'Setup',
     options: [
-      { value: 'A+', label: 'A+' },
       { value: 'A', label: 'A' },
-      { value: 'B+', label: 'B+' },
       { value: 'B', label: 'B' },
       { value: 'C', label: 'C' },
-      { value: 'D', label: 'D' },
-      { value: 'No Setup', label: 'No Setup' }
+      { value: 'D', label: 'D' }
     ]
   },
   {
@@ -441,8 +454,9 @@ export const matchesStructuredTradeFilters = (trade, filters = INITIAL_LEDGER_FI
   }
 
   if (f.setupRating) {
-    const grade = trade.setupRating || trade.tradeGrade || '';
-    if (grade !== f.setupRating) return false;
+    const grade = normalizeSetupRating(trade.setupRating, '');
+    const targetGrade = normalizeSetupRating(f.setupRating, '');
+    if (!grade || grade !== targetGrade) return false;
   }
 
   if (f.emotion) {
@@ -487,7 +501,7 @@ export const computeStructuredFilterCounts = (trades = [], refTodayStr = getLoca
     if (normRes === 'WIN' || normRes === 'LOSS' || normRes === 'BE') counts.result[normRes] += 1;
     else counts.result.PENDING += 1;
 
-    const setup = t.setupRating || t.tradeGrade;
+    const setup = normalizeSetupRating(t.setupRating, '');
     if (setup) counts.setupRating[setup] = (counts.setupRating[setup] || 0) + 1;
 
     if (t.emotion) counts.emotion[t.emotion] = (counts.emotion[t.emotion] || 0) + 1;

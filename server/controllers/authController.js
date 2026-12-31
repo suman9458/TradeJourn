@@ -80,6 +80,328 @@ const recordLoginSession = async (userId, req) => {
   return sessionId;
 };
 
+const SENSITIVE_AUTH_TTL_MS = 5 * 60 * 1000;
+
+const clearSensitiveAuth = (user) => {
+  if (!user) return;
+  user.sensitiveAuthExpiresAt = null;
+  user.sensitiveAuthMethod = '';
+  user.sensitiveAuthSessionId = '';
+  user.sensitiveAuthTokenVersion = null;
+};
+
+const grantSensitiveAuth = (user, req, method) => {
+  if (!user) return;
+  user.sensitiveAuthExpiresAt = new Date(Date.now() + SENSITIVE_AUTH_TTL_MS);
+  user.sensitiveAuthMethod = method;
+  user.sensitiveAuthSessionId = req?.tokenSessionId ? String(req.tokenSessionId) : '';
+  user.sensitiveAuthTokenVersion = Number(user.tokenVersion || 0);
+};
+
+const hasActiveSensitiveAuthWindow = (user, req) => {
+  if (!user || !user.sensitiveAuthExpiresAt || user.sensitiveAuthExpiresAt <= new Date()) {
+    return false;
+  }
+  const currentSid = req?.tokenSessionId ? String(req.tokenSessionId) : '';
+  const storedSid = user.sensitiveAuthSessionId ? String(user.sensitiveAuthSessionId) : '';
+  const currentVer = Number(user.tokenVersion || 0);
+  const storedVer = Number(user.sensitiveAuthTokenVersion);
+  return Boolean(
+    user.sensitiveAuthMethod
+    && currentSid === storedSid
+    && storedVer === currentVer
+  );
+};
+
+const verifyReauthCredential = async (user, req, { currentPassword, otp, idToken } = {}) => {
+  const cleanCurrentPw = typeof currentPassword === 'string' && currentPassword.length > 0 ? currentPassword : '';
+  const cleanOtp = typeof otp === 'string' ? otp.trim() : '';
+  const cleanIdToken = typeof idToken === 'string' ? idToken.trim() : '';
+
+  if (cleanCurrentPw) {
+    if (user.hasLocalPassword === false) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'NO_LOCAL_PASSWORD',
+        message: 'This account uses Google Sign-In and does not have a local password yet. Please verify using a verification code or Google Sign-In.'
+      };
+    }
+    const pwMatch = await user.comparePassword(cleanCurrentPw);
+    if (!pwMatch) {
+      logEvent('warn', 'reauth_password_failed', { userId: String(user._id) });
+      return {
+        ok: false,
+        status: 401,
+        code: 'INVALID_CURRENT_PASSWORD',
+        message: 'Current password is incorrect.'
+      };
+    }
+    grantSensitiveAuth(user, req, 'password');
+    return { ok: true, method: 'password', verifiedPasswordInline: true };
+  }
+
+  if (cleanOtp) {
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_OTP_FORMAT',
+        message: 'Verification code must be a 6-digit number.'
+      };
+    }
+    const otpRecord = await OtpToken.findOne({
+      userId: user._id,
+      purpose: 'reauth',
+      expiresAt: { $gt: new Date() }
+    });
+    if (!otpRecord) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'OTP_EXPIRED_OR_MISSING',
+        message: 'Verification code has expired or was not requested. Please request a new code.'
+      };
+    }
+    if (otpRecord.attempts >= 5) {
+      await OtpToken.deleteOne({ _id: otpRecord._id });
+      logEvent('warn', 'reauth_otp_attempts_exceeded', { userId: String(user._id) });
+      return {
+        ok: false,
+        status: 429,
+        code: 'OTP_ATTEMPTS_EXCEEDED',
+        message: 'Too many incorrect verification attempts. Please request a new code.'
+      };
+    }
+    const otpMatch = await bcrypt.compare(cleanOtp, otpRecord.otpHash);
+    if (!otpMatch) {
+      otpRecord.attempts += 1;
+      await otpRecord.save();
+      const remaining = Math.max(0, 5 - otpRecord.attempts);
+      logEvent('warn', 'reauth_otp_failed', { userId: String(user._id), remainingAttempts: remaining });
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_OTP',
+        message: `Incorrect verification code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`
+      };
+    }
+    await OtpToken.deleteOne({ _id: otpRecord._id });
+    grantSensitiveAuth(user, req, 'otp');
+    return { ok: true, method: 'otp' };
+  }
+
+  if (cleanIdToken) {
+    let verifiedProfile;
+    try {
+      verifiedProfile = await verifyOAuthIdToken({ provider: 'google', idToken: cleanIdToken });
+    } catch (err) {
+      logEvent('warn', 'reauth_oauth_failed', { userId: String(user._id) });
+      return {
+        ok: false,
+        status: 401,
+        code: 'INVALID_OAUTH_TOKEN',
+        message: `Google re-authentication failed: ${err.message}`
+      };
+    }
+    const userEmail = String(user.email || '').trim().toLowerCase();
+    if (!userEmail || verifiedProfile.email !== userEmail) {
+      return {
+        ok: false,
+        status: 401,
+        code: 'OAUTH_IDENTITY_MISMATCH',
+        message: 'Verified Google account does not match your account email.'
+      };
+    }
+    grantSensitiveAuth(user, req, 'google');
+    return { ok: true, method: 'google' };
+  }
+
+  if (hasActiveSensitiveAuthWindow(user, req)) {
+    return { ok: true, method: user.sensitiveAuthMethod, usedExistingWindow: true };
+  }
+
+  return {
+    ok: false,
+    status: 401,
+    code: 'REAUTH_REQUIRED',
+    message: user.hasLocalPassword === false
+      ? 'Server-side re-authentication required. Please verify with an Email/SMS verification code or Google Sign-In.'
+      : 'Server-side re-authentication required. Please verify your current password before continuing.'
+  };
+};
+
+const verifyAndApplyPinChange = async (user, req, { currentPin, newPin, currentPassword, otp, idToken } = {}) => {
+  const isDemo = Boolean(user.isDemo || user.role === 'demo' || user.email === 'protrader@tradejourn.com');
+  if (isDemo) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'DEMO_READ_ONLY',
+      message: 'The public demonstration account cannot modify its Security PIN.'
+    };
+  }
+
+  const cleanNewPin = newPin !== undefined && newPin !== null ? String(newPin).trim() : '';
+  if (!/^\d{4}$/.test(cleanNewPin)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_PIN_FORMAT',
+      message: 'Security PIN must be exactly 4 digits (e.g. 1234).'
+    };
+  }
+
+  // Enforce server-side re-authentication FIRST (so an idle stolen token cannot even brute-force currentPin)
+  const reauthRes = await verifyReauthCredential(user, req, { currentPassword, otp, idToken });
+  if (!reauthRes.ok) {
+    return reauthRes;
+  }
+
+  if (user.pinLockedUntil && user.pinLockedUntil > new Date()) {
+    const waitMinutes = Math.ceil((user.pinLockedUntil - new Date()) / 60000);
+    return {
+      ok: false,
+      status: 429,
+      code: 'PIN_LOCKED',
+      message: `Too many incorrect PIN attempts. PIN changes are locked for ${waitMinutes} more minute${waitMinutes === 1 ? '' : 's'}.`
+    };
+  }
+
+  const hasExistingPin = Boolean(user.securityPin);
+  if (hasExistingPin) {
+    const cleanCurrentPin = currentPin !== undefined && currentPin !== null ? String(currentPin).trim() : '';
+    if (!cleanCurrentPin) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'CURRENT_PIN_REQUIRED',
+        message: 'Your current 4-digit Security PIN is required before setting a new PIN.'
+      };
+    }
+    if (!/^\d{4}$/.test(cleanCurrentPin)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_CURRENT_PIN_FORMAT',
+        message: 'Current Security PIN must be exactly 4 digits.'
+      };
+    }
+
+    const isPinValid = await user.comparePin(cleanCurrentPin);
+    if (!isPinValid) {
+      user.pinAttempts = (user.pinAttempts || 0) + 1;
+      if (user.pinAttempts >= 5) {
+        user.pinLockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+        user.pinAttempts = 0;
+        await user.save();
+        logEvent('warn', 'pin_change_locked', { userId: String(user._id) });
+        return {
+          ok: false,
+          status: 429,
+          code: 'PIN_LOCKED',
+          message: 'Too many incorrect PIN attempts. Your Security PIN verification is locked for 15 minutes.'
+        };
+      }
+      await user.save();
+      const remaining = 5 - user.pinAttempts;
+      logEvent('warn', 'pin_change_failed', { userId: String(user._id), remainingAttempts: remaining });
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_CURRENT_PIN',
+        message: `Incorrect current 4-digit Security PIN. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`
+      };
+    }
+  }
+
+  user.securityPin = cleanNewPin;
+  user.pinAttempts = 0;
+  user.pinLockedUntil = null;
+  clearSensitiveAuth(user);
+  await OtpToken.deleteMany({ userId: user._id, purpose: 'reauth' }).catch(() => {});
+
+  logEvent('info', 'security_pin_updated', {
+    userId: String(user._id),
+    firstTimeSetup: !hasExistingPin,
+    method: reauthRes.method
+  });
+  return { ok: true, firstTimeSetup: !hasExistingPin };
+};
+
+const verifyAndApplyPasswordChange = async (user, req, { currentPassword, newPassword, otp, idToken } = {}) => {
+  const isDemo = Boolean(user.isDemo || user.role === 'demo' || user.email === 'protrader@tradejourn.com');
+  if (isDemo) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'DEMO_READ_ONLY',
+      message: 'The public demonstration account cannot change its password.'
+    };
+  }
+
+  const cleanNewPassword = typeof newPassword === 'string' ? newPassword.trim() : '';
+  if (cleanNewPassword.length < 8) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'WEAK_PASSWORD',
+      message: 'New password must be at least 8 characters long.'
+    };
+  }
+  if (cleanNewPassword.length > 128) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'PASSWORD_TOO_LONG',
+      message: 'Password cannot exceed 128 characters.'
+    };
+  }
+
+  const reauthRes = await verifyReauthCredential(user, req, { currentPassword, otp, idToken });
+  if (!reauthRes.ok) {
+    return reauthRes;
+  }
+
+  if (user.hasLocalPassword !== false) {
+    const cleanCurrentPw = typeof currentPassword === 'string' ? currentPassword : '';
+    if (!cleanCurrentPw) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'CURRENT_PASSWORD_REQUIRED',
+        message: 'Your current password is required to change your password.'
+      };
+    }
+    if (!reauthRes.verifiedPasswordInline) {
+      const pwMatch = await user.comparePassword(cleanCurrentPw);
+      if (!pwMatch) {
+        logEvent('warn', 'password_change_failed', { userId: String(user._id) });
+        return {
+          ok: false,
+          status: 401,
+          code: 'INVALID_CURRENT_PASSWORD',
+          message: 'Current password is incorrect.'
+        };
+      }
+    }
+  }
+
+  user.password = cleanNewPassword; // Hashed by existing User pre-save bcrypt hook
+  user.hasLocalPassword = true;
+  user.tokenVersion = (user.tokenVersion || 0) + 1; // Invalidate all existing sessions
+  user.activeSessions = [];
+  user.revokedSessionIds = [];
+  clearSensitiveAuth(user);
+  await OtpToken.deleteMany({ userId: user._id }).catch(() => {});
+
+  logEvent('info', 'password_changed', {
+    userId: String(user._id),
+    method: reauthRes.method
+  });
+  return { ok: true };
+};
+
 const generateToken = (id, tokenVersion = 0, sessionId = null) => {
   const payload = sessionId ? { id, tokenVersion, sid: sessionId } : { id, tokenVersion };
   const secret = process.env.JWT_SECRET;
@@ -184,7 +506,9 @@ const registerUser = async (req, res, next) => {
         role: user.role,
         avatar: user.avatar || '',
         settings: await sanitizeSettingsWithGlobalAi(user.settings, user.role),
-        hasSecurityPin: Boolean(cleanPin)
+        hasSecurityPin: Boolean(cleanPin),
+        hasLocalPassword: user.hasLocalPassword !== false,
+        authProvider: user.authProvider || 'local'
       }
     });
   } catch (error) {
@@ -239,7 +563,9 @@ const loginUser = async (req, res, next) => {
         isDemo: Boolean(isDemo),
         avatar: user.avatar || '',
         settings: await sanitizeSettingsWithGlobalAi(user.settings, isDemo ? 'demo' : user.role),
-        hasSecurityPin: Boolean(user.securityPin)
+        hasSecurityPin: Boolean(user.securityPin),
+        hasLocalPassword: user.hasLocalPassword !== false,
+        authProvider: user.authProvider || 'local'
       }
     });
   } catch (error) {
@@ -263,8 +589,14 @@ const getMe = async (req, res, next) => {
       userObj.role = 'demo';
     }
     userObj.hasSecurityPin = Boolean(user.securityPin);
+    userObj.hasLocalPassword = user.hasLocalPassword !== false;
+    userObj.authProvider = user.authProvider || 'local';
     delete userObj.securityPin;
     delete userObj.password;
+    delete userObj.sensitiveAuthExpiresAt;
+    delete userObj.sensitiveAuthMethod;
+    delete userObj.sensitiveAuthSessionId;
+    delete userObj.sensitiveAuthTokenVersion;
     userObj.settings = await sanitizeSettingsWithGlobalAi(user.settings, userObj.role);
     res.json({
       success: true,
@@ -275,13 +607,33 @@ const getMe = async (req, res, next) => {
   }
 };
 
-// @desc    Update user profile & settings
+// @desc    Update user profile & settings (credential changes require re-auth + current credential verification)
 // @route   PUT /api/auth/settings
 // @access  Private
 const updateSettings = async (req, res, next) => {
   try {
-    const { settings, name, dob, email, phoneNumber, userId, tradingExperience, avatar, password, securityPin } = req.body;
-    const user = await User.findById(req.user.id).select('+securityPin');
+    const {
+      settings,
+      name,
+      dob,
+      email,
+      phoneNumber,
+      userId,
+      tradingExperience,
+      avatar,
+      password,
+      newPassword,
+      currentPassword,
+      securityPin,
+      newPin,
+      currentPin,
+      otp,
+      idToken
+    } = req.body || {};
+
+    const user = await User.findById(req.user.id).select(
+      '+password +securityPin +sensitiveAuthExpiresAt +sensitiveAuthMethod +sensitiveAuthSessionId +sensitiveAuthTokenVersion'
+    );
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
@@ -363,12 +715,22 @@ const updateSettings = async (req, res, next) => {
       user.phoneNumber = typeof phoneNumber === 'string' ? phoneNumber.trim() : '';
     }
 
-    if (securityPin !== undefined && securityPin !== null && securityPin !== '') {
-      const cleanPin = securityPin.toString().trim();
-      if (!/^\d{4}$/.test(cleanPin)) {
-        return res.status(400).json({ success: false, message: 'Security PIN must be exactly 4 digits (e.g. 1234)' });
+    const nextPinInput = newPin !== undefined ? newPin : securityPin;
+    if (nextPinInput !== undefined && nextPinInput !== null && String(nextPinInput).trim() !== '') {
+      const pinChangeResult = await verifyAndApplyPinChange(user, req, {
+        currentPin,
+        newPin: nextPinInput,
+        currentPassword,
+        otp,
+        idToken
+      });
+      if (!pinChangeResult.ok) {
+        return res.status(pinChangeResult.status).json({
+          success: false,
+          code: pinChangeResult.code,
+          message: pinChangeResult.message
+        });
       }
-      user.securityPin = cleanPin;
     }
 
     if (userId && userId.trim()) {
@@ -382,13 +744,21 @@ const updateSettings = async (req, res, next) => {
       user.userId = withAt;
     }
 
-    const isDemo = user.isDemo || user.role === 'demo' || user.email === 'protrader@tradejourn.com';
-    if (!isDemo && password && password.trim()) {
-      if (password.trim().length < 8) {
-        return res.status(400).json({ success: false, message: 'New password must be at least 8 characters long' });
+    const nextPwInput = newPassword !== undefined ? newPassword : password;
+    if (nextPwInput !== undefined && nextPwInput !== null && String(nextPwInput).trim() !== '') {
+      const pwChangeResult = await verifyAndApplyPasswordChange(user, req, {
+        currentPassword,
+        newPassword: nextPwInput,
+        otp,
+        idToken
+      });
+      if (!pwChangeResult.ok) {
+        return res.status(pwChangeResult.status).json({
+          success: false,
+          code: pwChangeResult.code,
+          message: pwChangeResult.message
+        });
       }
-      user.password = password.trim(); // Will be hashed by pre-save hook with 12 rounds
-      user.tokenVersion = (user.tokenVersion || 0) + 1; // Invalidate all previous sessions
     }
 
     await user.save();
@@ -417,12 +787,225 @@ const updateSettings = async (req, res, next) => {
 
     const rawUserObj = user.toObject();
     rawUserObj.hasSecurityPin = Boolean(user.hasSecurityPin || user.securityPin);
+    rawUserObj.hasLocalPassword = user.hasLocalPassword !== false;
+    rawUserObj.authProvider = user.authProvider || 'local';
     const userObj = stripSensitiveUserFields(rawUserObj);
     userObj.settings = await sanitizeSettingsWithGlobalAi(user.settings, user.role, globalAi);
 
     res.json({
       success: true,
+      sessionInvalidated: Boolean(nextPwInput && String(nextPwInput).trim()),
       user: userObj
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Send a 6-digit OTP to the authenticated user's verified contact for sensitive-action re-authentication
+// @route   POST /api/auth/reauthenticate/send-otp
+// @access  Private
+const sendReauthOtp = async (req, res, next) => {
+  try {
+    const user = await User.findById(req.user.id);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    let destination = '';
+    let preferredChannel = 'email';
+    if (user.email && !String(user.email).endsWith('@tradejourn.local')) {
+      destination = user.email;
+      preferredChannel = 'email';
+    } else if (user.phoneNumber) {
+      destination = user.phoneNumber;
+      preferredChannel = 'sms';
+    } else if (user.email) {
+      destination = user.email;
+      preferredChannel = 'email';
+    } else {
+      return res.status(400).json({
+        success: false,
+        code: 'NO_VERIFIED_CONTACT',
+        message: 'No verified email or phone number is available on your account.'
+      });
+    }
+
+    const rateCheck = checkIdentifierOtpLimit(`reauth:${String(user._id)}:${destination.toLowerCase()}`);
+    if (!rateCheck.allowed) {
+      return res.status(429).json({
+        success: false,
+        code: 'OTP_RATE_LIMITED',
+        message: rateCheck.message
+      });
+    }
+
+    const otp = generateOtp();
+    const salt = await bcrypt.genSalt(12);
+    const otpHash = await bcrypt.hash(otp, salt);
+
+    await OtpToken.deleteMany({ userId: user._id, purpose: 'reauth' });
+
+    await OtpToken.create({
+      userId: user._id,
+      identifier: String(user.userId || destination).toLowerCase(),
+      channel: preferredChannel,
+      destination,
+      otpHash,
+      purpose: 'reauth',
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000)
+    });
+
+    const result = await sendOtp({
+      destination,
+      otp,
+      userName: user.name || user.userId,
+      preferredChannel,
+      purposeLabel: 'Security Verification',
+      suppressConsolePreview: true
+    });
+
+    // Strictly never log or expose OTP codes or tokens in response
+    res.json({
+      success: true,
+      message: `Verification code sent to ${result.maskedDestination}`,
+      destination: result.maskedDestination,
+      channel: result.channel
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Verify identity on the server before sensitive credential changes (PIN/Password)
+// @route   POST /api/auth/reauthenticate
+// @access  Private
+const reauthenticateUser = async (req, res, next) => {
+  try {
+    const { currentPassword, otp, idToken } = req.body || {};
+    const user = await User.findById(req.user.id).select(
+      '+password +securityPin +sensitiveAuthExpiresAt +sensitiveAuthMethod +sensitiveAuthSessionId +sensitiveAuthTokenVersion'
+    );
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    if (!currentPassword && !otp && !idToken) {
+      return res.status(400).json({
+        success: false,
+        code: 'REAUTH_CREDENTIAL_REQUIRED',
+        message: 'Please provide currentPassword, a 6-digit verification code, or a Google sign-in token.'
+      });
+    }
+
+    const reauthRes = await verifyReauthCredential(user, req, { currentPassword, otp, idToken });
+    if (!reauthRes.ok) {
+      return res.status(reauthRes.status).json({
+        success: false,
+        code: reauthRes.code,
+        message: reauthRes.message
+      });
+    }
+
+    await user.save();
+
+    res.json({
+      success: true,
+      reauthenticated: true,
+      method: reauthRes.method,
+      expiresAt: user.sensitiveAuthExpiresAt
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Set or change 4-digit Security PIN with server re-authentication and current PIN verification
+// @route   PUT /api/auth/security-pin
+// @access  Private
+const changeSecurityPin = async (req, res, next) => {
+  try {
+    const { currentPin, newPin, securityPin, currentPassword, otp, idToken } = req.body || {};
+    const user = await User.findById(req.user.id).select(
+      '+password +securityPin +sensitiveAuthExpiresAt +sensitiveAuthMethod +sensitiveAuthSessionId +sensitiveAuthTokenVersion'
+    );
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const targetPin = newPin !== undefined ? newPin : securityPin;
+    const pinResult = await verifyAndApplyPinChange(user, req, {
+      currentPin,
+      newPin: targetPin,
+      currentPassword,
+      otp,
+      idToken
+    });
+    if (!pinResult.ok) {
+      return res.status(pinResult.status).json({
+        success: false,
+        code: pinResult.code,
+        message: pinResult.message
+      });
+    }
+
+    await user.save();
+
+    const globalAi = user.role === 'admin'
+      ? null
+      : await resolveGlobalAiSettings({ forceRefresh: true });
+    const rawUserObj = user.toObject();
+    rawUserObj.hasSecurityPin = Boolean(user.hasSecurityPin || user.securityPin);
+    rawUserObj.hasLocalPassword = user.hasLocalPassword !== false;
+    rawUserObj.authProvider = user.authProvider || 'local';
+    const userObj = stripSensitiveUserFields(rawUserObj);
+    userObj.settings = await sanitizeSettingsWithGlobalAi(user.settings, user.role, globalAi);
+
+    res.json({
+      success: true,
+      message: pinResult.firstTimeSetup
+        ? '4-digit Security PIN configured successfully.'
+        : '4-digit Security PIN updated successfully.',
+      user: userObj
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Change or set account password with server re-authentication, current password verification & session invalidation
+// @route   PUT /api/auth/password
+// @access  Private
+const changePassword = async (req, res, next) => {
+  try {
+    const { currentPassword, newPassword, otp, idToken } = req.body || {};
+    const user = await User.findById(req.user.id).select(
+      '+password +securityPin +sensitiveAuthExpiresAt +sensitiveAuthMethod +sensitiveAuthSessionId +sensitiveAuthTokenVersion'
+    );
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const pwResult = await verifyAndApplyPasswordChange(user, req, {
+      currentPassword,
+      newPassword,
+      otp,
+      idToken
+    });
+    if (!pwResult.ok) {
+      return res.status(pwResult.status).json({
+        success: false,
+        code: pwResult.code,
+        message: pwResult.message
+      });
+    }
+
+    await user.save();
+
+    res.json({
+      success: true,
+      sessionInvalidated: true,
+      message: 'Password updated successfully. All existing sessions have been signed out; please sign in again.'
     });
   } catch (error) {
     next(error);
@@ -527,6 +1110,8 @@ const socialLogin = async (req, res, next) => {
         tradingExperience: 'Intermediate',
         email: verifiedEmail,
         password: secureRandomPassword,
+        authProvider: 'google',
+        hasLocalPassword: false,
         role: 'pro'
       });
       await Playbook.create({ userId: user._id });
@@ -550,7 +1135,9 @@ const socialLogin = async (req, res, next) => {
         role: user.role,
         avatar: user.avatar || '',
         settings: await sanitizeSettingsWithGlobalAi(user.settings, user.role),
-        hasSecurityPin: Boolean(user.securityPin)
+        hasSecurityPin: Boolean(user.securityPin),
+        hasLocalPassword: user.hasLocalPassword !== false,
+        authProvider: user.authProvider || 'local'
       }
     });
   } catch (error) {
@@ -675,6 +1262,7 @@ const forgotPasswordSendOtp = async (req, res, next) => {
       channel: preferredChannel,
       destination,
       otpHash,
+      purpose: 'forgot_password',
       expiresAt: new Date(Date.now() + 10 * 60 * 1000)
     });
 
@@ -716,6 +1304,7 @@ const forgotPasswordVerifyOtp = async (req, res, next) => {
 
     const otpRecord = await OtpToken.findOne({
       userId: user._id,
+      purpose: { $in: ['forgot_password', null] },
       expiresAt: { $gt: new Date() }
     });
 
@@ -779,6 +1368,7 @@ const forgotPasswordReset = async (req, res, next) => {
     const otpRecord = await OtpToken.findOne({
       resetToken,
       verified: true,
+      purpose: { $in: ['forgot_password', null] },
       expiresAt: { $gt: new Date() }
     });
 
@@ -842,11 +1432,15 @@ const forgotPasswordReset = async (req, res, next) => {
 
     // Set new password (pre-save hook will hash it with 12 rounds)
     user.password = newPassword;
+    user.hasLocalPassword = true;
     user.tokenVersion = (user.tokenVersion || 0) + 1; // Invalidate all prior sessions on password reset
+    user.activeSessions = [];
+    user.revokedSessionIds = [];
+    clearSensitiveAuth(user);
     await user.save();
 
     // Consume & destroy the OTP token
-    await OtpToken.deleteOne({ _id: otpRecord._id });
+    await OtpToken.deleteMany({ userId: user._id });
 
     res.json({
       success: true,
@@ -945,7 +1539,12 @@ const forgotPasswordResetWithPin = async (req, res, next) => {
     user.pinAttempts = 0;
     user.pinLockedUntil = null;
     user.password = newPassword;
+    user.hasLocalPassword = true;
     user.tokenVersion = (user.tokenVersion || 0) + 1;
+    user.activeSessions = [];
+    user.revokedSessionIds = [];
+    clearSensitiveAuth(user);
+    await OtpToken.deleteMany({ userId: user._id }).catch(() => {});
     await user.save();
 
     res.json({
@@ -1221,6 +1820,10 @@ module.exports = {
   loginUser,
   getMe,
   updateSettings,
+  reauthenticateUser,
+  sendReauthOtp,
+  changeSecurityPin,
+  changePassword,
   demoLogin,
   socialLogin,
   logoutUser,

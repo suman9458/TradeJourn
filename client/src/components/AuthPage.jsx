@@ -1,31 +1,61 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
-  User,
   AtSign,
   Calendar,
   Lock,
-  Unlock,
   Eye,
   EyeOff,
   ShieldCheck,
   ArrowRight,
+  ArrowLeft,
   CheckCircle2,
   AlertTriangle,
-  Play,
+  CirclePlay,
   Sun,
   Moon,
   Check,
-  HelpCircle,
   X,
-  Key,
+  KeyRound,
   Mail,
   Phone,
   RefreshCw,
-  ArrowLeft
+  ChevronDown
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { requestDeviceNotificationPermission } from '../utils/reminderHelper';
+import { AuthArtworkPanel } from './AuthArtworkPanel';
+import '../styles/auth.css';
+
+const REMEMBER_PREF_KEY = 'tradejourn_remember_me';
+const REMEMBER_ID_KEY = 'tradejourn_saved_identifier';
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_REGEX = /^[+]?[0-9\s\-()]{7,18}$/;
+const HANDLE_REGEX = /^[a-zA-Z0-9_]{3,24}$/;
+
+const EXPERIENCE_TIERS = [
+  { id: 'Beginner', title: 'Beginner (0-1y)' },
+  { id: 'Intermediate', title: 'Intermediate (1-3y)' },
+  { id: 'Expert', title: 'Expert (3y+)' }
+];
+
+const getPasswordStrength = (password) => {
+  if (!password) return { level: 0, label: '', tone: '' };
+  let score = 0;
+  if (password.length >= 8) score += 1;
+  if (password.length >= 12) score += 1;
+  if (/[A-Z]/.test(password) && /[a-z]/.test(password)) score += 1;
+  if (/[0-9]/.test(password)) score += 1;
+  if (/[^A-Za-z0-9]/.test(password)) score += 1;
+
+  if (password.length < 8) {
+    return { level: 1, label: 'Too short', tone: 'weak' };
+  }
+  if (score <= 2) return { level: 2, label: 'Fair', tone: 'fair' };
+  if (score === 3 || score === 4) return { level: 3, label: 'Good', tone: 'good' };
+  return { level: 4, label: 'Strong', tone: 'strong' };
+};
 
 export const AuthPage = ({
   onDemoAccess,
@@ -40,12 +70,6 @@ export const AuthPage = ({
     return propTheme || localStorage.getItem('tradejourn_theme') || 'dark';
   });
 
-  useEffect(() => {
-    if (propTheme) {
-      setLocalTheme(propTheme);
-    }
-  }, [propTheme]);
-
   const activeTheme = propTheme || localTheme;
 
   const handleToggleTheme = () => {
@@ -59,47 +83,75 @@ export const AuthPage = ({
     }
   };
 
-  // Mode: 'register' | 'login'
+  // Mode: 'login' | 'register' | 'forgot'
   const [mode, setMode] = useState(() => (initialMode === 'login' ? 'login' : 'register'));
+  const [prevInitialMode, setPrevInitialMode] = useState(initialMode);
 
-  useEffect(() => {
+  if (initialMode !== prevInitialMode) {
+    setPrevInitialMode(initialMode);
     if (initialMode === 'login' || initialMode === 'register') {
       setMode(initialMode);
     }
-  }, [initialMode]);
+  }
 
-  // Login State
-  const [loginId, setLoginId] = useState('');
+  // Signup step state: 1 (Your Profile) | 2 (Account Security)
+  const [signupStep, setSignupStep] = useState(1);
+
+  // Login State (never persist passwords)
+  const [rememberMe, setRememberMe] = useState(() => {
+    return localStorage.getItem(REMEMBER_PREF_KEY) !== 'false';
+  });
+  const [loginId, setLoginId] = useState(() => {
+    if (localStorage.getItem(REMEMBER_PREF_KEY) !== 'false') {
+      return localStorage.getItem(REMEMBER_ID_KEY) || '';
+    }
+    return '';
+  });
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
 
   // Register State
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
-  const [regUserId, setRegUserId] = useState('');
-  const [regDob, setRegDob] = useState('');
-  const [regExperience, setRegExperience] = useState('Intermediate');
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
-  const [regSecurityPin, setRegSecurityPin] = useState('');
+  const [regDob, setRegDob] = useState('');
+  const [regExperience, setRegExperience] = useState('Intermediate');
+  const [regUserId, setRegUserId] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
+  const [regSecurityPin, setRegSecurityPin] = useState('');
+  const [showRegPin, setShowRegPin] = useState(false);
   const [agreeTerms, setAgreeTerms] = useState(false);
 
-  // Modals & Feedback
-  const [error, setError] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [showTermsModal, setShowTermsModal] = useState(false);
-  const [showHelpModal, setShowHelpModal] = useState(false);
+  // Inline Validation State
+  const [step1Errors, setStep1Errors] = useState({});
+  const [step2Errors, setStep2Errors] = useState({});
+  const [loginErrors, setLoginErrors] = useState({});
 
-  // Forgot Password & Recovery State
-  const [showForgotModal, setShowForgotModal] = useState(false);
-  const [forgotRecoveryMethod, setForgotRecoveryMethod] = useState('pin'); // 'pin' or 'otp'
+  // Field Refs for focusing first invalid input
+  const firstNameRef = useRef(null);
+  const lastNameRef = useRef(null);
+  const emailRef = useRef(null);
+  const phoneRef = useRef(null);
+  const dobRef = useRef(null);
+  const userIdRef = useRef(null);
+  const regPasswordRef = useRef(null);
+  const regPinRef = useRef(null);
+
+  // Feedback & Modals
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
+  const [showTermsModal, setShowTermsModal] = useState(false);
+  const [authCooldown, setAuthCooldown] = useState(0);
+
+  // Forgot Password & Recovery State (Split-Screen Inline)
+  const [forgotRecoveryMethod, setForgotRecoveryMethod] = useState('pin'); // 'pin' | 'otp'
   const [forgotStep, setForgotStep] = useState(1); // 1: input/reset, 2: otp & new pass, 3: success
   const [forgotIdentifier, setForgotIdentifier] = useState('');
   const [forgotSecurityPin, setForgotSecurityPin] = useState('');
+  const [showForgotPin, setShowForgotPin] = useState(false);
   const [forgotOtp, setForgotOtp] = useState('');
   const [forgotNewPassword, setForgotNewPassword] = useState('');
   const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
@@ -110,13 +162,24 @@ export const AuthPage = ({
   const [maskedDestination, setMaskedDestination] = useState('');
   const [devOtpHint, setDevOtpHint] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
-  const [authCooldown, setAuthCooldown] = useState(0);
+
+  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const passwordStrength = useMemo(() => getPasswordStrength(regPassword), [regPassword]);
+  const cleanHandle = regUserId.trim().replace(/^@/, '');
+  const isHandleValid = cleanHandle.length > 0 && HANDLE_REGEX.test(cleanHandle);
+  const isPinValid = regSecurityPin === '' || /^\d{4}$/.test(regSecurityPin);
+  const isStep2Ready =
+    isHandleValid &&
+    regPassword.length >= 8 &&
+    regPassword.length <= 128 &&
+    isPinValid &&
+    agreeTerms;
 
   // Resend OTP countdown timer
   useEffect(() => {
     if (resendCooldown <= 0) return;
     const timer = setInterval(() => {
-      setResendCooldown(prev => Math.max(0, prev - 1));
+      setResendCooldown((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => clearInterval(timer);
   }, [resendCooldown]);
@@ -125,25 +188,269 @@ export const AuthPage = ({
   useEffect(() => {
     if (authCooldown <= 0) return;
     const timer = setInterval(() => {
-      setAuthCooldown(prev => Math.max(0, prev - 1));
+      setAuthCooldown((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => clearInterval(timer);
   }, [authCooldown]);
 
+  // Escape key support for Terms Modal
+  useEffect(() => {
+    if (!showTermsModal) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setShowTermsModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showTermsModal]);
+
+  const handleHomeClick = (e) => {
+    if (!onNavigate) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    onNavigate('/');
+  };
+
+  const switchAuthMode = (targetMode) => {
+    setError('');
+    setLoginErrors({});
+    setStep1Errors({});
+    setStep2Errors({});
+    clearAuthNotice?.();
+    if (targetMode === 'register') {
+      setMode('register');
+      if (onNavigate && window.location.pathname !== '/signup') {
+        onNavigate('/signup');
+      }
+    } else if (targetMode === 'login') {
+      setMode('login');
+      if (onNavigate && window.location.pathname !== '/login') {
+        onNavigate('/login');
+      }
+    }
+  };
+
   const openForgotPassword = () => {
-    setForgotIdentifier(loginId || '');
+    setError('');
+    clearAuthNotice?.();
+    setForgotIdentifier(loginId.trim() || '');
     setForgotRecoveryMethod('pin');
     setForgotSecurityPin('');
+    setShowForgotPin(false);
     setForgotStep(1);
     setForgotOtp('');
     setForgotNewPassword('');
     setForgotConfirmPassword('');
+    setShowForgotNewPassword(false);
     setForgotError('');
     setForgotSuccess('');
     setDevOtpHint('');
-    setShowForgotModal(true);
+    setMode('forgot');
   };
 
+  // Auto-generate suggested handle when user blurs first/last name
+  const handleNameBlur = () => {
+    if (!regUserId && (firstName.trim() || lastName.trim())) {
+      const base = (firstName + (lastName ? lastName.charAt(0) : ''))
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
+      if (base) {
+        setRegUserId(`@${base}${Math.floor(100 + Math.random() * 900)}`);
+      }
+    }
+  };
+
+  const handleUserIdChange = (e) => {
+    let val = e.target.value.replace(/\s+/g, '');
+    if (val && !val.startsWith('@')) {
+      val = '@' + val;
+    }
+    setRegUserId(val);
+    if (step2Errors.userId) {
+      setStep2Errors((prev) => ({ ...prev, userId: '' }));
+    }
+  };
+
+  const validateStep1 = () => {
+    const errors = {};
+    const fName = firstName.trim();
+    const lName = lastName.trim();
+    const fullName = `${fName} ${lName}`.trim();
+    const emailVal = regEmail.trim();
+    const phoneVal = regPhone.trim();
+
+    if (!fName) {
+      errors.firstName = 'First name is required';
+    } else if (fullName.length < 2) {
+      errors.firstName = 'Please enter at least 2 characters for your name';
+    }
+
+    if (!emailVal) {
+      errors.email = 'Email address is required';
+    } else if (!EMAIL_REGEX.test(emailVal) || emailVal.length > 120) {
+      errors.email = 'Enter a valid email address (e.g. trader@domain.com)';
+    }
+
+    if (phoneVal && !PHONE_REGEX.test(phoneVal)) {
+      errors.phone = 'Enter a valid phone number (7-18 digits)';
+    }
+
+    if (!regDob) {
+      errors.dob = 'Date of birth is required';
+    } else if (regDob > todayIso || regDob < '1900-01-01') {
+      errors.dob = 'Enter a valid past date of birth';
+    }
+
+    setStep1Errors(errors);
+
+    if (Object.keys(errors).length > 0) {
+      const refMap = {
+        firstName: firstNameRef,
+        lastName: lastNameRef,
+        email: emailRef,
+        phone: phoneRef,
+        dob: dobRef
+      };
+      const firstKey = Object.keys(errors)[0];
+      refMap[firstKey]?.current?.focus();
+      return false;
+    }
+
+    return true;
+  };
+
+  const handleContinueToStep2 = () => {
+    setError('');
+    if (validateStep1()) {
+      handleNameBlur();
+      setSignupStep(2);
+    }
+  };
+
+  const handleLoginSubmit = async (e) => {
+    e.preventDefault();
+    if (authCooldown > 0 || loading) return;
+
+    const errs = {};
+    if (!loginId.trim()) errs.loginId = 'Enter your Trader ID or email';
+    if (!loginPassword) errs.loginPassword = 'Enter your password';
+    setLoginErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    setError('');
+    setLoading(true);
+
+    try {
+      // Persist only non-sensitive preference & identifier if Remember Me is enabled
+      localStorage.setItem(REMEMBER_PREF_KEY, rememberMe ? 'true' : 'false');
+      if (rememberMe) {
+        localStorage.setItem(REMEMBER_ID_KEY, loginId.trim());
+      } else {
+        localStorage.removeItem(REMEMBER_ID_KEY);
+      }
+
+      await login({ userId: loginId.trim(), password: loginPassword });
+    } catch (err) {
+      if (err.status === 429) {
+        setAuthCooldown(err.retryAfterSeconds || 60);
+      }
+      setError(err.message || 'Invalid Trader ID or Password');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRegisterSubmit = async (e) => {
+    e.preventDefault();
+    if (authCooldown > 0 || loading) return;
+
+    setError('');
+    if (!validateStep1()) {
+      setSignupStep(1);
+      return;
+    }
+
+    const errs2 = {};
+    if (!cleanHandle) {
+      errs2.userId = 'Choose a unique Trader ID (e.g. @trader_01)';
+    } else if (!HANDLE_REGEX.test(cleanHandle)) {
+      errs2.userId = 'Use 3-24 English letters, numbers, or underscores';
+    }
+
+    if (regPassword.length < 8) {
+      errs2.password = 'Password must be at least 8 characters long';
+    } else if (regPassword.length > 128) {
+      errs2.password = 'Password cannot exceed 128 characters';
+    }
+
+    if (regSecurityPin && !/^\d{4}$/.test(regSecurityPin.trim())) {
+      errs2.securityPin = 'Security PIN must be exactly 4 digits (e.g. 0429)';
+    }
+
+    if (!agreeTerms) {
+      errs2.agreeTerms = 'Please accept the Terms & Conditions to continue';
+    }
+
+    setStep2Errors(errs2);
+    if (Object.keys(errs2).length > 0) {
+      const refMap = {
+        userId: userIdRef,
+        password: regPasswordRef,
+        securityPin: regPinRef
+      };
+      const firstKey = Object.keys(errs2)[0];
+      refMap[firstKey]?.current?.focus();
+      return;
+    }
+
+    const fullName = `${firstName.trim()} ${lastName.trim()}`.trim();
+
+    // Trigger notification permission cleanly inside synchronous user gesture
+    requestDeviceNotificationPermission().catch(() => {});
+
+    setLoading(true);
+    try {
+      await register({
+        name: fullName,
+        userId: regUserId.trim(),
+        dob: regDob,
+        tradingExperience: regExperience,
+        email: regEmail.trim(),
+        phoneNumber: regPhone.trim(),
+        securityPin: regSecurityPin.trim(),
+        password: regPassword
+      });
+    } catch (err) {
+      if (err.status === 429) {
+        setAuthCooldown(err.retryAfterSeconds || 60);
+      }
+      const msg = err.message || 'Registration failed. Please check your details.';
+      setError(msg);
+      if (/email/i.test(msg)) {
+        setStep1Errors((prev) => ({ ...prev, email: msg }));
+        setSignupStep(1);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleQuickDemo = async () => {
+    if (loading || demoLoading) return;
+    setError('');
+    setDemoLoading(true);
+    try {
+      await demoLogin();
+      if (onDemoAccess) onDemoAccess();
+    } catch (err) {
+      setError('Demo launch failed: ' + (err.message || 'Unable to connect'));
+    } finally {
+      setDemoLoading(false);
+    }
+  };
+
+  // Forgot Password Handlers
   const handleResetWithPin = async (e) => {
     if (e) e.preventDefault();
     setForgotError('');
@@ -151,13 +458,13 @@ export const AuthPage = ({
 
     const ident = forgotIdentifier.trim();
     if (!ident) {
-      setForgotError('Please enter your User ID, Email, or Mobile Number');
+      setForgotError('Please enter your Trader ID, Email, or Mobile Number');
       return;
     }
 
     const cleanPin = forgotSecurityPin.trim();
     if (!/^\d{4}$/.test(cleanPin)) {
-      setForgotError('Please enter your 4-digit Security PIN (e.g. 1234)');
+      setForgotError('Please enter your 4-digit Security PIN (e.g. 0429)');
       return;
     }
 
@@ -167,7 +474,7 @@ export const AuthPage = ({
     }
 
     if (forgotNewPassword !== forgotConfirmPassword) {
-      setForgotError('Passwords do not match. Please re-enter both carefully.');
+      setForgotError('Passwords do not match. Please check and try again.');
       return;
     }
 
@@ -178,7 +485,6 @@ export const AuthPage = ({
         securityPin: cleanPin,
         newPassword: forgotNewPassword
       });
-
       setForgotSuccess(data.message || 'Password reset successfully with your 4-digit Security PIN!');
       setForgotStep(3);
     } catch (err) {
@@ -194,7 +500,7 @@ export const AuthPage = ({
     setForgotSuccess('');
     const ident = forgotIdentifier.trim();
     if (!ident) {
-      setForgotError('Please enter your registered User ID, Email, or Mobile Number');
+      setForgotError('Please enter your registered Trader ID, Email, or Mobile Number');
       return;
     }
 
@@ -205,11 +511,11 @@ export const AuthPage = ({
       if (data.devOtp) {
         setDevOtpHint(data.devOtp);
       }
-      setForgotSuccess(data.message || 'Verification code sent!');
+      setForgotSuccess(data.message || 'Verification code dispatched!');
       setForgotStep(2);
-      setResendCooldown(600); // 10-minute cooldown
+      setResendCooldown(600);
     } catch (err) {
-      setForgotError(err.message || 'Failed to send OTP code. Please verify your User ID, Email, or Mobile.');
+      setForgotError(err.message || 'Failed to send OTP code. Verify your Trader ID, Email, or Mobile.');
     } finally {
       setForgotLoading(false);
     }
@@ -219,16 +525,15 @@ export const AuthPage = ({
     if (resendCooldown > 0 || forgotLoading) return;
     setForgotError('');
     setForgotSuccess('');
-    const ident = forgotIdentifier.trim();
 
     setForgotLoading(true);
     try {
-      const data = await api.forgotPasswordSendOtp({ identifier: ident });
+      const data = await api.forgotPasswordSendOtp({ identifier: forgotIdentifier.trim() });
       if (data.devOtp) {
         setDevOtpHint(data.devOtp);
       }
-      setForgotSuccess('New verification code sent!');
-      setResendCooldown(600); // 10-minute cooldown
+      setForgotSuccess('New verification code dispatched!');
+      setResendCooldown(600);
     } catch (err) {
       setForgotError(err.message || 'Failed to resend code');
     } finally {
@@ -243,7 +548,7 @@ export const AuthPage = ({
 
     const cleanOtp = forgotOtp.trim();
     if (cleanOtp.length !== 6) {
-      setForgotError('Please enter the full 6-digit verification code');
+      setForgotError('Please enter the 6-digit verification code');
       return;
     }
 
@@ -253,19 +558,17 @@ export const AuthPage = ({
     }
 
     if (forgotNewPassword !== forgotConfirmPassword) {
-      setForgotError('Passwords do not match. Please re-enter both carefully.');
+      setForgotError('Passwords do not match. Please re-enter carefully.');
       return;
     }
 
     setForgotLoading(true);
     try {
-      // Step A: Verify OTP and obtain verified resetToken
       const verifyData = await api.forgotPasswordVerifyOtp({
         identifier: forgotIdentifier.trim(),
         otp: cleanOtp
       });
 
-      // Step B: Reset password with the verified resetToken
       const resetPayload = {
         resetToken: verifyData.resetToken,
         newPassword: forgotNewPassword
@@ -278,628 +581,1140 @@ export const AuthPage = ({
       setForgotSuccess(resetData.message || 'Password reset successfully!');
       setForgotStep(3);
     } catch (err) {
-      setForgotError(err.message || 'Verification failed. Please check the OTP code and try again.');
+      setForgotError(err.message || 'Verification failed. Check your OTP code and try again.');
     } finally {
       setForgotLoading(false);
     }
   };
 
-  // Auto-generate suggested handle if user types first/last name
-  const handleNameBlur = () => {
-    if (!regUserId && (firstName || lastName)) {
-      const base = (firstName + (lastName ? lastName.charAt(0) : ''))
-        .toLowerCase()
-        .replace(/[^a-z0-9]/g, '');
-      if (base) {
-        setRegUserId(`@${base}${Math.floor(100 + Math.random() * 900)}`);
-      }
+  const handleReturnFromForgotToLogin = () => {
+    if (forgotStep === 3 && forgotIdentifier.trim()) {
+      setLoginId(forgotIdentifier.trim());
     }
+    setLoginPassword('');
+    setForgotError('');
+    setForgotSuccess('');
+    setMode('login');
   };
-
-  const handleUserIdChange = (e) => {
-    let val = e.target.value.trim();
-    if (val && !val.startsWith('@')) {
-      val = '@' + val;
-    }
-    setRegUserId(val);
-  };
-
-  const handleLoginSubmit = async (e) => {
-    e.preventDefault();
-    if (!loginId.trim() || !loginPassword || authCooldown > 0) return;
-    setError('');
-    setLoading(true);
-
-    try {
-      await login({ userId: loginId.trim(), password: loginPassword });
-    } catch (err) {
-      if (err.status === 429) {
-        const waitSec = err.retryAfterSeconds || 60;
-        setAuthCooldown(waitSec);
-      }
-      setError(err.message || 'Invalid Trader ID or Password');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleRegisterSubmit = async (e) => {
-    e.preventDefault();
-    if (authCooldown > 0) return;
-    setError('');
-
-    const fullName = `${firstName.trim()} ${lastName.trim()}`.trim();
-    if (!fullName) {
-      setError('Please provide your First and Last Name');
-      return;
-    }
-
-    if (!regUserId.trim()) {
-      setError('Please provide a unique User ID handle (e.g. @abc123)');
-      return;
-    }
-
-    const cleanHandle = regUserId.replace(/^@/, '');
-    if (!/^[a-zA-Z0-9_]{3,24}$/.test(cleanHandle)) {
-      setError('User ID must contain 3-24 English letters and numbers (e.g. @abc123)');
-      return;
-    }
-
-    if (!regDob) {
-      setError('Please specify your Date of Birth (DOB)');
-      return;
-    }
-
-    if (regPassword.length < 6) {
-      setError('Password must be at least 6 characters long');
-      return;
-    }
-
-    if (regSecurityPin && !/^\d{4}$/.test(regSecurityPin.trim())) {
-      setError('Security PIN must be exactly 4 digits (e.g. 1234)');
-      return;
-    }
-
-    if (!agreeTerms) {
-      setError('Please agree to the Terms & Conditions to create an account');
-      return;
-    }
-
-    // Trigger notification permission inside the synchronous submit gesture so
-    // macOS Safari, iOS PWA, Android Chrome, and Windows prompt reliably.
-    requestDeviceNotificationPermission().catch(() => {});
-
-    setLoading(true);
-
-    try {
-      await register({
-        name: fullName,
-        userId: regUserId.trim(),
-        dob: regDob,
-        tradingExperience: regExperience,
-        email: regEmail.trim(),
-        phoneNumber: regPhone.trim(),
-        securityPin: regSecurityPin.trim(),
-        password: regPassword
-      });
-    } catch (err) {
-      if (err.status === 429) {
-        const waitSec = err.retryAfterSeconds || 60;
-        setAuthCooldown(waitSec);
-      }
-      setError(err.message || 'Registration failed. Please try a different User ID.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleQuickDemo = async () => {
-    setError('');
-    setLoading(true);
-    try {
-      await demoLogin();
-      if (onDemoAccess) onDemoAccess();
-    } catch (err) {
-      setError('Demo login failed: ' + err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const experienceTiers = [
-    { id: 'Beginner', title: 'Beginner (0-1y)' },
-    { id: 'Intermediate', title: 'Intermediate (1-3y)' },
-    { id: 'Expert', title: 'Expert (3y+)' }
-  ];
 
   return (
-    <div className="auth-ultra-container">
-      {/* Background ambient lighting */}
-      <div className="auth-ambient-blur-1" />
-      <div className="auth-ambient-blur-2" />
+    <div className="auth-split-root">
+      <div className="auth-split-frame">
+        {/* Left 45% Atmospheric Artwork Panel (+ Compact Mobile Banner) */}
+        <AuthArtworkPanel
+          activeTheme={activeTheme}
+          onToggleTheme={handleToggleTheme}
+          onNavigate={onNavigate}
+        />
 
-      {/* Centered Single-Column Auth Card */}
-      <div className="auth-split-card">
-        {/* Authentication Form */}
-        <div className="auth-form-column">
-          {/* Top Actions: Home link, Mode toggle & Theme toggle */}
-          <div className="auth-top-bar">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              {onNavigate && (
-                <a
-                  href="/"
-                  onClick={(e) => {
-                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                    e.preventDefault();
-                    onNavigate('/');
-                  }}
-                  className="mode-toggle-btn"
-                  style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                >
-                  <ArrowLeft size={14} />
-                  <span>Home</span>
-                </a>
-              )}
-              <div className="auth-mode-pill-toggle">
-                <button
-                  type="button"
-                  className={`mode-toggle-btn ${mode === 'register' ? 'active' : ''}`}
-                  onClick={() => {
-                    setMode('register');
-                    setError('');
-                    clearAuthNotice?.();
-                    if (onNavigate && window.location.pathname !== '/signup') onNavigate('/signup');
-                  }}
-                >
-                  Sign Up
-                </button>
-                <button
-                  type="button"
-                  className={`mode-toggle-btn ${mode === 'login' ? 'active' : ''}`}
-                  onClick={() => {
-                    setMode('login');
-                    setError('');
-                    clearAuthNotice?.();
-                    if (onNavigate && window.location.pathname !== '/login') onNavigate('/login');
-                  }}
-                >
-                  Log In
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              className="auth-theme-icon-btn"
-              onClick={handleToggleTheme}
-              title={activeTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              aria-label="Toggle theme"
-            >
-              {activeTheme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
-            </button>
-          </div>
-
-          {/* Form Header */}
-          <div className="auth-column-header">
-            <div className="auth-brand-inline">
-              <img src="/logo.png" alt="TradeJourn" className="auth-brand-inline-logo" />
-              <span className="auth-brand-inline-name">TRADEJOURN</span>
-            </div>
-            <h1 className="auth-main-heading">
-              {mode === 'register' ? 'Create an account' : 'Welcome back'}
-            </h1>
-            <p className="auth-main-subheading">
-              {mode === 'register'
-                ? 'Start your trading journey today.'
-                : 'Enter your credentials to access your trading ledger.'}
-            </p>
-          </div>
-
-          {/* Error Banner */}
-          {(error || authNotice) && (
-            <div className="auth-alert-error" role="alert">
-              <AlertTriangle size={16} />
-              <span>{error || authNotice}</span>
-            </div>
+        {/* Right 55% Form Area */}
+        <main className="auth-form-panel">
+        {/* Desktop Top Navigation */}
+        <div className="auth-right-topbar">
+          {onNavigate ? (
+            <a href="/" onClick={handleHomeClick} className="auth-home-link">
+              <ArrowLeft size={16} />
+              <span>Home</span>
+            </a>
+          ) : (
+            <span />
           )}
 
-          {/* REGISTER FORM */}
-          {mode === 'register' && (
-            <form onSubmit={handleRegisterSubmit} className="auth-modern-form">
-              {/* Row 1: First Name & Last Name */}
-              <div className="form-row-2">
-                <div className="modern-input-group">
-                  <input
-                    type="text"
-                    required
-                    placeholder="First Name"
-                    value={firstName}
-                    onChange={e => setFirstName(e.target.value)}
-                    onBlur={handleNameBlur}
-                    className="modern-input"
-                  />
-                </div>
-                <div className="modern-input-group">
-                  <input
-                    type="text"
-                    placeholder="Last Name"
-                    value={lastName}
-                    onChange={e => setLastName(e.target.value)}
-                    onBlur={handleNameBlur}
-                    className="modern-input"
-                  />
-                </div>
-              </div>
+          <button
+            type="button"
+            className="auth-theme-toggle-btn"
+            onClick={handleToggleTheme}
+            title={activeTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            aria-label="Toggle color theme"
+          >
+            {activeTheme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+          </button>
+        </div>
 
-              {/* Row 2: Unique User ID Handle */}
-              <div className="modern-input-group has-icon-left">
-                <AtSign size={17} className="input-leading-icon" />
-                <input
-                  type="text"
-                  required
-                  placeholder="Unique User ID (e.g. @abc123)"
-                  value={regUserId}
-                  onChange={handleUserIdChange}
-                  className="modern-input"
-                />
-              </div>
-
-              {/* Row 3: Email */}
-              <div className="modern-input-group has-icon-left">
-                <Mail size={17} className="input-leading-icon" />
-                <input
-                  type="email"
-                  placeholder="Email"
-                  value={regEmail}
-                  onChange={e => setRegEmail(e.target.value)}
-                  className="modern-input"
-                />
-              </div>
-
-              {/* Row 3b: Mobile Number */}
-              <div className="modern-input-group has-icon-left">
-                <Phone size={17} className="input-leading-icon" />
-                <input
-                  type="tel"
-                  placeholder="Mobile No. (Optional)"
-                  value={regPhone}
-                  onChange={e => setRegPhone(e.target.value)}
-                  className="modern-input"
-                />
-              </div>
-
-              {/* Row 4: Date of Birth & Experience Grid */}
-              <div className="form-row-2" style={{ marginTop: '6px' }}>
-                <div className="modern-input-group has-icon-left" style={{ position: 'relative' }}>
-                  <span
-                    style={{
-                      position: 'absolute',
-                      top: '-9px',
-                      left: '12px',
-                      fontSize: '0.68rem',
-                      fontWeight: 700,
-                      color: 'var(--accent-cyan, #00f59b)',
-                      backgroundColor: 'var(--bg-card, #0f172a)',
-                      padding: '0 6px',
-                      borderRadius: '4px',
-                      zIndex: 3,
-                      letterSpacing: '0.4px',
-                      pointerEvents: 'none'
-                    }}
-                  >
-                    Date of Birth (DOB)
-                  </span>
-                  <Calendar size={17} className="input-leading-icon" />
-                  <input
-                    type="date"
-                    required
-                    max={new Date().toISOString().slice(0, 10)}
-                    value={regDob}
-                    onChange={e => setRegDob(e.target.value)}
-                    className="modern-input date-picker-input"
-                    title="Date of Birth (DOB)"
-                  />
-                </div>
-                <div className="modern-input-group select-wrapper" style={{ position: 'relative' }}>
-                  <span
-                    style={{
-                      position: 'absolute',
-                      top: '-9px',
-                      left: '12px',
-                      fontSize: '0.68rem',
-                      fontWeight: 700,
-                      color: 'var(--text-secondary, #94a3b8)',
-                      backgroundColor: 'var(--bg-card, #0f172a)',
-                      padding: '0 6px',
-                      borderRadius: '4px',
-                      zIndex: 3,
-                      letterSpacing: '0.4px',
-                      pointerEvents: 'none'
-                    }}
-                  >
-                    Trading Experience
-                  </span>
-                  <select
-                    value={regExperience}
-                    onChange={e => setRegExperience(e.target.value)}
-                    className="modern-input modern-select"
-                  >
-                    {experienceTiers.map(tier => (
-                      <option key={tier.id} value={tier.id}>
-                        {tier.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Row 5: Password */}
-              <div className="modern-input-group has-icon-left has-icon-right">
-                <button
-                  type="button"
-                  className="input-leading-action"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setShowRegPassword(prev => !prev);
-                  }}
-                  onMouseDown={(e) => e.preventDefault()}
-                  title={showRegPassword ? "Lock / Hide password" : "Unlock / Show password"}
-                  aria-label={showRegPassword ? "Lock / Hide password" : "Unlock / Show password"}
-                >
-                  {showRegPassword ? (
-                    <Unlock size={17} className="input-action-icon active" />
-                  ) : (
-                    <Lock size={17} className="input-action-icon" />
-                  )}
-                </button>
-                <input
-                  type={showRegPassword ? 'text' : 'password'}
-                  required
-                  placeholder="Password"
-                  value={regPassword}
-                  onChange={e => setRegPassword(e.target.value)}
-                  className="modern-input"
-                  autoComplete="new-password"
-                />
-                <button
-                  type="button"
-                  className="input-trailing-action"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setShowRegPassword(prev => !prev);
-                  }}
-                  onMouseDown={(e) => e.preventDefault()}
-                  title={showRegPassword ? "Hide password" : "Show password"}
-                  aria-label={showRegPassword ? "Hide password" : "Show password"}
-                >
-                  {showRegPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                </button>
-              </div>
-
-              {/* Row 6: 4-Digit Security PIN for Password Recovery */}
-              <div className="modern-input-group has-icon-left" style={{ position: 'relative' }}>
-                <span
-                  style={{
-                    position: 'absolute',
-                    top: '-9px',
-                    left: '12px',
-                    fontSize: '0.68rem',
-                    fontWeight: 700,
-                    color: 'var(--accent-cyan, #00f59b)',
-                    backgroundColor: 'var(--bg-card, #0f172a)',
-                    padding: '0 6px',
-                    borderRadius: '4px',
-                    zIndex: 3,
-                    letterSpacing: '0.4px',
-                    pointerEvents: 'none'
-                  }}
-                >
-                  4-Digit Security PIN (Password Recovery)
-                </span>
-                <Key size={17} className="input-leading-icon" />
-                <input
-                  type="password"
-                  maxLength={4}
-                  pattern="[0-9]{4}"
-                  inputMode="numeric"
-                  placeholder="Set 4-digit PIN (e.g. 1234)"
-                  value={regSecurityPin}
-                  onChange={e => setRegSecurityPin(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
-                  className="modern-input"
-                  style={{ letterSpacing: '3px', fontFamily: 'monospace' }}
-                  title="Set 4-Digit Security PIN to reset password if you ever forget it"
-                />
-              </div>
-
-              {/* Terms & Conditions Checkbox */}
-              <div className="terms-checkbox-row">
-                <label className="custom-checkbox-label" htmlFor="terms-agreement-checkbox">
-                  <input
-                    id="terms-agreement-checkbox"
-                    type="checkbox"
-                    checked={agreeTerms}
-                    onChange={e => setAgreeTerms(e.target.checked)}
-                    className="custom-checkbox-input"
-                  />
-                  <span className="checkbox-visual" aria-hidden="true">
-                    {agreeTerms && <Check size={14} strokeWidth={3} />}
-                  </span>
-                  <span className="checkbox-text">
-                    I agree to the{' '}
+        <div className="auth-form-center">
+          <div className="auth-form-shell">
+            {/* ==================== LOGIN MODE ==================== */}
+            {mode === 'login' && (
+              <>
+                <header className="auth-form-header">
+                  <h1 className="auth-form-title">Welcome back</h1>
+                  <p className="auth-form-subtitle">
+                    New to TradeJourn?{' '}
                     <button
                       type="button"
-                      className="terms-link-btn"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setShowTermsModal(true);
-                      }}
+                      className="auth-inline-link"
+                      onClick={() => switchAuthMode('register')}
                     >
-                      Terms & Conditions
+                      Sign up
                     </button>
-                  </span>
-                </label>
-              </div>
+                  </p>
+                </header>
 
-              {/* Submit CTA Button */}
-              <button
-                type="submit"
-                className="auth-primary-btn"
-                disabled={loading || !agreeTerms || authCooldown > 0}
-                title={!agreeTerms ? 'You must agree to the Terms & Conditions before creating an account' : ''}
-              >
-                {loading ? (
-                  <span className="btn-spinner-row">
-                    <span className="btn-spinner" />
-                    <span>Creating account...</span>
-                  </span>
-                ) : authCooldown > 0 ? (
-                  <span>Please wait {authCooldown}s...</span>
-                ) : (
-                  <span>Create account</span>
+                {(error || authNotice) && (
+                  <div className="auth-feedback-banner error" role="alert">
+                    <AlertTriangle size={16} />
+                    <span>{error || authNotice}</span>
+                  </div>
                 )}
-              </button>
-            </form>
-          )}
 
-          {/* LOGIN FORM */}
-          {mode === 'login' && (
-            <form onSubmit={handleLoginSubmit} className="auth-modern-form">
-              {/* User ID or Email */}
-              <div className="modern-input-group has-icon-left">
-                <AtSign size={17} className="input-leading-icon" />
-                <input
-                  type="text"
-                  required
-                  placeholder="Trader User ID or Email (e.g. @abc123)"
-                  value={loginId}
-                  onChange={e => setLoginId(e.target.value)}
-                  className="modern-input"
-                  autoComplete="username"
-                />
-              </div>
+                <form onSubmit={handleLoginSubmit} className="auth-form-body" noValidate>
+                  {/* Field 1: Trader ID or Email */}
+                  <div className="auth-field">
+                    <label htmlFor="auth-login-id" className="auth-field-label">
+                      Trader ID or Email
+                    </label>
+                    <div className={`auth-input-wrap ${loginErrors.loginId ? 'has-error' : ''}`}>
+                      <AtSign size={17} className="auth-input-icon-left" aria-hidden="true" />
+                      <input
+                        id="auth-login-id"
+                        type="text"
+                        value={loginId}
+                        onChange={(e) => {
+                          setLoginId(e.target.value);
+                          if (loginErrors.loginId) setLoginErrors((p) => ({ ...p, loginId: '' }));
+                        }}
+                        placeholder="Enter your trader ID or email"
+                        autoComplete="username"
+                        className="auth-input has-left-icon"
+                        aria-invalid={Boolean(loginErrors.loginId)}
+                      />
+                    </div>
+                    {loginErrors.loginId && <p className="auth-field-error">{loginErrors.loginId}</p>}
+                  </div>
 
-              {/* Password */}
-              <div className="modern-input-group has-icon-left has-icon-right">
+                  {/* Field 2: Password */}
+                  <div className="auth-field">
+                    <label htmlFor="auth-login-password" className="auth-field-label">
+                      Password
+                    </label>
+                    <div className={`auth-input-wrap ${loginErrors.loginPassword ? 'has-error' : ''}`}>
+                      <Lock size={17} className="auth-input-icon-left" aria-hidden="true" />
+                      <input
+                        id="auth-login-password"
+                        type={showLoginPassword ? 'text' : 'password'}
+                        value={loginPassword}
+                        onChange={(e) => {
+                          setLoginPassword(e.target.value);
+                          if (loginErrors.loginPassword) setLoginErrors((p) => ({ ...p, loginPassword: '' }));
+                        }}
+                        placeholder="Enter your password"
+                        autoComplete="current-password"
+                        className="auth-input has-left-icon has-right-icon"
+                        aria-invalid={Boolean(loginErrors.loginPassword)}
+                      />
+                      <button
+                        type="button"
+                        className="auth-input-toggle-btn"
+                        onClick={() => setShowLoginPassword((prev) => !prev)}
+                        onMouseDown={(e) => e.preventDefault()}
+                        aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showLoginPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                      </button>
+                    </div>
+                    {loginErrors.loginPassword && (
+                      <p className="auth-field-error">{loginErrors.loginPassword}</p>
+                    )}
+                  </div>
+
+                  {/* Remember Me & Forgot Password */}
+                  <div className="auth-login-meta-row">
+                    <label className="auth-checkbox-row" htmlFor="auth-remember-me">
+                      <input
+                        id="auth-remember-me"
+                        type="checkbox"
+                        checked={rememberMe}
+                        onChange={(e) => setRememberMe(e.target.checked)}
+                        className="auth-checkbox-native"
+                      />
+                      <span className={`auth-checkbox-box ${rememberMe ? 'checked' : ''}`} aria-hidden="true">
+                        {rememberMe && <Check size={12} strokeWidth={3} />}
+                      </span>
+                      <span className="auth-checkbox-text">Remember me</span>
+                    </label>
+
+                    <button
+                      type="button"
+                      className="auth-inline-link"
+                      onClick={openForgotPassword}
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+
+                  {/* Primary Log in CTA */}
+                  <button
+                    type="submit"
+                    className="auth-primary-btn"
+                    disabled={loading || demoLoading || authCooldown > 0}
+                  >
+                    {loading ? (
+                      <>
+                        <span className="auth-spinner" />
+                        <span>Logging in...</span>
+                      </>
+                    ) : authCooldown > 0 ? (
+                      <span>Please wait {authCooldown}s...</span>
+                    ) : (
+                      <>
+                        <span>Log in</span>
+                        <ArrowRight size={17} />
+                      </>
+                    )}
+                  </button>
+                </form>
+
+                {/* Thin "or" Divider */}
+                <div className="auth-divider" role="separator">
+                  <span className="auth-divider-line" />
+                  <span className="auth-divider-text">or</span>
+                  <span className="auth-divider-line" />
+                </div>
+
+                {/* Outlined Demo Access Button */}
                 <button
                   type="button"
-                  className="input-leading-action"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setShowLoginPassword(prev => !prev);
-                  }}
-                  onMouseDown={(e) => e.preventDefault()}
-                  title={showLoginPassword ? "Lock / Hide password" : "Unlock / Show password"}
-                  aria-label={showLoginPassword ? "Lock / Hide password" : "Unlock / Show password"}
+                  className="auth-demo-btn"
+                  onClick={handleQuickDemo}
+                  disabled={loading || demoLoading}
                 >
-                  {showLoginPassword ? (
-                    <Unlock size={17} className="input-action-icon active" />
+                  {demoLoading ? (
+                    <>
+                      <span className="auth-spinner emerald" />
+                      <span>Launching demo...</span>
+                    </>
                   ) : (
-                    <Lock size={17} className="input-action-icon" />
+                    <>
+                      <CirclePlay size={18} className="auth-demo-icon" aria-hidden="true" />
+                      <span className="auth-demo-label">Try the demo</span>
+                      <span className="auth-demo-handle">@protrader</span>
+                    </>
                   )}
                 </button>
-                <input
-                  type={showLoginPassword ? 'text' : 'password'}
-                  required
-                  placeholder="Password"
-                  value={loginPassword}
-                  onChange={e => setLoginPassword(e.target.value)}
-                  className="modern-input"
-                  autoComplete="current-password"
-                />
-                <button
-                  type="button"
-                  className="input-trailing-action"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setShowLoginPassword(prev => !prev);
-                  }}
-                  onMouseDown={(e) => e.preventDefault()}
-                  title={showLoginPassword ? "Hide password" : "Show password"}
-                  aria-label={showLoginPassword ? "Hide password" : "Show password"}
-                >
-                  {showLoginPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                </button>
-              </div>
+              </>
+            )}
 
-              {/* Options Row */}
-              <div className="login-options-row">
-                <label className="custom-checkbox-label" htmlFor="login-remember-me">
-                  <input
-                    id="login-remember-me"
-                    type="checkbox"
-                    checked={rememberMe}
-                    onChange={e => setRememberMe(e.target.checked)}
-                    className="custom-checkbox-input"
-                  />
-                  <span className="checkbox-visual" aria-hidden="true">
-                    {rememberMe && <Check size={14} strokeWidth={3} />}
-                  </span>
-                  <span className="checkbox-text">Remember me</span>
-                </label>
+            {/* ==================== SIGNUP MODE (2 STEPS) ==================== */}
+            {mode === 'register' && (
+              <>
+                <header className="auth-form-header compact">
+                  <h1 className="auth-form-title">
+                    {signupStep === 1 ? 'Create your account' : 'Set up your login'}
+                  </h1>
+                  <p className="auth-form-subtitle">
+                    Already registered?{' '}
+                    <button
+                      type="button"
+                      className="auth-inline-link"
+                      onClick={() => switchAuthMode('login')}
+                    >
+                      Log in
+                    </button>
+                  </p>
+                </header>
 
-                <button
-                  type="button"
-                  className="forgot-link-btn"
-                  onClick={openForgotPassword}
-                >
-                  Forgot password?
-                </button>
-              </div>
+                {/* Compact Horizontal Step Progress Indicator */}
+                <nav className="auth-stepper" aria-label="Registration steps">
+                  <button
+                    type="button"
+                    className={`auth-step-item ${signupStep === 1 ? 'active' : 'completed'}`}
+                    onClick={() => {
+                      setError('');
+                      setSignupStep(1);
+                    }}
+                  >
+                    <span className="auth-step-badge" aria-hidden="true">
+                      {signupStep === 2 ? <Check size={12} strokeWidth={3} /> : '1'}
+                    </span>
+                    <span className="auth-step-meta">
+                      <span className="auth-step-kicker">STEP 1</span>
+                      <span className="auth-step-label">Your Profile</span>
+                    </span>
+                  </button>
 
-              {/* Submit CTA Button */}
-              <button
-                type="submit"
-                className="auth-primary-btn"
-                disabled={loading || authCooldown > 0}
-              >
-                {loading ? (
-                  <span className="btn-spinner-row">
-                    <span className="btn-spinner" />
-                    <span>Signing in...</span>
-                  </span>
-                ) : authCooldown > 0 ? (
-                  <span>Please wait {authCooldown}s...</span>
-                ) : (
-                  <span>Sign In</span>
+                  <button
+                    type="button"
+                    className={`auth-step-item ${signupStep === 2 ? 'active' : 'upcoming'}`}
+                    onClick={() => {
+                      if (signupStep === 1) handleContinueToStep2();
+                    }}
+                  >
+                    <span className="auth-step-badge" aria-hidden="true">
+                      2
+                    </span>
+                    <span className="auth-step-meta">
+                      <span className="auth-step-kicker">STEP 2</span>
+                      <span className="auth-step-label">Account Security</span>
+                    </span>
+                  </button>
+                </nav>
+
+                {(error || authNotice) && (
+                  <div className="auth-feedback-banner error" role="alert">
+                    <AlertTriangle size={16} />
+                    <span>{error || authNotice}</span>
+                  </div>
                 )}
-              </button>
-            </form>
-          )}
 
-          {/* Quick Demo Access (Preserving current feature) */}
-          <div className="auth-demo-action-box">
-            <button
-              type="button"
-              className="demo-terminal-launch-btn"
-              onClick={handleQuickDemo}
-              disabled={loading}
-            >
-              <Play size={15} fill="currentColor" />
-              <span>Launch Instant Demo Terminal (@protrader)</span>
-            </button>
+                <form onSubmit={handleRegisterSubmit} className="auth-form-body" noValidate>
+                  {/* STEP 1 — YOUR PROFILE */}
+                  {signupStep === 1 && (
+                    <>
+                      {/* Row 1: First Name & Last Name */}
+                      <div className="auth-grid-2">
+                        <div className="auth-field">
+                          <label htmlFor="auth-first-name" className="auth-field-label">
+                            First Name
+                          </label>
+                          <div className={`auth-input-wrap ${step1Errors.firstName ? 'has-error' : ''}`}>
+                            <input
+                              ref={firstNameRef}
+                              id="auth-first-name"
+                              type="text"
+                              value={firstName}
+                              onChange={(e) => {
+                                setFirstName(e.target.value);
+                                if (step1Errors.firstName) {
+                                  setStep1Errors((p) => ({ ...p, firstName: '' }));
+                                }
+                              }}
+                              onBlur={handleNameBlur}
+                              placeholder="First name"
+                              autoComplete="given-name"
+                              className="auth-input"
+                              aria-invalid={Boolean(step1Errors.firstName)}
+                            />
+                          </div>
+                          {step1Errors.firstName && (
+                            <p className="auth-field-error">{step1Errors.firstName}</p>
+                          )}
+                        </div>
+
+                        <div className="auth-field">
+                          <label htmlFor="auth-last-name" className="auth-field-label">
+                            Last Name
+                          </label>
+                          <div className={`auth-input-wrap ${step1Errors.lastName ? 'has-error' : ''}`}>
+                            <input
+                              ref={lastNameRef}
+                              id="auth-last-name"
+                              type="text"
+                              value={lastName}
+                              onChange={(e) => setLastName(e.target.value)}
+                              onBlur={handleNameBlur}
+                              placeholder="Last name"
+                              autoComplete="family-name"
+                              className="auth-input"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Row 2: Email Address */}
+                      <div className="auth-field">
+                        <label htmlFor="auth-reg-email" className="auth-field-label">
+                          Email Address
+                        </label>
+                        <div className={`auth-input-wrap ${step1Errors.email ? 'has-error' : ''}`}>
+                          <Mail size={17} className="auth-input-icon-left" aria-hidden="true" />
+                          <input
+                            ref={emailRef}
+                            id="auth-reg-email"
+                            type="email"
+                            value={regEmail}
+                            onChange={(e) => {
+                              setRegEmail(e.target.value);
+                              if (step1Errors.email) {
+                                setStep1Errors((p) => ({ ...p, email: '' }));
+                              }
+                            }}
+                            placeholder="trader@example.com"
+                            autoComplete="email"
+                            className="auth-input has-left-icon"
+                            aria-invalid={Boolean(step1Errors.email)}
+                          />
+                        </div>
+                        {step1Errors.email && (
+                          <p className="auth-field-error">{step1Errors.email}</p>
+                        )}
+                      </div>
+
+                      {/* Row 3: Mobile Number (Optional) */}
+                      <div className="auth-field">
+                        <div className="auth-field-label-row">
+                          <label htmlFor="auth-reg-phone" className="auth-field-label">
+                            Mobile Number
+                          </label>
+                          <span className="auth-optional-tag">Optional</span>
+                        </div>
+                        <div className={`auth-input-wrap ${step1Errors.phone ? 'has-error' : ''}`}>
+                          <Phone size={17} className="auth-input-icon-left" aria-hidden="true" />
+                          <input
+                            ref={phoneRef}
+                            id="auth-reg-phone"
+                            type="tel"
+                            value={regPhone}
+                            onChange={(e) => {
+                              setRegPhone(e.target.value);
+                              if (step1Errors.phone) {
+                                setStep1Errors((p) => ({ ...p, phone: '' }));
+                              }
+                            }}
+                            placeholder="+1 (555) 000-0000"
+                            autoComplete="tel"
+                            className="auth-input has-left-icon"
+                            aria-invalid={Boolean(step1Errors.phone)}
+                          />
+                        </div>
+                        {step1Errors.phone && (
+                          <p className="auth-field-error">{step1Errors.phone}</p>
+                        )}
+                      </div>
+
+                      {/* Row 4: Date of Birth & Trading Experience */}
+                      <div className="auth-grid-2">
+                        <div className="auth-field">
+                          <label htmlFor="auth-reg-dob" className="auth-field-label">
+                            Date of Birth
+                          </label>
+                          <div className={`auth-input-wrap ${step1Errors.dob ? 'has-error' : ''}`}>
+                            <Calendar size={17} className="auth-input-icon-left" aria-hidden="true" />
+                            <input
+                              ref={dobRef}
+                              id="auth-reg-dob"
+                              type="date"
+                              max={todayIso}
+                              value={regDob}
+                              onChange={(e) => {
+                                setRegDob(e.target.value);
+                                if (step1Errors.dob) {
+                                  setStep1Errors((p) => ({ ...p, dob: '' }));
+                                }
+                              }}
+                              className="auth-input has-left-icon auth-date-input"
+                              aria-invalid={Boolean(step1Errors.dob)}
+                            />
+                          </div>
+                          {step1Errors.dob && (
+                            <p className="auth-field-error">{step1Errors.dob}</p>
+                          )}
+                        </div>
+
+                        <div className="auth-field">
+                          <label htmlFor="auth-reg-experience" className="auth-field-label">
+                            Trading Experience
+                          </label>
+                          <div className="auth-input-wrap">
+                            <select
+                              id="auth-reg-experience"
+                              value={regExperience}
+                              onChange={(e) => setRegExperience(e.target.value)}
+                              className="auth-input auth-select-input has-right-icon"
+                            >
+                              {EXPERIENCE_TIERS.map((tier) => (
+                                <option key={tier.id} value={tier.id}>
+                                  {tier.title}
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronDown size={16} className="auth-select-chevron" aria-hidden="true" />
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        className="auth-primary-btn"
+                        onClick={handleContinueToStep2}
+                      >
+                        <span>Continue</span>
+                        <ArrowRight size={17} />
+                      </button>
+                    </>
+                  )}
+
+                  {/* STEP 2 — ACCOUNT SECURITY */}
+                  {signupStep === 2 && (
+                    <>
+                      {/* Field 1: Unique Trader ID */}
+                      <div className="auth-field">
+                        <div className="auth-field-label-row">
+                          <label htmlFor="auth-reg-userid" className="auth-field-label">
+                            Unique Trader ID
+                          </label>
+                          {regUserId && (
+                            <span className={`auth-status-tag ${isHandleValid ? 'valid' : 'invalid'}`}>
+                              {isHandleValid ? 'Valid handle' : '3-24 chars (a-z, 0-9, _)'}
+                            </span>
+                          )}
+                        </div>
+                        <div className={`auth-input-wrap ${step2Errors.userId ? 'has-error' : ''}`}>
+                          <AtSign size={17} className="auth-input-icon-left" aria-hidden="true" />
+                          <input
+                            ref={userIdRef}
+                            id="auth-reg-userid"
+                            type="text"
+                            value={regUserId}
+                            onChange={handleUserIdChange}
+                            placeholder="@protrader"
+                            autoComplete="username"
+                            className="auth-input has-left-icon"
+                            aria-invalid={Boolean(step2Errors.userId)}
+                          />
+                        </div>
+                        {step2Errors.userId && (
+                          <p className="auth-field-error">{step2Errors.userId}</p>
+                        )}
+                      </div>
+
+                      {/* Field 2: Password + Strength Meter */}
+                      <div className="auth-field">
+                        <div className="auth-field-label-row">
+                          <label htmlFor="auth-reg-password" className="auth-field-label">
+                            Password
+                          </label>
+                          {regPassword && (
+                            <span className={`auth-strength-tag ${passwordStrength.tone}`}>
+                              {passwordStrength.label}
+                            </span>
+                          )}
+                        </div>
+                        <div className={`auth-input-wrap ${step2Errors.password ? 'has-error' : ''}`}>
+                          <Lock size={17} className="auth-input-icon-left" aria-hidden="true" />
+                          <input
+                            ref={regPasswordRef}
+                            id="auth-reg-password"
+                            type={showRegPassword ? 'text' : 'password'}
+                            value={regPassword}
+                            onChange={(e) => {
+                              setRegPassword(e.target.value);
+                              if (step2Errors.password) {
+                                setStep2Errors((p) => ({ ...p, password: '' }));
+                              }
+                            }}
+                            placeholder="Create a password (min. 8 characters)"
+                            autoComplete="new-password"
+                            className="auth-input has-left-icon has-right-icon"
+                            aria-invalid={Boolean(step2Errors.password)}
+                          />
+                          <button
+                            type="button"
+                            className="auth-input-toggle-btn"
+                            onClick={() => setShowRegPassword((prev) => !prev)}
+                            onMouseDown={(e) => e.preventDefault()}
+                            aria-label={showRegPassword ? 'Hide password' : 'Show password'}
+                          >
+                            {showRegPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                          </button>
+                        </div>
+
+                        {/* Password Strength Bar & Requirements */}
+                        <div className="auth-password-meter" aria-hidden="true">
+                          {[1, 2, 3, 4].map((segment) => (
+                            <span
+                              key={segment}
+                              className={`auth-meter-bar ${
+                                passwordStrength.level >= segment ? `active ${passwordStrength.tone}` : ''
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <p className="auth-field-hint">
+                          At least 8 characters. Mix uppercase, numbers, and symbols for stronger security.
+                        </p>
+                        {step2Errors.password && (
+                          <p className="auth-field-error">{step2Errors.password}</p>
+                        )}
+                      </div>
+
+                      {/* Field 3: 4-Digit Security PIN */}
+                      <div className="auth-field">
+                        <div className="auth-field-label-row">
+                          <label htmlFor="auth-reg-pin" className="auth-field-label">
+                            4-Digit Security PIN
+                          </label>
+                          <span className="auth-optional-tag">For password recovery</span>
+                        </div>
+                        <div className={`auth-input-wrap ${step2Errors.securityPin ? 'has-error' : ''}`}>
+                          <KeyRound size={17} className="auth-input-icon-left" aria-hidden="true" />
+                          <input
+                            ref={regPinRef}
+                            id="auth-reg-pin"
+                            type={showRegPin ? 'text' : 'password'}
+                            maxLength={4}
+                            inputMode="numeric"
+                            pattern="[0-9]{4}"
+                            value={regSecurityPin}
+                            onChange={(e) => {
+                              setRegSecurityPin(e.target.value.replace(/\D/g, '').slice(0, 4));
+                              if (step2Errors.securityPin) {
+                                setStep2Errors((p) => ({ ...p, securityPin: '' }));
+                              }
+                            }}
+                            placeholder="••••"
+                            autoComplete="off"
+                            className="auth-input auth-pin-input has-left-icon has-right-icon"
+                            aria-invalid={Boolean(step2Errors.securityPin)}
+                          />
+                          <button
+                            type="button"
+                            className="auth-input-toggle-btn"
+                            onClick={() => setShowRegPin((prev) => !prev)}
+                            onMouseDown={(e) => e.preventDefault()}
+                            aria-label={showRegPin ? 'Hide security PIN' : 'Show security PIN'}
+                          >
+                            {showRegPin ? <EyeOff size={17} /> : <Eye size={17} />}
+                          </button>
+                        </div>
+                        {step2Errors.securityPin && (
+                          <p className="auth-field-error">{step2Errors.securityPin}</p>
+                        )}
+                      </div>
+
+                      {/* Terms & Conditions Consent */}
+                      <div className="auth-terms-check-block">
+                        <label className="auth-checkbox-row" htmlFor="auth-agree-terms">
+                          <input
+                            id="auth-agree-terms"
+                            type="checkbox"
+                            checked={agreeTerms}
+                            onChange={(e) => {
+                              setAgreeTerms(e.target.checked);
+                              if (step2Errors.agreeTerms) {
+                                setStep2Errors((p) => ({ ...p, agreeTerms: '' }));
+                              }
+                            }}
+                            className="auth-checkbox-native"
+                          />
+                          <span className={`auth-checkbox-box ${agreeTerms ? 'checked' : ''}`} aria-hidden="true">
+                            {agreeTerms && <Check size={12} strokeWidth={3} />}
+                          </span>
+                          <span className="auth-checkbox-text">
+                            I agree to the{' '}
+                            <button
+                              type="button"
+                              className="auth-inline-link"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                setShowTermsModal(true);
+                              }}
+                            >
+                              Terms &amp; Conditions
+                            </button>
+                          </span>
+                        </label>
+                        {step2Errors.agreeTerms && (
+                          <p className="auth-field-error">{step2Errors.agreeTerms}</p>
+                        )}
+                      </div>
+
+                      {/* Step 2 Bottom Actions: Back + Create Account */}
+                      <div className="auth-step2-actions">
+                        <button
+                          type="button"
+                          className="auth-secondary-btn"
+                          onClick={() => {
+                            setError('');
+                            setSignupStep(1);
+                          }}
+                          disabled={loading}
+                        >
+                          <ArrowLeft size={16} />
+                          <span>Back</span>
+                        </button>
+
+                        <button
+                          type="submit"
+                          className="auth-primary-btn"
+                          disabled={loading || demoLoading || authCooldown > 0 || !isStep2Ready}
+                        >
+                          {loading ? (
+                            <>
+                              <span className="auth-spinner" />
+                              <span>Creating account...</span>
+                            </>
+                          ) : authCooldown > 0 ? (
+                            <span>Wait {authCooldown}s...</span>
+                          ) : (
+                            <>
+                              <span>Create account</span>
+                              <ArrowRight size={17} />
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </form>
+              </>
+            )}
+
+            {/* ==================== FORGOT PASSWORD MODE (INLINE SPLIT-SCREEN) ==================== */}
+            {mode === 'forgot' && (
+              <div className="auth-forgot-section">
+                <header className="auth-form-header">
+                  <h1 className="auth-form-title">Forgot password?</h1>
+                  <p className="auth-form-subtitle">
+                    Enter your trader ID or email to start account recovery.
+                  </p>
+                </header>
+
+                {/* Method Switcher (PIN vs OTP) */}
+                {forgotStep !== 3 && (
+                  <div className="auth-recovery-tabs" role="tablist" aria-label="Recovery method">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={forgotRecoveryMethod === 'pin'}
+                      className={`auth-recovery-tab ${forgotRecoveryMethod === 'pin' ? 'active' : ''}`}
+                      onClick={() => {
+                        setForgotRecoveryMethod('pin');
+                        setForgotStep(1);
+                        setForgotError('');
+                        setForgotSuccess('');
+                      }}
+                    >
+                      <ShieldCheck size={15} />
+                      <span>4-Digit PIN (Instant)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={forgotRecoveryMethod === 'otp'}
+                      className={`auth-recovery-tab ${forgotRecoveryMethod === 'otp' ? 'active' : ''}`}
+                      onClick={() => {
+                        setForgotRecoveryMethod('otp');
+                        setForgotStep(1);
+                        setForgotError('');
+                        setForgotSuccess('');
+                      }}
+                    >
+                      <Mail size={15} />
+                      <span>OTP Verification</span>
+                    </button>
+                  </div>
+                )}
+
+                {forgotError && (
+                  <div className="auth-feedback-banner error" role="alert">
+                    <AlertTriangle size={16} />
+                    <span>{forgotError}</span>
+                  </div>
+                )}
+
+                {forgotSuccess && forgotStep !== 3 && (
+                  <div className="auth-feedback-banner success" role="status">
+                    <CheckCircle2 size={16} />
+                    <span>{forgotSuccess}</span>
+                  </div>
+                )}
+
+                {/* Method 1: Instant Reset with 4-Digit Security PIN */}
+                {forgotRecoveryMethod === 'pin' && forgotStep === 1 && (
+                  <form onSubmit={handleResetWithPin} className="auth-form-body" noValidate>
+                    <div className="auth-field">
+                      <label htmlFor="auth-forgot-ident-pin" className="auth-field-label">
+                        Trader ID, Email, or Mobile
+                      </label>
+                      <div className="auth-input-wrap">
+                        <AtSign size={17} className="auth-input-icon-left" aria-hidden="true" />
+                        <input
+                          id="auth-forgot-ident-pin"
+                          type="text"
+                          required
+                          placeholder="Enter your trader ID, email, or mobile"
+                          value={forgotIdentifier}
+                          onChange={(e) => setForgotIdentifier(e.target.value)}
+                          className="auth-input has-left-icon"
+                          autoFocus
+                        />
+                      </div>
+                    </div>
+
+                    <div className="auth-field">
+                      <label htmlFor="auth-forgot-pin" className="auth-field-label">
+                        4-Digit Security PIN
+                      </label>
+                      <div className="auth-input-wrap">
+                        <KeyRound size={17} className="auth-input-icon-left" aria-hidden="true" />
+                        <input
+                          id="auth-forgot-pin"
+                          type={showForgotPin ? 'text' : 'password'}
+                          required
+                          maxLength={4}
+                          pattern="[0-9]{4}"
+                          inputMode="numeric"
+                          placeholder="••••"
+                          value={forgotSecurityPin}
+                          onChange={(e) =>
+                            setForgotSecurityPin(e.target.value.replace(/\D/g, '').slice(0, 4))
+                          }
+                          className="auth-input auth-pin-input has-left-icon has-right-icon"
+                        />
+                        <button
+                          type="button"
+                          className="auth-input-toggle-btn"
+                          onClick={() => setShowForgotPin((p) => !p)}
+                          onMouseDown={(e) => e.preventDefault()}
+                          aria-label={showForgotPin ? 'Hide security PIN' : 'Show security PIN'}
+                        >
+                          {showForgotPin ? <EyeOff size={17} /> : <Eye size={17} />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="auth-field">
+                      <label htmlFor="auth-forgot-newpass-pin" className="auth-field-label">
+                        New Password
+                      </label>
+                      <div className="auth-input-wrap">
+                        <Lock size={17} className="auth-input-icon-left" aria-hidden="true" />
+                        <input
+                          id="auth-forgot-newpass-pin"
+                          type={showForgotNewPassword ? 'text' : 'password'}
+                          required
+                          minLength={8}
+                          placeholder="At least 8 characters"
+                          value={forgotNewPassword}
+                          onChange={(e) => setForgotNewPassword(e.target.value)}
+                          className="auth-input has-left-icon has-right-icon"
+                          autoComplete="new-password"
+                        />
+                        <button
+                          type="button"
+                          className="auth-input-toggle-btn"
+                          onClick={() => setShowForgotNewPassword((p) => !p)}
+                          onMouseDown={(e) => e.preventDefault()}
+                          aria-label={showForgotNewPassword ? 'Hide password' : 'Show password'}
+                        >
+                          {showForgotNewPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="auth-field">
+                      <label htmlFor="auth-forgot-confirmpass-pin" className="auth-field-label">
+                        Confirm New Password
+                      </label>
+                      <div className="auth-input-wrap">
+                        <Lock size={17} className="auth-input-icon-left" aria-hidden="true" />
+                        <input
+                          id="auth-forgot-confirmpass-pin"
+                          type={showForgotNewPassword ? 'text' : 'password'}
+                          required
+                          minLength={8}
+                          placeholder="Re-enter new password"
+                          value={forgotConfirmPassword}
+                          onChange={(e) => setForgotConfirmPassword(e.target.value)}
+                          className="auth-input has-left-icon"
+                          autoComplete="new-password"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="auth-primary-btn"
+                      disabled={
+                        forgotLoading ||
+                        !forgotIdentifier.trim() ||
+                        forgotSecurityPin.length !== 4 ||
+                        forgotNewPassword.length < 8
+                      }
+                    >
+                      {forgotLoading ? (
+                        <>
+                          <span className="auth-spinner" />
+                          <span>Verifying PIN...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>Reset password</span>
+                          <ArrowRight size={17} />
+                        </>
+                      )}
+                    </button>
+                  </form>
+                )}
+
+                {/* Method 2, Step 1: Enter Identifier for OTP */}
+                {forgotRecoveryMethod === 'otp' && forgotStep === 1 && (
+                  <form onSubmit={handleSendOtp} className="auth-form-body" noValidate>
+                    <div className="auth-field">
+                      <label htmlFor="auth-forgot-ident-otp" className="auth-field-label">
+                        Trader ID, Email, or Mobile
+                      </label>
+                      <div className="auth-input-wrap">
+                        <AtSign size={17} className="auth-input-icon-left" aria-hidden="true" />
+                        <input
+                          id="auth-forgot-ident-otp"
+                          type="text"
+                          required
+                          placeholder="Enter your trader ID, email, or mobile"
+                          value={forgotIdentifier}
+                          onChange={(e) => setForgotIdentifier(e.target.value)}
+                          className="auth-input has-left-icon"
+                          autoFocus
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="auth-primary-btn"
+                      disabled={forgotLoading || !forgotIdentifier.trim()}
+                    >
+                      {forgotLoading ? (
+                        <>
+                          <span className="auth-spinner" />
+                          <span>Sending verification code...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>Send verification OTP</span>
+                          <ArrowRight size={17} />
+                        </>
+                      )}
+                    </button>
+                  </form>
+                )}
+
+                {/* Method 2, Step 2: Verify OTP & Set New Password */}
+                {forgotStep === 2 && (
+                  <form onSubmit={handleVerifyAndResetPassword} className="auth-form-body" noValidate>
+                    <p className="auth-field-hint" style={{ marginTop: 0 }}>
+                      Code dispatched to <strong>{maskedDestination}</strong>.
+                    </p>
+
+                    {devOtpHint && (
+                      <div className="otp-dev-helper-box">
+                        <div className="otp-dev-helper-badge">Dev Preview</div>
+                        <div className="otp-dev-helper-code">
+                          OTP: <strong>{devOtpHint}</strong>
+                        </div>
+                        <button
+                          type="button"
+                          className="otp-autofill-btn"
+                          onClick={() => setForgotOtp(devOtpHint)}
+                        >
+                          Auto-fill
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="auth-field">
+                      <label htmlFor="auth-forgot-otp-input" className="auth-field-label">
+                        6-Digit Verification Code
+                      </label>
+                      <input
+                        id="auth-forgot-otp-input"
+                        type="text"
+                        required
+                        maxLength={6}
+                        pattern="[0-9]{6}"
+                        inputMode="numeric"
+                        placeholder="••••••"
+                        value={forgotOtp}
+                        onChange={(e) => setForgotOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        className="auth-input otp-digit-input"
+                        autoFocus
+                      />
+                    </div>
+
+                    <div className="auth-field">
+                      <div className="auth-field-label-row">
+                        <label htmlFor="auth-forgot-otp-pin" className="auth-field-label">
+                          4-Digit Security PIN
+                        </label>
+                        <span className="auth-optional-tag">If configured on account</span>
+                      </div>
+                      <div className="auth-input-wrap">
+                        <KeyRound size={17} className="auth-input-icon-left" aria-hidden="true" />
+                        <input
+                          id="auth-forgot-otp-pin"
+                          type={showForgotPin ? 'text' : 'password'}
+                          maxLength={4}
+                          pattern="[0-9]{4}"
+                          inputMode="numeric"
+                          placeholder="••••"
+                          value={forgotSecurityPin}
+                          onChange={(e) =>
+                            setForgotSecurityPin(e.target.value.replace(/\D/g, '').slice(0, 4))
+                          }
+                          className="auth-input auth-pin-input has-left-icon has-right-icon"
+                        />
+                        <button
+                          type="button"
+                          className="auth-input-toggle-btn"
+                          onClick={() => setShowForgotPin((p) => !p)}
+                          onMouseDown={(e) => e.preventDefault()}
+                          aria-label={showForgotPin ? 'Hide security PIN' : 'Show security PIN'}
+                        >
+                          {showForgotPin ? <EyeOff size={17} /> : <Eye size={17} />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="auth-field">
+                      <label htmlFor="auth-forgot-newpass-otp" className="auth-field-label">
+                        New Password
+                      </label>
+                      <div className="auth-input-wrap">
+                        <Lock size={17} className="auth-input-icon-left" aria-hidden="true" />
+                        <input
+                          id="auth-forgot-newpass-otp"
+                          type={showForgotNewPassword ? 'text' : 'password'}
+                          required
+                          minLength={8}
+                          placeholder="At least 8 characters"
+                          value={forgotNewPassword}
+                          onChange={(e) => setForgotNewPassword(e.target.value)}
+                          className="auth-input has-left-icon has-right-icon"
+                          autoComplete="new-password"
+                        />
+                        <button
+                          type="button"
+                          className="auth-input-toggle-btn"
+                          onClick={() => setShowForgotNewPassword((p) => !p)}
+                          onMouseDown={(e) => e.preventDefault()}
+                          aria-label={showForgotNewPassword ? 'Hide password' : 'Show password'}
+                        >
+                          {showForgotNewPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="auth-field">
+                      <label htmlFor="auth-forgot-confirmpass-otp" className="auth-field-label">
+                        Confirm New Password
+                      </label>
+                      <div className="auth-input-wrap">
+                        <Lock size={17} className="auth-input-icon-left" aria-hidden="true" />
+                        <input
+                          id="auth-forgot-confirmpass-otp"
+                          type={showForgotNewPassword ? 'text' : 'password'}
+                          required
+                          minLength={8}
+                          placeholder="Re-enter new password"
+                          value={forgotConfirmPassword}
+                          onChange={(e) => setForgotConfirmPassword(e.target.value)}
+                          className="auth-input has-left-icon"
+                          autoComplete="new-password"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="auth-otp-actions-row">
+                      <button
+                        type="button"
+                        className="auth-inline-link with-icon"
+                        onClick={() => setForgotStep(1)}
+                      >
+                        <ArrowLeft size={14} />
+                        <span>Change identifier</span>
+                      </button>
+
+                      {resendCooldown > 0 ? (
+                        <span className="auth-cooldown-text">
+                          Resend in {Math.floor(resendCooldown / 60)}:
+                          {(resendCooldown % 60).toString().padStart(2, '0')}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="auth-inline-link with-icon"
+                          onClick={handleResendOtp}
+                          disabled={forgotLoading}
+                        >
+                          <RefreshCw size={14} className={forgotLoading ? 'spin-icon' : ''} />
+                          <span>Resend OTP</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="auth-primary-btn"
+                      disabled={
+                        forgotLoading || forgotOtp.length !== 6 || forgotNewPassword.length < 8
+                      }
+                    >
+                      {forgotLoading ? (
+                        <>
+                          <span className="auth-spinner" />
+                          <span>Verifying &amp; resetting...</span>
+                        </>
+                      ) : (
+                        <>
+                          <ShieldCheck size={17} />
+                          <span>Reset password</span>
+                        </>
+                      )}
+                    </button>
+                  </form>
+                )}
+
+                {/* Step 3: Password Reset Complete */}
+                {forgotStep === 3 && (
+                  <div className="auth-forgot-success-card">
+                    <div className="forgot-success-icon-badge">
+                      <CheckCircle2 size={36} strokeWidth={2.2} />
+                    </div>
+                    <h2 className="forgot-success-heading">Password Reset Complete</h2>
+                    <p className="auth-forgot-success-copy">
+                      Your password has been updated securely. You can now log into TradeJourn with your new credentials.
+                    </p>
+                    <button
+                      type="button"
+                      className="auth-primary-btn"
+                      onClick={handleReturnFromForgotToLogin}
+                    >
+                      <span>Back to login</span>
+                      <ArrowRight size={17} />
+                    </button>
+                  </div>
+                )}
+
+                {forgotStep !== 3 && (
+                  <div className="auth-forgot-footer-back">
+                    <button
+                      type="button"
+                      className="auth-inline-link with-icon"
+                      onClick={handleReturnFromForgotToLogin}
+                    >
+                      <ArrowLeft size={15} />
+                      <span>Back to login</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-
-
         </div>
+      </main>
       </div>
 
-      {/* Comprehensive Terms & Conditions Modal */}
+      {/* Comprehensive Terms & Conditions Modal (Preserved 13 Sections) */}
       {showTermsModal && (
-        <div className="modal-overlay" onClick={() => setShowTermsModal(false)}>
-          <div className="terms-modal-wrapper" onClick={e => e.stopPropagation()}>
+        <div
+          className="modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="terms-modal-heading"
+          onClick={() => setShowTermsModal(false)}
+        >
+          <div className="terms-modal-wrapper" onClick={(e) => e.stopPropagation()}>
             {/* Header */}
             <div className="terms-header-box">
               <div className="terms-header-info">
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--profit)', fontSize: '0.74rem', fontWeight: '800', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+                <div className="terms-kicker-row">
                   <ShieldCheck size={15} />
-                  <span>LEGAL & TRADING DISCLOSURES</span>
+                  <span>LEGAL &amp; TRADING DISCLOSURES</span>
                 </div>
-                <h3 className="terms-modal-title">Terms and Conditions</h3>
+                <h3 id="terms-modal-heading" className="terms-modal-title">
+                  Terms and Conditions
+                </h3>
                 <div className="terms-meta-row">
                   <span className="terms-meta-tag">Effective Date: October 18, 2026</span>
                   <span className="terms-meta-tag">Last Updated: October 18, 2026</span>
@@ -909,9 +1724,9 @@ export const AuthPage = ({
               </div>
               <button
                 type="button"
-                className="btn-close"
+                className="terms-close-btn"
                 onClick={() => setShowTermsModal(false)}
-                title="Close modal"
+                aria-label="Close modal"
               >
                 <X size={18} />
               </button>
@@ -944,7 +1759,7 @@ export const AuthPage = ({
                   <li>The website provides tools for recording, organizing, reviewing, and analyzing trading activities.</li>
                   <li>Features may include trade journals, trading statistics, performance analytics, risk-reward calculations, chart screenshots, trading notes, trading psychology tracking, and historical trade reviews.</li>
                   <li>Additional features may include AI-assisted analysis, trading reports, chart integrations, replay functionality, or third-party integrations.</li>
-                  <li>Features may vary depending on the user's subscription plan, region, or technical availability.</li>
+                  <li>Features may vary depending on the user&apos;s subscription plan, region, or technical availability.</li>
                   <li>The website is intended to support trading discipline, recordkeeping, and self-evaluation.</li>
                 </ol>
               </div>
@@ -1046,7 +1861,7 @@ export const AuthPage = ({
                   <li>The license continues only for as long as reasonably necessary to provide the service, comply with legal obligations, resolve disputes, or enforce legitimate rights.</li>
                   <li>The platform will handle personal data according to its Privacy Policy and applicable law.</li>
                   <li>User content will not be publicly displayed or used for unrelated promotional purposes without an appropriate legal basis or permission where required.</li>
-                  <li>Users must not assume that content entered into a journal is automatically public or automatically private in every circumstance; the platform's actual sharing settings and Privacy Policy govern its handling.</li>
+                  <li>Users must not assume that content entered into a journal is automatically public or automatically private in every circumstance; the platform&apos;s actual sharing settings and Privacy Policy govern its handling.</li>
                 </ol>
               </div>
 
@@ -1107,9 +1922,7 @@ export const AuthPage = ({
                   <div className="terms-section-num">12</div>
                   <h4 className="terms-section-heading">Acceptable Use</h4>
                 </div>
-                <p style={{ margin: '0 0 10px 0', fontSize: '0.84rem', color: '#94a3b8', fontWeight: '600' }}>
-                  Users agree not to:
-                </p>
+                <p className="terms-subnote">Users agree not to:</p>
                 <ol className="terms-points-list">
                   <li>Use the website for illegal activities, fraud, scams, or unauthorized financial services.</li>
                   <li>Hack, disrupt, overload, or interfere with the website, its servers, or other users.</li>
@@ -1117,7 +1930,7 @@ export const AuthPage = ({
                   <li>Introduce malware, viruses, malicious code, or harmful scripts.</li>
                   <li>Scrape, copy, extract, or harvest platform data through unauthorized automated means.</li>
                   <li>Reverse engineer, decompile, or attempt to obtain source code except where applicable law expressly permits it.</li>
-                  <li>Use the platform to infringe another person's intellectual property or privacy rights.</li>
+                  <li>Use the platform to infringe another person&apos;s intellectual property or privacy rights.</li>
                   <li>Resell, redistribute, or commercially exploit platform services without written permission.</li>
                   <li>Manipulate analytics, fabricate performance data, or misrepresent generated reports as independently verified results.</li>
                   <li>Use the platform to distribute spam, deceptive advertisements, or unauthorized promotional material.</li>
@@ -1131,11 +1944,11 @@ export const AuthPage = ({
                   <h4 className="terms-section-heading">Intellectual Property Rights</h4>
                 </div>
                 <ol className="terms-points-list">
-                  <li>The website's software, source code, design, layout, branding, logos, original text, graphics, and proprietary features are owned by or licensed to the website operator.</li>
+                  <li>The website&apos;s software, source code, design, layout, branding, logos, original text, graphics, and proprietary features are owned by or licensed to the website operator.</li>
                   <li>These materials are protected by applicable intellectual property laws.</li>
                   <li>Users receive a limited, revocable, non-exclusive, non-transferable right to use the website for its intended purpose.</li>
                   <li>Users must not copy, reproduce, modify, distribute, publish, or commercially exploit protected platform materials without authorization.</li>
-                  <li>Nothing in these terms transfers ownership of the platform's intellectual property to users.</li>
+                  <li>Nothing in these terms transfers ownership of the platform&apos;s intellectual property to users.</li>
                 </ol>
               </div>
             </div>
@@ -1144,501 +1957,22 @@ export const AuthPage = ({
             <div className="terms-modal-footer-box">
               <button
                 type="button"
-                className="btn-secondary"
-                style={{ width: 'auto', padding: '10px 20px', borderRadius: '10px' }}
+                className="terms-dismiss-btn"
                 onClick={() => setShowTermsModal(false)}
               >
                 Close
               </button>
               <button
                 type="button"
-                className="auth-primary-btn"
-                style={{ width: 'auto', padding: '10px 24px', margin: 0 }}
+                className="auth-primary-btn terms-accept-btn"
                 onClick={() => {
                   setAgreeTerms(true);
+                  setStep2Errors((prev) => ({ ...prev, agreeTerms: '' }));
                   setShowTermsModal(false);
                 }}
               >
-                I Understand & Agree to Terms
+                I Understand &amp; Agree to Terms
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Forgot Password OTP Modal */}
-      {showForgotModal && (
-        <div className="modal-overlay" onClick={() => setShowForgotModal(false)}>
-          <div
-            className="forgot-modal-card"
-            onClick={e => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div className="terms-header-box" style={{ padding: '18px 22px 14px' }}>
-              <div className="terms-header-info">
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <div className="forgot-header-icon-box">
-                    <Key size={17} />
-                  </div>
-                  <div>
-                    <h3 className="terms-modal-title" style={{ fontSize: '1.15rem' }}>
-                      Reset Password
-                    </h3>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
-                      {forgotRecoveryMethod === 'pin' ? 'Fast 4-Digit Security PIN Recovery' : '2-Factor OTP Security Verification'}
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="terms-close-btn"
-                onClick={() => setShowForgotModal(false)}
-                aria-label="Close modal"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="forgot-modal-body" style={{ padding: '20px 22px' }}>
-              {/* Method Switcher Tabs */}
-              {forgotStep !== 3 && (
-                <div style={{ display: 'flex', gap: '8px', marginBottom: '18px', background: 'rgba(255,255,255,0.03)', padding: '4px', borderRadius: '10px' }}>
-                  <button
-                    type="button"
-                    onClick={() => { setForgotRecoveryMethod('pin'); setForgotStep(1); setForgotError(''); }}
-                    style={{
-                      flex: 1,
-                      padding: '8px 12px',
-                      borderRadius: '8px',
-                      border: 'none',
-                      background: forgotRecoveryMethod === 'pin' ? 'var(--bg-card, #0f172a)' : 'transparent',
-                      color: forgotRecoveryMethod === 'pin' ? 'var(--profit, #00f59b)' : 'var(--text-muted, #94a3b8)',
-                      fontWeight: 700,
-                      fontSize: '0.8rem',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px',
-                      transition: 'all 0.15s ease'
-                    }}
-                  >
-                    <ShieldCheck size={14} />
-                    <span>4-Digit PIN (Instant)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setForgotRecoveryMethod('otp'); setForgotStep(1); setForgotError(''); }}
-                    style={{
-                      flex: 1,
-                      padding: '8px 12px',
-                      borderRadius: '8px',
-                      border: 'none',
-                      background: forgotRecoveryMethod === 'otp' ? 'var(--bg-card, #0f172a)' : 'transparent',
-                      color: forgotRecoveryMethod === 'otp' ? 'var(--profit, #00f59b)' : 'var(--text-muted, #94a3b8)',
-                      fontWeight: 700,
-                      fontSize: '0.8rem',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px',
-                      transition: 'all 0.15s ease'
-                    }}
-                  >
-                    <Mail size={14} />
-                    <span>OTP Verification</span>
-                  </button>
-                </div>
-              )}
-
-              {/* Error Banner */}
-              {forgotError && (
-                <div className="auth-feedback-banner error" style={{ margin: '0 0 16px' }}>
-                  <AlertTriangle size={15} />
-                  <span>{forgotError}</span>
-                </div>
-              )}
-
-              {/* Success Banner */}
-              {forgotSuccess && forgotStep !== 3 && (
-                <div className="auth-feedback-banner success" style={{ margin: '0 0 16px' }}>
-                  <CheckCircle2 size={15} />
-                  <span>{forgotSuccess}</span>
-                </div>
-              )}
-
-              {/* PIN METHOD: Direct Reset using 4-digit PIN */}
-              {forgotRecoveryMethod === 'pin' && forgotStep === 1 && (
-                <form onSubmit={handleResetWithPin}>
-                  <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', margin: '0 0 16px', lineHeight: 1.45 }}>
-                    Enter your User ID, 4-digit Security PIN, and new password to reset instantly without waiting for OTP.
-                  </p>
-
-                  {/* Identifier */}
-                  <div className="modern-input-group has-icon-left" style={{ marginBottom: '14px' }}>
-                    <AtSign size={17} className="input-leading-icon" />
-                    <input
-                      type="text"
-                      required
-                      placeholder="Trader User ID (@handle), Email, or Mobile"
-                      value={forgotIdentifier}
-                      onChange={e => setForgotIdentifier(e.target.value)}
-                      className="modern-input"
-                      autoFocus
-                    />
-                  </div>
-
-                  {/* 4-Digit Security PIN */}
-                  <div className="modern-input-group has-icon-left" style={{ marginBottom: '14px', position: 'relative' }}>
-                    <span
-                      style={{
-                        position: 'absolute',
-                        top: '-9px',
-                        left: '12px',
-                        fontSize: '0.68rem',
-                        fontWeight: 700,
-                        color: 'var(--accent-cyan, #00f59b)',
-                        backgroundColor: 'var(--bg-card, #0f172a)',
-                        padding: '0 6px',
-                        borderRadius: '4px',
-                        zIndex: 3,
-                        letterSpacing: '0.4px',
-                        pointerEvents: 'none'
-                      }}
-                    >
-                      4-Digit Security PIN
-                    </span>
-                    <Key size={17} className="input-leading-icon" />
-                    <input
-                      type="password"
-                      required
-                      maxLength={4}
-                      pattern="[0-9]{4}"
-                      inputMode="numeric"
-                      placeholder="• • • • (Enter your 4-digit PIN)"
-                      value={forgotSecurityPin}
-                      onChange={e => setForgotSecurityPin(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
-                      className="modern-input"
-                      style={{ letterSpacing: '4px', fontFamily: 'monospace' }}
-                    />
-                  </div>
-
-                  {/* New Password */}
-                  <div className="modern-input-group has-icon-left has-icon-right" style={{ marginBottom: '14px' }}>
-                    <Lock size={17} className="input-leading-icon" />
-                    <input
-                      type={showForgotNewPassword ? 'text' : 'password'}
-                      required
-                      minLength={8}
-                      placeholder="New Password (min 8 characters)"
-                      value={forgotNewPassword}
-                      onChange={e => setForgotNewPassword(e.target.value)}
-                      className="modern-input"
-                      autoComplete="new-password"
-                    />
-                    <button
-                      type="button"
-                      className="input-trailing-action"
-                      onClick={() => setShowForgotNewPassword(prev => !prev)}
-                      title={showForgotNewPassword ? "Hide password" : "Show password"}
-                    >
-                      {showForgotNewPassword ? <EyeOff size={17} /> : <Eye size={17} />}
-                    </button>
-                  </div>
-
-                  {/* Confirm New Password */}
-                  <div className="modern-input-group has-icon-left" style={{ marginBottom: '18px' }}>
-                    <Lock size={17} className="input-leading-icon" />
-                    <input
-                      type={showForgotNewPassword ? 'text' : 'password'}
-                      required
-                      minLength={8}
-                      placeholder="Confirm New Password"
-                      value={forgotConfirmPassword}
-                      onChange={e => setForgotConfirmPassword(e.target.value)}
-                      className="modern-input"
-                      autoComplete="new-password"
-                    />
-                  </div>
-
-                  <div style={{ display: 'flex', gap: '10px' }}>
-                    <button
-                      type="button"
-                      className="terms-dismiss-btn"
-                      style={{ flex: 1, padding: '11px', fontSize: '0.84rem' }}
-                      onClick={() => setShowForgotModal(false)}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      className="auth-primary-btn"
-                      style={{ flex: 2, margin: 0, padding: '11px', fontSize: '0.84rem' }}
-                      disabled={forgotLoading || !forgotIdentifier.trim() || forgotSecurityPin.length !== 4 || forgotNewPassword.length < 8}
-                    >
-                      {forgotLoading ? (
-                        <>
-                          <div className="auth-spinner" />
-                          <span>Verifying PIN...</span>
-                        </>
-                      ) : (
-                        <>
-                          <ShieldCheck size={15} />
-                          <span>Reset Password with PIN</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {/* OTP METHOD STEP 1: Enter Identifier */}
-              {forgotRecoveryMethod === 'otp' && forgotStep === 1 && (
-                <form onSubmit={handleSendOtp}>
-                  <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', margin: '0 0 18px', lineHeight: 1.5 }}>
-                    Enter your registered User ID, Email address, or Mobile Number
-                  </p>
-
-                  <div className="modern-input-group has-icon-left" style={{ marginBottom: '18px' }}>
-                    <AtSign size={17} className="input-leading-icon" />
-                    <input
-                      type="text"
-                      required
-                      placeholder="User ID (@handle), Email, or Mobile (+91...)"
-                      value={forgotIdentifier}
-                      onChange={e => setForgotIdentifier(e.target.value)}
-                      className="modern-input"
-                      autoFocus
-                    />
-                  </div>
-
-                  <div style={{ display: 'flex', gap: '10px', marginTop: '20px' }}>
-                    <button
-                      type="button"
-                      className="terms-dismiss-btn"
-                      style={{ flex: 1, padding: '11px', fontSize: '0.84rem' }}
-                      onClick={() => setShowForgotModal(false)}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      className="auth-primary-btn"
-                      style={{ flex: 1.8, margin: 0, padding: '11px', fontSize: '0.84rem' }}
-                      disabled={forgotLoading || !forgotIdentifier.trim()}
-                    >
-                      {forgotLoading ? (
-                        <>
-                          <div className="auth-spinner" />
-                          <span>Sending OTP...</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>Send Verification OTP</span>
-                          <ArrowRight size={15} />
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {/* STEP 2: Enter OTP & New Password */}
-              {forgotStep === 2 && (
-                <form onSubmit={handleVerifyAndResetPassword}>
-                  <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginBottom: '14px' }}>
-                    Verification code dispatched to <strong style={{ color: 'var(--text-primary)' }}>{maskedDestination}</strong>.
-                  </div>
-
-                  {/* Dev Mode Instant Auto-Fill Helper if devOtp available */}
-                  {devOtpHint && (
-                    <div className="otp-dev-helper-box">
-                      <div className="otp-dev-helper-badge">Dev Mode Preview</div>
-                      <div style={{ fontSize: '0.82rem', color: '#c084fc' }}>
-                        OTP Code: <strong style={{ fontFamily: 'monospace', fontSize: '1rem', letterSpacing: '2px' }}>{devOtpHint}</strong>
-                      </div>
-                      <button
-                        type="button"
-                        className="otp-autofill-btn"
-                        onClick={() => setForgotOtp(devOtpHint)}
-                      >
-                        Auto-fill
-                      </button>
-                    </div>
-                  )}
-
-                  {/* 6-Digit OTP Input */}
-                  <div style={{ marginBottom: '16px' }}>
-                    <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                      6-Digit Security OTP
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      maxLength={6}
-                      pattern="[0-9]{6}"
-                      inputMode="numeric"
-                      placeholder="• • • • • •"
-                      value={forgotOtp}
-                      onChange={e => setForgotOtp(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
-                      className="modern-input otp-digit-input"
-                      autoFocus
-                    />
-                  </div>
-
-                  {/* 4-Digit Security PIN (Required if configured on account) */}
-                  <div style={{ marginBottom: '16px', position: 'relative' }}>
-                    <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                      4-Digit Security PIN <span style={{ color: 'var(--accent-cyan, #00f59b)', fontWeight: 600, textTransform: 'none' }}>(Mandatory if set on account)</span>
-                    </label>
-                    <div className="modern-input-group has-icon-left">
-                      <Key size={17} className="input-leading-icon" />
-                      <input
-                        type="password"
-                        maxLength={4}
-                        pattern="[0-9]{4}"
-                        inputMode="numeric"
-                        placeholder="• • • • (Enter your 4-digit PIN)"
-                        value={forgotSecurityPin}
-                        onChange={e => setForgotSecurityPin(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
-                        className="modern-input"
-                        style={{ letterSpacing: '4px', fontFamily: 'monospace' }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* New Password */}
-                  <div style={{ marginBottom: '14px' }}>
-                    <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                      New Password
-                    </label>
-                    <div className="modern-input-group has-icon-left has-icon-right">
-                      <Lock size={17} className="input-leading-icon" />
-                      <input
-                        type={showForgotNewPassword ? 'text' : 'password'}
-                        required
-                        minLength={6}
-                        placeholder="At least 6 characters"
-                        value={forgotNewPassword}
-                        onChange={e => setForgotNewPassword(e.target.value)}
-                        className="modern-input"
-                        autoComplete="new-password"
-                      />
-                      <button
-                        type="button"
-                        className="input-trailing-action"
-                        onClick={() => setShowForgotNewPassword(prev => !prev)}
-                        title={showForgotNewPassword ? "Hide password" : "Show password"}
-                      >
-                        {showForgotNewPassword ? <EyeOff size={17} /> : <Eye size={17} />}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Confirm New Password */}
-                  <div style={{ marginBottom: '20px' }}>
-                    <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                      Confirm New Password
-                    </label>
-                    <div className="modern-input-group has-icon-left">
-                      <Lock size={17} className="input-leading-icon" />
-                      <input
-                        type={showForgotNewPassword ? 'text' : 'password'}
-                        required
-                        minLength={6}
-                        placeholder="Re-enter new password"
-                        value={forgotConfirmPassword}
-                        onChange={e => setForgotConfirmPassword(e.target.value)}
-                        className="modern-input"
-                        autoComplete="new-password"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Resend OTP Row */}
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '20px', fontSize: '0.8rem' }}>
-                    <button
-                      type="button"
-                      className="terms-link-btn"
-                      style={{ fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                      onClick={() => setForgotStep(1)}
-                    >
-                      <ArrowLeft size={13} />
-                      <span>Change identifier</span>
-                    </button>
-
-                    {resendCooldown > 0 ? (
-                      <span style={{ color: 'var(--text-secondary)', fontFamily: 'monospace' }}>
-                        Resend code in {Math.floor(resendCooldown / 60)}:{(resendCooldown % 60).toString().padStart(2, '0')}
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="terms-link-btn"
-                        style={{ fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                        onClick={handleResendOtp}
-                        disabled={forgotLoading}
-                      >
-                        <RefreshCw size={13} className={forgotLoading ? 'spin-icon' : ''} />
-                        <span>Resend OTP</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Submit Button */}
-                  <button
-                    type="submit"
-                    className="auth-primary-btn"
-                    style={{ width: '100%', margin: 0, padding: '13px' }}
-                    disabled={forgotLoading || forgotOtp.length !== 6 || forgotNewPassword.length < 6}
-                  >
-                    {forgotLoading ? (
-                      <>
-                        <div className="auth-spinner" />
-                        <span>Verifying & Resetting...</span>
-                      </>
-                    ) : (
-                      <>
-                        <ShieldCheck size={16} />
-                        <span>Reset Password</span>
-                      </>
-                    )}
-                  </button>
-                </form>
-              )}
-
-              {/* STEP 3: Success Screen */}
-              {forgotStep === 3 && (
-                <div style={{ textAlign: 'center', padding: '16px 8px 8px' }}>
-                  <div className="forgot-success-icon-badge">
-                    <CheckCircle2 size={42} strokeWidth={2.5} />
-                  </div>
-                  <h4 className="forgot-success-heading" style={{ fontSize: '1.25rem', margin: '16px 0 8px', fontWeight: 800 }}>
-                    Password Reset Complete
-                  </h4>
-                  <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.6, margin: '0 0 24px' }}>
-                    Your password has been successfully updated. You can now log into TradeJourn using your new password.
-                  </p>
-                  <button
-                    type="button"
-                    className="auth-primary-btn"
-                    style={{ width: '100%', margin: 0, padding: '13px' }}
-                    onClick={() => {
-                      setShowForgotModal(false);
-                      setMode('login');
-                      if (forgotIdentifier.startsWith('@')) {
-                        setLoginId(forgotIdentifier);
-                      }
-                      setLoginPassword('');
-                    }}
-                  >
-                    Proceed to Sign In
-                  </button>
-                </div>
-              )}
             </div>
           </div>
         </div>

@@ -6,6 +6,7 @@
 
 import {
   normalizeTradeResult,
+  normalizeSetupRating,
   getTradeDisplaySide,
   getTradeProfitUSD,
   getTradeR,
@@ -145,7 +146,7 @@ export const getTradeAuditModel = (trade) => {
         ? 'gold'
         : 'loss';
 
-  const setupRating = String(trade.setupRating || '').trim() || 'Not recorded';
+  const setupRating = normalizeSetupRating(trade.setupRating, '') || 'Not recorded';
   const emotion = String(trade.emotion || '').trim() || 'Not recorded';
 
   const rawLevel = String(trade.levelTraded || '').trim();

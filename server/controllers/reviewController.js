@@ -2,6 +2,7 @@ const Trade = require('../models/Trade');
 const { fetchEvaluatedTradesForUser } = require('../services/verifiedTradeService');
 const {
   normalizeTradeResult,
+  normalizeSetupRating,
   isCompletedResult,
   getEffectiveProfitUSD,
   getEffectiveR,
@@ -67,7 +68,7 @@ const computeServerReviewMatrices = (completedList) => {
 
   const sessions = buildReviewBuckets(completedList, (t) => (t.session || 'Unassigned').replace(/\s+session$/i, '').trim() || 'Unassigned');
   const days = buildReviewBuckets(completedList, (t) => getTradeWeekday(t.date));
-  const setups = buildReviewBuckets(completedList, (t) => (t.setupRating || 'No Setup').trim());
+  const setups = buildReviewBuckets(completedList, (t) => normalizeSetupRating(t.setupRating, 'D'));
   const instruments = buildReviewBuckets(completedList, (t) => (t.instrument ? String(t.instrument).trim().toUpperCase() : ''));
 
   const isDragging = (b) => Boolean(b && b.count > 0 && (b.profit < 0 || (b.losses > b.wins && b.profit <= 0)));
@@ -76,8 +77,8 @@ const computeServerReviewMatrices = (completedList) => {
   const sortSetupWorst = (a, b) => {
     if ((a.profit < 0) !== (b.profit < 0)) return a.profit < 0 ? -1 : 1;
     if (a.profit !== b.profit) return a.profit - b.profit;
-    const aHigh = a.name === 'A+' || a.name === 'A';
-    const bHigh = b.name === 'A+' || b.name === 'A';
+    const aHigh = a.name === 'A';
+    const bHigh = b.name === 'A';
     if (aHigh !== bHigh) return aHigh ? 1 : -1;
     return b.lossRate - a.lossRate || b.count - a.count;
   };

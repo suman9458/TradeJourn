@@ -19,7 +19,7 @@ const RAW_ARTICLES = {
         bullets: [
           'Execution core: Instrument, Buy/Sell direction, entry trigger, session (London, New York, Asian), date, and execution timestamp.',
           'Risk parameters: Initial dollar risk, planned Risk:Reward ratio, realized R-multiple, pip gain or loss, and net P&L.',
-          'Classification tags: Setup rating (such as A+, A, B, or No Setup), market bias, confirmation status, and early exit reason.',
+          'Classification tags: Setup rating (A, B, C, or D), market bias, confirmation status, and early exit reason.',
           'Psychological notes & visuals: Emotional state during the trade, explicit mistake tags, chart screenshots showing entry/exit structure, and post-trade notes.'
         ]
       },
@@ -237,7 +237,7 @@ const RAW_ARTICLES = {
         bullets: [
           'Session creep: Executing trades outside your researched active window (such as chasing illiquid afternoon consolidations after your London morning plan).',
           'Revenge stacking: Opening rapid consecutive positions immediately following one or two stop-outs to make back the red day.',
-          'Setup dilution: Logging frequent entries tagged as "No Setup" or unconfirmed "Impulse" setups.',
+          'Setup dilution: Logging frequent entries tagged as "D" (low edge) or unconfirmed impulse setups.',
           'Daily cap breaches: Exceeding your playbook maximum daily trade allowance or daily risk limit.'
         ]
       },
@@ -253,7 +253,7 @@ const RAW_ARTICLES = {
           lines: [
             'Days with 1-2 trades: 72% Win Rate, +$820 Net Profit',
             'Days with 3+ trades (including post-loss NY entries): -$410 Net Drawdown on Dec 15 alone',
-            'Common tags on extra trades: Mistake = "Revenge Trading" / Setup = "No Setup"'
+            'Common tags on extra trades: Mistake = "Revenge Trading" / Setup = "D"'
           ]
         }
       },
@@ -279,7 +279,7 @@ const RAW_ARTICLES = {
       {
         question: 'Can TradeJourn automatically detect overtrading patterns?',
         answer:
-          'Yes. Deep Analytics isolates "No Setup" cost and mistake categories, Daily Profit Calendar highlights high-volume drawdown days, and the AI Trading Coach flags losses clustered after consecutive losing streaks.'
+          'Yes. Deep Analytics isolates "D" setup cost and mistake categories, Daily Profit Calendar highlights high-volume drawdown days, and the AI Trading Coach flags losses clustered after consecutive losing streaks.'
       }
     ],
     conclusion:
@@ -318,7 +318,7 @@ const RAW_ARTICLES = {
         heading: '3. Identify Top Strength and Top Leak to Fix Next Week',
         paragraphs: [
           'TradeJourn’s Performance Reviews page automatically contrasts Sessions/Days/Setups to Avoid alongside High-Expectancy Strengths across your 7-day rolling and 30-day macro windows.',
-          'Pick exactly one concrete habit adjustment for Monday—such as dropping an underperforming NY afternoon window or eliminating early exits on A+ setups.'
+          'Pick exactly one concrete habit adjustment for Monday—such as dropping an underperforming NY afternoon window or eliminating early exits on A setups.'
         ]
       }
     ],

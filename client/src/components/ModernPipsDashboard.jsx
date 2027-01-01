@@ -13,10 +13,16 @@ import { TradeDirectionCard } from './TradeDirectionCard';
 import { api } from '../services/api';
 import { useCountUp } from '../utils/countUp';
 import { createSmoothPathD } from '../utils/smoothPath';
+import {
+  buildDailyPerformanceSeries,
+  buildWeeklyPerformanceSeries,
+  buildMonthlyPerformanceSeries,
+  buildYearlyPerformanceSeries,
+  resolveActivePerformancePointIndex
+} from '../utils/performanceChartMetrics';
 import { compressImageFile, processAndUploadChartImage, getTradeImages, processAndUploadMultipleImages } from '../utils/imageHelper';
 import {
   normalizeTradeResult,
-  isCompletedTrade,
   isWinningTrade,
   isLosingTrade,
   isBreakEvenTrade,
@@ -63,8 +69,6 @@ const toSafeNum = (val, fallback = 0) => {
   const n = Number(val);
   return Number.isFinite(n) ? n : fallback;
 };
-
-const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export const formatProfitShort = (num, symbol = '$') => {
   if (num === null || num === undefined) return null;
@@ -582,331 +586,39 @@ export const ModernPipsDashboard = ({
     };
   }, [breakdowns, allTrades, format]);
 
-  // Helper for ISO week calculations (parsed strictly in local calendar coordinates)
-  const getISOWeekDetails = (dateStr) => {
-    try {
-      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dateStr || ''));
-      if (!m) return null;
-      const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-      if (isNaN(d.getTime())) return null;
-      d.setDate(d.getDate() + 3 - (d.getDay() + 6) % 7);
-      const week1 = new Date(d.getFullYear(), 0, 4);
-      const weekNo = 1 + Math.round(((d.getTime() - week1.getTime()) / 86400000 - 3 + (week1.getDay() + 6) % 7) / 7);
-      return { week: weekNo, year: d.getFullYear() };
-    } catch {
-      return null;
-    }
-  };
+  // 1A. DYNAMIC DAILY PERFORMANCE (Cumulative balance carried forward across years)
+  const dailyPipsData = useMemo(() => buildDailyPerformanceSeries({
+    effectiveBreakdowns,
+    breakdowns,
+    allTrades,
+    selectedYear,
+    formatCompact
+  }), [effectiveBreakdowns, breakdowns, allTrades, selectedYear, formatCompact]);
 
-  // 1A. DYNAMIC DAILY PERFORMANCE (Audited per trading day from full-history server aggregations)
-  const dailyPipsData = useMemo(() => {
-    if (Array.isArray(effectiveBreakdowns?.daily)) {
-      const yearDays = effectiveBreakdowns.daily
-        .filter(item => item?._id && String(item._id).startsWith(selectedYear))
-        .sort((a, b) => String(a._id).localeCompare(String(b._id)));
-      if (yearDays.length > 0) {
-        const displayDates = yearDays.length > 14 ? yearDays.slice(-14) : yearDays;
-        return displayDates.map(item => {
-          const dStr = String(item._id || '');
-          const parts = dStr.split('-');
-          const monthNum = parseInt(parts[1], 10) - 1;
-          const monthName = MONTH_NAMES[monthNum] || parts[1] || '';
-          const dayNum = parseInt(parts[2], 10) || 1;
-          return {
-            id: dStr,
-            label: `${dayNum}`,
-            fullTitle: `${dayNum} ${monthName} ${parts[0] || ''}`.trim(),
-            date: dStr,
-            pips: Math.round(toSafeNum(item.pips)),
-            profitUSD: Math.round(toSafeNum(item.profitUSD)),
-            profitText: formatCompact(toSafeNum(item.profitUSD)),
-            rTotal: Number(toSafeNum(item.rTotal).toFixed(1)),
-            tradesCount: toSafeNum(item.count),
-            wins: toSafeNum(item.wins),
-            losses: toSafeNum(item.losses)
-          };
-        });
-      }
-      const daysOfWeek = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-      return daysOfWeek.map((d, i) => ({
-        id: `day-${i}`,
-        label: d,
-        fullTitle: `${d} (No Trades)`,
-        pips: 0,
-        profitUSD: 0,
-        profitText: null,
-        rTotal: 0,
-        tradesCount: 0,
-        wins: 0,
-        losses: 0
-      }));
-    }
+  // 1B. DYNAMIC WEEKLY PERFORMANCE (Cumulative balance carried forward across years)
+  const weeklyPipsData = useMemo(() => buildWeeklyPerformanceSeries({
+    effectiveBreakdowns,
+    breakdowns,
+    allTrades,
+    selectedYear,
+    formatCompact
+  }), [effectiveBreakdowns, breakdowns, allTrades, selectedYear, formatCompact]);
 
-    const yearTrades = allTrades.filter(t => t?.date && String(t.date).startsWith(selectedYear));
-    const dayMap = {};
+  // 1C. DYNAMIC MONTHLY PERFORMANCE (Jan - Dec cumulative carry-forward balance for selectedYear)
+  const monthlyPipsData = useMemo(() => buildMonthlyPerformanceSeries({
+    breakdowns,
+    allTrades,
+    selectedYear,
+    formatCompact
+  }), [breakdowns, allTrades, selectedYear, formatCompact]);
 
-    yearTrades.forEach(t => {
-      const d = t.date;
-      if (!dayMap[d]) {
-        dayMap[d] = {
-          date: d,
-          pips: 0,
-          rTotal: 0,
-          profitUSD: 0,
-          tradesCount: 0,
-          wins: 0,
-          losses: 0
-        };
-      }
-      dayMap[d].pips += getTradePips(t);
-      dayMap[d].rTotal += getTradeR(t);
-      dayMap[d].profitUSD += getTradeTakeProfitUSD(t);
-      dayMap[d].tradesCount += 1;
-      if (isWinningTrade(t)) dayMap[d].wins += 1;
-      if (isLosingTrade(t)) dayMap[d].losses += 1;
-    });
-
-    const dates = Object.keys(dayMap).sort();
-
-    if (dates.length > 0) {
-      const displayDates = dates.length > 14 ? dates.slice(-14) : dates;
-      return displayDates.map(dStr => {
-        const item = dayMap[dStr];
-        const parts = dStr.split('-');
-        const monthNum = parseInt(parts[1], 10) - 1;
-        const monthName = MONTH_NAMES[monthNum] || parts[1];
-        const dayNum = parseInt(parts[2], 10);
-        return {
-          id: dStr,
-          label: `${dayNum}`,
-          fullTitle: `${dayNum} ${monthName} ${parts[0]}`,
-          date: dStr,
-          pips: Math.round(item.pips),
-          profitUSD: Math.round(item.profitUSD || 0),
-          profitText: formatCompact(item.profitUSD || 0),
-          rTotal: Number(toSafeNum(item.rTotal).toFixed(1)),
-          tradesCount: item.tradesCount,
-          wins: item.wins,
-          losses: item.losses
-        };
-      });
-    }
-
-    const daysOfWeek = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    return daysOfWeek.map((d, i) => ({
-      id: `day-${i}`,
-      label: d,
-      fullTitle: `${d} (No Trades)`,
-      pips: 0,
-      profitUSD: 0,
-      profitText: null,
-      rTotal: 0,
-      tradesCount: 0,
-      wins: 0,
-      losses: 0
-    }));
-  }, [effectiveBreakdowns, allTrades, selectedYear, formatCompact]);
-
-  // 1B. DYNAMIC WEEKLY PERFORMANCE (Audited per calendar week from full-history daily buckets)
-  const weeklyPipsData = useMemo(() => {
-    const weekMap = {};
-    if (Array.isArray(effectiveBreakdowns?.daily)) {
-      effectiveBreakdowns.daily
-        .filter(item => item?._id && String(item._id).startsWith(selectedYear))
-        .forEach(item => {
-          const wk = getISOWeekDetails(item._id);
-          if (!wk) return;
-          const key = `W${String(wk.week).padStart(2, '0')}`;
-          if (!weekMap[key]) {
-            weekMap[key] = {
-              key,
-              weekNum: wk.week,
-              pips: 0,
-              rTotal: 0,
-              profitUSD: 0,
-              tradesCount: 0,
-              wins: 0,
-              losses: 0,
-              dates: []
-            };
-          }
-          weekMap[key].pips += Number(item.pips || 0);
-          weekMap[key].rTotal += Number(item.rTotal || 0);
-          weekMap[key].profitUSD += Number(item.profitUSD || 0);
-          weekMap[key].tradesCount += Number(item.count || 0);
-          weekMap[key].wins += Number(item.wins || 0);
-          weekMap[key].losses += Number(item.losses || 0);
-          weekMap[key].dates.push(item._id);
-        });
-    } else {
-      const yearTrades = allTrades.filter(t => t?.date && String(t.date).startsWith(selectedYear));
-      yearTrades.forEach(t => {
-        const wk = getISOWeekDetails(t.date);
-        if (!wk) return;
-        const key = `W${String(wk.week).padStart(2, '0')}`;
-        if (!weekMap[key]) {
-          weekMap[key] = {
-            key,
-            weekNum: wk.week,
-            pips: 0,
-            rTotal: 0,
-            profitUSD: 0,
-            tradesCount: 0,
-            wins: 0,
-            losses: 0,
-            dates: []
-          };
-        }
-        weekMap[key].pips += toSafeNum(getTradePips(t));
-        weekMap[key].rTotal += toSafeNum(getTradeR(t));
-        weekMap[key].profitUSD += toSafeNum(getTradeTakeProfitUSD(t));
-        weekMap[key].tradesCount += 1;
-        if (isWinningTrade(t)) weekMap[key].wins += 1;
-        if (isLosingTrade(t)) weekMap[key].losses += 1;
-        weekMap[key].dates.push(String(t.date));
-      });
-    }
-
-    const weekKeys = Object.keys(weekMap).sort((a, b) => weekMap[a].weekNum - weekMap[b].weekNum);
-
-    if (weekKeys.length > 0) {
-      const displayWeeks = weekKeys.length > 12 ? weekKeys.slice(-12) : weekKeys;
-      return displayWeeks.map(k => {
-        const item = weekMap[k];
-        const minDate = item.dates.slice().sort()[0];
-        let subStr = '';
-        if (minDate) {
-          const parts = String(minDate).split('-');
-          const mIdx = parseInt(parts[1], 10) - 1;
-          subStr = ` (${MONTH_NAMES[mIdx] || ''})`;
-        }
-        return {
-          id: k,
-          label: `${item.weekNum}`,
-          fullTitle: `Week ${item.weekNum}${subStr} ${selectedYear}`,
-          pips: Math.round(toSafeNum(item.pips)),
-          profitUSD: Math.round(toSafeNum(item.profitUSD)),
-          profitText: formatCompact(toSafeNum(item.profitUSD)),
-          rTotal: Number(toSafeNum(item.rTotal).toFixed(1)),
-          tradesCount: item.tradesCount,
-          wins: item.wins,
-          losses: item.losses
-        };
-      });
-    }
-
-    return [
-      { id: 'W1', label: '1', fullTitle: 'Week 1', pips: 0, profitUSD: 0, profitText: null, rTotal: 0, tradesCount: 0, wins: 0, losses: 0 },
-      { id: 'W2', label: '2', fullTitle: 'Week 2', pips: 0, profitUSD: 0, profitText: null, rTotal: 0, tradesCount: 0, wins: 0, losses: 0 },
-      { id: 'W3', label: '3', fullTitle: 'Week 3', pips: 0, profitUSD: 0, profitText: null, rTotal: 0, tradesCount: 0, wins: 0, losses: 0 },
-      { id: 'W4', label: '4', fullTitle: 'Week 4', pips: 0, profitUSD: 0, profitText: null, rTotal: 0, tradesCount: 0, wins: 0, losses: 0 },
-      { id: 'W5', label: '5', fullTitle: 'Week 5', pips: 0, profitUSD: 0, profitText: null, rTotal: 0, tradesCount: 0, wins: 0, losses: 0 }
-    ];
-  }, [effectiveBreakdowns, allTrades, selectedYear, formatCompact]);
-
-  // 1C. DYNAMIC MONTHLY PERFORMANCE (Jan - Dec for selectedYear)
-  const monthlyPipsData = useMemo(() => {
-    const serverMonthly = Array.isArray(breakdowns?.monthly) ? breakdowns.monthly : null;
-    return MONTH_NAMES.map((monthName, idx) => {
-      const mStr = String(idx + 1).padStart(2, '0');
-      const prefix = `${selectedYear}-${mStr}`;
-
-      if (serverMonthly) {
-        const mItem = serverMonthly.find(m => m?._id === prefix);
-        const count = toSafeNum(mItem?.count);
-        const pips = toSafeNum(mItem?.totalPips);
-        const profitUSD = toSafeNum(mItem?.totalProfitUSD);
-        const rTotal = toSafeNum(mItem?.totalR);
-        const wins = toSafeNum(mItem?.wins);
-        const losses = toSafeNum(mItem?.losses);
-        return {
-          id: monthName,
-          label: monthName,
-          fullTitle: `${monthName} ${selectedYear}`,
-          month: monthName,
-          monthNum: idx + 1,
-          pips: Math.round(pips),
-          profitUSD: Math.round(profitUSD),
-          profitText: count > 0 ? formatCompact(profitUSD) : null,
-          rTotal: Number(toSafeNum(rTotal).toFixed(1)),
-          tradesCount: count,
-          wins,
-          losses
-        };
-      }
-
-      const monthTrades = allTrades.filter(t => t?.date && String(t.date).startsWith(prefix));
-      const pips = monthTrades.reduce((sum, t) => sum + toSafeNum(getTradePips(t)), 0);
-      const profitUSD = monthTrades.reduce((sum, t) => sum + toSafeNum(getTradeTakeProfitUSD(t)), 0);
-      const rTotal = monthTrades.reduce((sum, t) => sum + toSafeNum(getTradeR(t)), 0);
-      const wins = monthTrades.filter(isWinningTrade).length;
-      const losses = monthTrades.filter(isLosingTrade).length;
-
-      return {
-        id: monthName,
-        label: monthName,
-        fullTitle: `${monthName} ${selectedYear}`,
-        month: monthName,
-        monthNum: idx + 1,
-        pips: Math.round(pips),
-        profitUSD: Math.round(profitUSD),
-        profitText: monthTrades.length > 0 ? formatCompact(profitUSD) : null,
-        rTotal: Number(toSafeNum(rTotal).toFixed(1)),
-        tradesCount: monthTrades.length,
-        wins,
-        losses
-      };
-    });
-  }, [breakdowns, allTrades, selectedYear, formatCompact]);
-
-  // 1D. DYNAMIC YEARLY PERFORMANCE (Audited across all available years)
-  const yearlyPipsData = useMemo(() => {
-    const sortedYears = [...availableYears].sort();
-    const serverYearly = Array.isArray(breakdowns?.yearly) ? breakdowns.yearly : null;
-    return sortedYears.map(y => {
-      if (serverYearly) {
-        const yItem = serverYearly.find(item => item?._id === y);
-        const count = yItem?.count || 0;
-        const pips = Number(yItem?.totalPips || 0);
-        const profitUSD = Number(yItem?.totalProfitUSD || 0);
-        const rTotal = Number(yItem?.totalR || 0);
-        return {
-          id: y,
-          label: y,
-          fullTitle: `Year ${y}`,
-          year: y,
-          pips: Math.round(pips),
-          profitUSD: Math.round(profitUSD),
-          profitText: count > 0 ? formatCompact(profitUSD) : null,
-          rTotal: Number(toSafeNum(rTotal).toFixed(1)),
-          tradesCount: count,
-          wins: yItem?.wins || 0,
-          losses: yItem?.losses || 0
-        };
-      }
-
-      const yearTrades = allTrades.filter(t => t?.date && String(t.date).startsWith(y));
-      const pips = yearTrades.reduce((sum, t) => sum + getTradePips(t), 0);
-      const profitUSD = yearTrades.reduce((sum, t) => sum + getTradeTakeProfitUSD(t), 0);
-      const rTotal = yearTrades.reduce((sum, t) => sum + getTradeR(t), 0);
-      const wins = yearTrades.filter(isWinningTrade).length;
-      const losses = yearTrades.filter(isLosingTrade).length;
-
-      return {
-        id: y,
-        label: y,
-        fullTitle: `Year ${y}`,
-        year: y,
-        pips: Math.round(pips),
-        profitUSD: Math.round(profitUSD),
-        profitText: yearTrades.length > 0 ? formatCompact(profitUSD) : null,
-        rTotal: Number(toSafeNum(rTotal).toFixed(1)),
-        tradesCount: yearTrades.length,
-        wins,
-        losses
-      };
-    });
-  }, [breakdowns, allTrades, availableYears, formatCompact]);
+  // 1D. DYNAMIC YEARLY PERFORMANCE (Cumulative balance audited across all available years)
+  const yearlyPipsData = useMemo(() => buildYearlyPerformanceSeries({
+    breakdowns,
+    allTrades,
+    availableYears,
+    formatCompact
+  }), [breakdowns, allTrades, availableYears, formatCompact]);
 
   // Active dataset based on selected performance period
   const activePerformanceData = useMemo(() => {
@@ -1282,10 +994,10 @@ export const ModernPipsDashboard = ({
                 {performancePeriod === 'yearly' && 'Yearly Performance'}
               </h3>
               <p className="panel-sub">
-                {performancePeriod === 'daily' && 'Net profit/loss audited per trading day'}
-                {performancePeriod === 'weekly' && 'Net profit/loss audited per calendar week'}
-                {performancePeriod === 'monthly' && 'Net profit/loss audited per calendar month'}
-                {performancePeriod === 'yearly' && 'Net profit/loss audited per calendar year'}
+                {performancePeriod === 'daily' && 'Cumulative balance carried forward per trading day'}
+                {performancePeriod === 'weekly' && 'Cumulative balance carried forward per calendar week'}
+                {performancePeriod === 'monthly' && 'Cumulative balance carried forward per calendar month'}
+                {performancePeriod === 'yearly' && 'Cumulative balance carried forward per calendar year'}
               </p>
             </div>
 
@@ -1407,7 +1119,7 @@ export const ModernPipsDashboard = ({
                   const y = Math.max(20, Math.min(200, rawY));
                   const isPositive = convertedProfit >= 0;
                   const rawXPercent = (centerX / 520) * 100;
-                  const leftPercent = Math.max(16, Math.min(84, rawXPercent));
+                  const leftPercent = Math.max(24, Math.min(76, rawXPercent));
                   const topPercent = Math.max(8, Math.min(82, (y / 220) * 100));
 
                   return {
@@ -1430,13 +1142,11 @@ export const ModernPipsDashboard = ({
                   ? `${linePath} L ${lastPt.x.toFixed(1)},${zeroY} L ${firstPt.x.toFixed(1)},${zeroY} Z`
                   : '';
 
-                let currentIdx = plotted.length - 1;
-                for (let k = plotted.length - 1; k >= 0; k--) {
-                  if ((plotted[k]?.d?.tradesCount || 0) > 0) {
-                    currentIdx = k;
-                    break;
-                  }
-                }
+                const currentIdx = resolveActivePerformancePointIndex(items, {
+                  performancePeriod,
+                  selectedYear,
+                  todayStr: getLocalTodayDateString()
+                });
                 const currentPt = plotted[currentIdx];
                 const currentWaveColor = currentPt?.isPositive ? '#0284c7' : '#ef4444';
                 const currentWaveRingFill = currentPt?.isPositive ? 'rgba(14, 165, 233, 0.16)' : 'rgba(239, 68, 68, 0.16)';
@@ -1509,7 +1219,7 @@ export const ModernPipsDashboard = ({
 
                     {plotted.map(({ d, x, y, isPositive, perfItemWithPos }, i) => {
                       const isHovered = hoveredPerfItem?.id === d.id;
-                      const dotColor = d.tradesCount > 0
+                      const dotColor = (d.tradesCount > 0 || (d.carriedForward && d.profitUSD !== 0))
                         ? (isPositive ? '#0284c7' : '#ef4444')
                         : '#94a3b8';
 
@@ -1635,7 +1345,9 @@ export const ModernPipsDashboard = ({
                   position: 'absolute',
                   left: `${hoveredPerfItem.leftPercent ?? 50}%`,
                   top: `${hoveredPerfItem.topPercent ?? 20}%`,
-                  transform: 'translate(-50%, calc(-100% - 10px))',
+                  transform: (hoveredPerfItem.topPercent ?? 20) < 34
+                    ? 'translate(-50%, 14px)'
+                    : 'translate(-50%, calc(-100% - 10px))',
                   pointerEvents: 'none',
                   transition: 'left 0.15s ease, top 0.15s ease',
                   zIndex: 25
@@ -1662,7 +1374,13 @@ export const ModernPipsDashboard = ({
                   </span>
                 </div>
                 <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginTop: '4px' }}>
-                  {hoveredPerfItem.tradesCount} {hoveredPerfItem.tradesCount === 1 ? 'trade' : 'trades'} ({hoveredPerfItem.wins}W / {hoveredPerfItem.losses}L)
+                  {hoveredPerfItem.isCarryBaseline
+                    ? 'Opening balance carried forward from prior year'
+                    : hoveredPerfItem.tradesCount > 0
+                      ? `Period P&L: ${format(hoveredPerfItem.periodProfitUSD ?? hoveredPerfItem.profitUSD, { showSign: true, decimals: 0 })} (${(hoveredPerfItem.periodPips ?? hoveredPerfItem.pips) >= 0 ? '+' : ''}${hoveredPerfItem.periodPips ?? hoveredPerfItem.pips} Pips) • ${hoveredPerfItem.tradesCount} ${hoveredPerfItem.tradesCount === 1 ? 'trade' : 'trades'} (${hoveredPerfItem.wins}W / ${hoveredPerfItem.losses}L)`
+                      : hoveredPerfItem.carriedForward
+                        ? 'Balance carried forward • 0 trades in this period'
+                        : '0 trades (0W / 0L)'}
                 </div>
               </div>
             )}

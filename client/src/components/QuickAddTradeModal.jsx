@@ -89,6 +89,7 @@ export const QuickAddTradeModal = ({
   const baselineFormRef = useRef(null);
   const baselineCustomInstRef = useRef('');
   const previousFocusRef = useRef(null);
+  const lastStepChangeAtRef = useRef(0);
   const currencyRef = useRef({ currency, convert });
 
   useEffect(() => {
@@ -399,6 +400,7 @@ export const QuickAddTradeModal = ({
 
     if (targetStep < currentStep) {
       setError('');
+      lastStepChangeAtRef.current = Date.now();
       setCurrentStep(targetStep);
       return;
     }
@@ -411,6 +413,7 @@ export const QuickAddTradeModal = ({
         instrumentQuery
       });
       if (!check.valid) {
+        lastStepChangeAtRef.current = Date.now();
         setCurrentStep(check.step);
         setError(check.message);
         focusFieldById(check.fieldId);
@@ -419,10 +422,15 @@ export const QuickAddTradeModal = ({
     }
 
     setError('');
+    lastStepChangeAtRef.current = Date.now();
     setCurrentStep(targetStep);
   };
 
-  const handleContinue = () => {
+  const handleContinue = (e) => {
+    if (e && typeof e.preventDefault === 'function') {
+      e.preventDefault();
+      e.stopPropagation();
+    }
     const check = validateStepFields(currentStep, {
       form,
       isOtherInstrument,
@@ -435,11 +443,13 @@ export const QuickAddTradeModal = ({
       return;
     }
     setError('');
+    lastStepChangeAtRef.current = Date.now();
     setCurrentStep((prev) => Math.min(3, prev + 1));
   };
 
   const handleBack = () => {
     setError('');
+    lastStepChangeAtRef.current = Date.now();
     setCurrentStep((prev) => Math.max(1, prev - 1));
   };
 
@@ -582,6 +592,11 @@ export const QuickAddTradeModal = ({
 
     if (currentStep < 3) {
       handleContinue();
+      return;
+    }
+
+    // Prevent synthetic browser form submission or double-click firing right as Step 2 advances into Step 3
+    if (Date.now() - lastStepChangeAtRef.current < 180) {
       return;
     }
 
@@ -952,6 +967,7 @@ export const QuickAddTradeModal = ({
               {currentStep === 1 ? (
                 <>
                   <button
+                    key="at-btn-step1-cancel"
                     type="button"
                     className="at-btn-secondary"
                     onClick={requestSafeClose}
@@ -960,6 +976,7 @@ export const QuickAddTradeModal = ({
                     Cancel
                   </button>
                   <button
+                    key="at-btn-step1-continue"
                     type="button"
                     className="at-btn-primary"
                     onClick={handleContinue}
@@ -971,6 +988,7 @@ export const QuickAddTradeModal = ({
               ) : currentStep === 2 ? (
                 <>
                   <button
+                    key="at-btn-step2-back"
                     type="button"
                     className="at-btn-secondary"
                     onClick={handleBack}
@@ -980,6 +998,7 @@ export const QuickAddTradeModal = ({
                     <span>Back</span>
                   </button>
                   <button
+                    key="at-btn-step2-continue"
                     type="button"
                     className="at-btn-primary"
                     onClick={handleContinue}
@@ -991,6 +1010,7 @@ export const QuickAddTradeModal = ({
               ) : (
                 <>
                   <button
+                    key="at-btn-step3-back"
                     type="button"
                     className="at-btn-secondary"
                     onClick={handleBack}
@@ -1000,6 +1020,7 @@ export const QuickAddTradeModal = ({
                     <span>Back</span>
                   </button>
                   <button
+                    key="at-btn-step3-save"
                     type="submit"
                     form="at-trade-form"
                     className="at-btn-primary"

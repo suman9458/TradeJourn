@@ -1,54 +1,161 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import {
   ArrowRight,
-  BarChart2,
-  Brain,
-  Calendar,
-  Camera,
+  BarChart3,
+  Bot,
+  CalendarDays,
   CheckCircle2,
   ChevronDown,
-  Cpu,
-  Download,
-  FileSpreadsheet,
-  Flame,
   Layers,
+  LayoutDashboard,
+  Maximize2,
   Play,
-  Scale,
   ShieldCheck,
-  Target,
-  TrendingUp
+  Sparkles,
+  UploadCloud,
+  X
 } from 'lucide-react';
 import {
-  CORE_FEATURES,
   DEMO_TRADES,
-  FEATURED_EXAMPLE_TRADE,
-  HOW_IT_WORKS_STEPS,
   LANDING_FAQS,
-  TRADER_PROBLEMS,
   computeDemoMetrics
 } from '../../data/demoLandingData';
-import { InteractiveDemoPreview } from './InteractiveDemoPreview';
 
-const FEATURE_ICONS = {
-  'digital-journal': FileSpreadsheet,
-  'advanced-analytics': BarChart2,
-  'ai-coach': Brain,
-  screenshots: Camera,
-  psychology: Flame,
-  'risk-drawdown': ShieldCheck,
-  reviews: Target,
-  calendar: Calendar,
-  'strategy-playbook': Layers,
-  'mt5-sync': Cpu,
-  'export-reports': Download,
-  'multi-currency': Scale
-};
+const HERO_TABS = [
+  {
+    id: 'dashboard',
+    label: 'Dashboard',
+    icon: LayoutDashboard,
+    caption: 'Live Equity Curve, KPIs & Win Rate',
+    pathLabel: 'tradejourn.com/dashboard',
+    getSrc: (mode) => `/showcase/dashboard-${mode}.webp`,
+    alt: 'TradeJourn trading dashboard showing net profit, equity curve, win rate donut chart, and monthly performance'
+  },
+  {
+    id: 'analytics',
+    label: 'Deep Analytics',
+    icon: BarChart3,
+    caption: 'Setup Quality, Sessions & Emotional Matrix',
+    pathLabel: 'tradejourn.com/analytics',
+    getSrc: (mode) => `/showcase/analytics-${mode}.webp`,
+    alt: 'TradeJourn deep analytics showing Setup Quality grades A to D, Session win rates, Weekdays bar chart, and Market Bias'
+  },
+  {
+    id: 'calendar',
+    label: 'P&L Calendar',
+    icon: CalendarDays,
+    caption: 'Day-by-Day Heatmap & Weekly Totals',
+    pathLabel: 'tradejourn.com/calendar',
+    getSrc: (mode) => `/showcase/calendar-${mode}.webp`,
+    alt: 'TradeJourn interactive P&L trading calendar showing daily profit heatmaps and weekly performance summaries'
+  },
+  {
+    id: 'coach',
+    label: 'AI Coach',
+    icon: Bot,
+    caption: 'Personalized Trade & Mistake Audits',
+    pathLabel: 'tradejourn.com/ai-coach',
+    getSrc: (mode) => `/showcase/aicoach-${mode}.webp`,
+    alt: 'TradeJourn AI Trading Coach analyzing A vs C setup expectancy and behavioral capital leaks'
+  }
+];
 
-export const LandingPage = ({ onNavigate, onExploreDemo, demoLoading = false }) => {
-  const [showcaseTab, setShowcaseTab] = useState('entry');
+const BENTO_CARDS = [
+  {
+    id: 'addtrade',
+    badge: '3-Step Guided Entry',
+    title: 'Log Trades in Under 20 Seconds',
+    description: 'Capture instrument, side, session, A/B/C/D rating, and planned Risk-to-Reward inside a clean, distraction-free workflow.',
+    linkLabel: 'See 3-step workflow',
+    linkPath: '/how-it-works',
+    getSrc: (mode) => `/showcase/addtrade-${mode}.webp`,
+    alt: 'TradeJourn 3-step Add Trade modal showing instrument selector, BUY or SELL toggle, session detection, and A B C D setup ratings'
+  },
+  {
+    id: 'audit',
+    badge: 'Tamper-Verified Ledger',
+    title: 'Audit Every Trade With Complete Context',
+    description: 'Inspect net R-multiple, discipline score out of 100, entry triggers, annotated candlestick charts, and structured lesson notes.',
+    linkLabel: 'Explore journal tools',
+    linkPath: '/trading-journal',
+    getSrc: (mode) => `/showcase/audit-${mode}.webp`,
+    alt: 'TradeJourn Trade Audit modal showing XAUUSD BUY trade summary, discipline ring score, setup emotion badge, and technical chart preview'
+  }
+];
+
+const CAPABILITY_PILLS = [
+  {
+    icon: UploadCloud,
+    title: 'MT5 Auto-Sync & CSV',
+    text: 'Sync live or funded MT5 terminals automatically or import broker history cleanly.',
+    path: '/features'
+  },
+  {
+    icon: Layers,
+    title: 'Setup A–D Expectancy',
+    text: 'Compare setup grades, sessions, pairs, and weekdays to scale your proven edge.',
+    path: '/trading-analytics'
+  },
+  {
+    icon: Bot,
+    title: 'Behavioral AI Audits',
+    text: 'Pinpoint revenge trades, early exits, and emotional leaks directly from journal data.',
+    path: '/ai-trading-coach'
+  },
+  {
+    icon: ShieldCheck,
+    title: 'Cryptographic Integrity',
+    text: 'HMAC-verified trade records, discipline audits, and encrypted profile security.',
+    path: '/about'
+  }
+];
+
+const COMPACT_WORKFLOW = [
+  {
+    num: '01',
+    title: 'Log or Auto-Sync Trades',
+    text: 'Connect MT5 terminals or capture executions in 3 fast steps with screenshots and emotions.'
+  },
+  {
+    num: '02',
+    title: 'Spot Hidden Leaks Fast',
+    text: 'Break down win rate, R-multiples, sessions, and mistake costs in interactive charts.'
+  },
+  {
+    num: '03',
+    title: 'Compound Your Best Edge',
+    text: 'Turn weekly AI reviews and A-grade setup data into repeatable daily discipline.'
+  }
+];
+
+export const LandingPage = ({
+  onNavigate,
+  onExploreDemo,
+  demoLoading = false,
+  theme = 'dark'
+}) => {
+  const mode = theme === 'light' ? 'light' : 'dark';
+  const [heroTabId, setHeroTabId] = useState('dashboard');
   const [openFaqIdx, setOpenFaqIdx] = useState(0);
+  const [showAllFaqs, setShowAllFaqs] = useState(false);
+  const [lightboxShot, setLightboxShot] = useState(null);
 
   const demoMetrics = useMemo(() => computeDemoMetrics(DEMO_TRADES), []);
+  const activeHeroTab = useMemo(
+    () => HERO_TABS.find((t) => t.id === heroTabId) || HERO_TABS[0],
+    [heroTabId]
+  );
+
+  const visibleFaqs = showAllFaqs ? LANDING_FAQS : LANDING_FAQS.slice(0, 5);
+
+  useEffect(() => {
+    if (!lightboxShot) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setLightboxShot(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxShot]);
 
   const handleNav = (e, path) => {
     if (!onNavigate) return;
@@ -58,483 +165,353 @@ export const LandingPage = ({ onNavigate, onExploreDemo, demoLoading = false }) 
   };
 
   return (
-    <div className="pub-landing">
-      {/* B. HERO SECTION */}
-      <section className="pub-hero-section">
-        <div className="pub-container pub-hero-grid">
-          <div className="pub-hero-copy">
-            <div className="pub-eyebrow">
-              <span>Digital Trading Journal &amp; Performance Analytics</span>
+    <div className="pub-landing pub-hv2-root">
+      {/* 1. ATMOSPHERIC HERO + LIVE SCREENSHOT STAGE */}
+      <section className="pub-hv2-hero">
+        <div className="pub-hv2-hero-glow" aria-hidden="true" />
+        <div className="pub-hv2-hero-grid-bg" aria-hidden="true" />
+
+        <div className="pub-container pub-hv2-hero-layout">
+          <div className="pub-hv2-hero-copy">
+            <div className="pub-hv2-eyebrow">
+              <Sparkles size={14} aria-hidden="true" />
+              <span>Trading Journal, Deep Analytics &amp; AI Coach</span>
             </div>
-            <h1 className="pub-hero-h1">Turn Every Trade Into a Lesson.</h1>
-            <p className="pub-hero-desc">
-              Journal your trades, analyze your performance, identify costly mistakes and build better trading habits with TradeJourn.
+
+            <h1 className="pub-hero-h1 pub-hv2-h1">Turn Every Trade Into a Lesson.</h1>
+
+            <p className="pub-hv2-hero-desc">
+              Log executions cleanly, audit discipline across sessions and setups, and spot the exact behavioral leaks costing you money — all in one fast workspace.
             </p>
-            <div className="pub-hero-actions">
+
+            <div className="pub-hero-actions pub-hv2-hero-actions">
               <a
                 href="/signup"
                 onClick={(e) => handleNav(e, '/signup')}
-                className="pub-btn pub-btn-primary pub-btn-lg"
+                className="pub-btn pub-btn-primary pub-hv2-cta-primary"
               >
-                <span>Get Started</span>
-                <ArrowRight size={17} />
+                <span>Start Free Journal</span>
+                <ArrowRight size={16} />
               </a>
               <button
                 type="button"
-                className="pub-btn pub-btn-secondary pub-btn-lg"
+                className="pub-btn pub-btn-outline pub-hv2-cta-secondary"
                 onClick={onExploreDemo}
                 disabled={demoLoading}
               >
-                <Play size={16} />
+                <Play size={15} />
                 <span>{demoLoading ? 'Opening Demo...' : 'Explore Live Demo'}</span>
               </button>
             </div>
-            <div className="pub-hero-meta-row">
-              <span>Forex, Crypto, Stocks, Indices &amp; Prop Firms</span>
-              <span aria-hidden="true">•</span>
-              <span>MT5 Sync + CSV &amp; PDF Exports</span>
-              <span aria-hidden="true">•</span>
-              <span>AI Behavioral Audit</span>
+
+            <div className="pub-hv2-trust-pills" aria-label="Platform capabilities">
+              <span>
+                <CheckCircle2 size={14} aria-hidden="true" />
+                MT5 Auto-Sync &amp; CSV
+              </span>
+              <span>
+                <CheckCircle2 size={14} aria-hidden="true" />
+                {demoMetrics.totalTrades}+ Demo Metrics Live
+              </span>
+              <span>
+                <CheckCircle2 size={14} aria-hidden="true" />
+                Dark &amp; Light Modes
+              </span>
             </div>
           </div>
 
-          <div className="pub-hero-preview-wrap">
-            <InteractiveDemoPreview compact initialTab="overview" />
-          </div>
-        </div>
-      </section>
-
-      {/* C. INTERACTIVE DASHBOARD PREVIEW SECTION */}
-      <section id="dashboard-preview" className="pub-section pub-section-surface">
-        <div className="pub-container">
-          <div className="pub-section-header">
-            <span className="pub-kicker">Interactive Product Preview</span>
-            <h2>Built Around the Numbers That Actually Matter</h2>
-            <p>
-              Inspect how TradeJourn tracks Net Profit, Win Rate, Profit Factor, Risk-to-Reward, Max Drawdown, Trading Calendar heatmaps, and Session edge using realistic sample demo data.
-            </p>
-          </div>
-          <InteractiveDemoPreview initialTab="overview" />
-        </div>
-      </section>
-
-      {/* D. PROBLEM AND SOLUTION SECTION */}
-      <section className="pub-section">
-        <div className="pub-container">
-          <div className="pub-section-header">
-            <span className="pub-kicker">Problem &amp; Solution</span>
-            <h2>Why Unreviewed Habits Cost More Than Bad Strategies</h2>
-            <p>
-              Most drawdowns trace back to repeating emotional leaks rather than missing indicators. TradeJourn turns vague frustrations into structured review workflows.
-            </p>
-          </div>
-
-          <div className="pub-problem-grid">
-            {TRADER_PROBLEMS.map((item, idx) => (
-              <article key={idx} className="pub-problem-card">
-                <div className="pub-problem-top">
-                  <span className="pub-tag-problem">Common Mistake</span>
-                  <h3>{item.problem}</h3>
-                  <p>{item.impact}</p>
+          {/* RIGHT: Interactive Real-Page Browser Stage */}
+          <div className="pub-hv2-stage-wrap">
+            <div className="pub-hv2-stage-aura" aria-hidden="true" />
+            <div className="pub-hv2-stage-card">
+              <div className="pub-hv2-browser-bar">
+                <div className="pub-hv2-window-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
                 </div>
-                <div className="pub-problem-divider" />
-                <div className="pub-problem-bottom">
-                  <span className="pub-tag-solution">TradeJourn Solution</span>
-                  <h4>{item.solutionTitle}</h4>
-                  <p>{item.solutionDetail}</p>
+                <div className="pub-hv2-url-pill mono">{activeHeroTab.pathLabel}</div>
+                <button
+                  type="button"
+                  className="pub-hv2-zoom-btn"
+                  onClick={() => setLightboxShot(activeHeroTab)}
+                  aria-label={`Expand ${activeHeroTab.label} preview`}
+                  title="Inspect full view"
+                >
+                  <Maximize2 size={14} />
+                </button>
+              </div>
+
+              <div className="pub-hv2-stage-tabs" role="tablist" aria-label="TradeJourn live screen views">
+                {HERO_TABS.map((tab) => {
+                  const Icon = tab.icon;
+                  const active = tab.id === activeHeroTab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      className={`pub-hv2-stage-tab ${active ? 'is-active' : ''}`}
+                      onClick={() => setHeroTabId(tab.id)}
+                    >
+                      <Icon size={14} aria-hidden="true" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                className="pub-hv2-shot-trigger"
+                onClick={() => setLightboxShot(activeHeroTab)}
+                aria-label={`Open full preview of ${activeHeroTab.label}`}
+              >
+                <img
+                  src={activeHeroTab.getSrc(mode)}
+                  alt={activeHeroTab.alt}
+                  width="1800"
+                  height="1125"
+                  className="pub-hv2-shot-img"
+                  loading="eager"
+                  fetchPriority="high"
+                  decoding="sync"
+                />
+                <span className="pub-hv2-shot-caption">
+                  <span>{activeHeroTab.caption}</span>
+                  <Maximize2 size={13} aria-hidden="true" />
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. REAL PRODUCT BENTO SHOWCASE */}
+      <section className="pub-hv2-section">
+        <div className="pub-container">
+          <div className="pub-hv2-section-head">
+            <span className="pub-section-label">Inside the Platform</span>
+            <h2>Designed Around Fast Logging and Honest Execution Reviews</h2>
+          </div>
+
+          <div className="pub-hv2-bento-grid">
+            {BENTO_CARDS.map((card) => (
+              <article key={card.id} className="pub-hv2-bento-card">
+                <div className="pub-hv2-bento-top">
+                  <span className="pub-hv2-bento-badge">{card.badge}</span>
+                  <h3>{card.title}</h3>
+                  <p>{card.description}</p>
+                </div>
+
+                <button
+                  type="button"
+                  className="pub-hv2-bento-frame"
+                  onClick={() => setLightboxShot(card)}
+                  aria-label={`Enlarge ${card.title} screenshot`}
+                >
+                  <img
+                    src={card.getSrc(mode)}
+                    alt={card.alt}
+                    width="1800"
+                    height="1125"
+                    className="pub-hv2-bento-img"
+                    loading="eager"
+                    decoding="sync"
+                  />
+                </button>
+
+                <div className="pub-hv2-bento-foot">
+                  <a
+                    href={card.linkPath}
+                    onClick={(e) => handleNav(e, card.linkPath)}
+                    className="pub-inline-link"
+                  >
+                    <span>{card.linkLabel}</span>
+                    <ArrowRight size={14} />
+                  </a>
                 </div>
               </article>
             ))}
           </div>
-        </div>
-      </section>
 
-      {/* E. CORE FEATURES SECTION */}
-      <section id="features" className="pub-section pub-section-surface">
-        <div className="pub-container">
-          <div className="pub-section-header">
-            <span className="pub-kicker">Core Capabilities</span>
-            <h2>Every Tool Verified in Production — No Vaporware</h2>
-            <p>
-              From Quick Add Trade logging and MetaTrader 5 synchronization to drawdown analysis and formatted PDF reporting.
-            </p>
-          </div>
-
-          <div className="pub-features-grid">
-            {CORE_FEATURES.map((feat) => {
-              const IconComp = FEATURE_ICONS[feat.id] || BarChart2;
+          <div className="pub-hv2-cap-strip">
+            {CAPABILITY_PILLS.map((cap) => {
+              const Icon = cap.icon;
               return (
-                <article key={feat.id} className="pub-feature-card">
-                  <div className="pub-feature-icon-row">
-                    <div className="pub-feature-icon">
-                      <IconComp size={19} />
-                    </div>
-                    <span className="pub-feature-tag">{feat.tag}</span>
+                <a
+                  key={cap.title}
+                  href={cap.path}
+                  onClick={(e) => handleNav(e, cap.path)}
+                  className="pub-hv2-cap-card"
+                >
+                  <div className="pub-hv2-cap-icon">
+                    <Icon size={17} aria-hidden="true" />
                   </div>
-                  <h3>{feat.title}</h3>
-                  <p>{feat.summary}</p>
-                </article>
+                  <div className="pub-hv2-cap-body">
+                    <strong>{cap.title}</strong>
+                    <p>{cap.text}</p>
+                  </div>
+                </a>
               );
             })}
           </div>
-
-          <div className="pub-center-link-row">
-            <a href="/features" onClick={(e) => handleNav(e, '/features')} className="pub-inline-cta">
-              <span>Explore full feature documentation</span>
-              <ArrowRight size={15} />
-            </a>
-          </div>
         </div>
       </section>
 
-      {/* F. PRODUCT SHOWCASE SECTION */}
-      <section className="pub-section">
+      {/* 3. COMPACT 3-STEP DAILY WORKFLOW */}
+      <section className="pub-hv2-section pub-hv2-section-tinted">
         <div className="pub-container">
-          <div className="pub-section-header">
-            <span className="pub-kicker">Product Showcase</span>
-            <h2>See a Complete Trade Execution Breakdown</h2>
-            <p>
-              Walk through how a structured entry is logged, scored, compared by strategy, reviewed by calendar date, and audited visually.
-            </p>
-          </div>
-
-          <div className="pub-showcase-tabs" role="tablist" aria-label="Product showcase areas">
-            {[
-              { id: 'entry', label: 'Journal Entry Example' },
-              { id: 'analytics', label: 'Strategy & Session Analytics' },
-              { id: 'screenshots', label: 'Screenshot & Execution Audit' },
-              { id: 'review', label: 'AI Review & Prop Rules' }
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={showcaseTab === tab.id}
-                className={`pub-showcase-tab ${showcaseTab === tab.id ? 'active' : ''}`}
-                onClick={() => setShowcaseTab(tab.id)}
+          <div className="pub-hv2-workflow-wrap">
+            <div className="pub-hv2-workflow-header">
+              <div>
+                <span className="pub-section-label">Your Daily Habit Loop</span>
+                <h2>From Raw Executions to Consistent Discipline in Three Steps</h2>
+              </div>
+              <a
+                href="/how-it-works"
+                onClick={(e) => handleNav(e, '/how-it-works')}
+                className="pub-btn pub-btn-ghost"
               >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="pub-showcase-card">
-            {showcaseTab === 'entry' && (
-              <div className="pub-showcase-split">
-                <div>
-                  <span className="pub-demo-badge">Example Trade Entry (Demo Data)</span>
-                  <h3>EUR/USD Breakout and Retest Execution</h3>
-                  <p className="pub-showcase-lead">
-                    Instead of recording only a dollar total, TradeJourn ties entry timing, invalidation risk, session liquidity, setup grade, and trader mindset together.
-                  </p>
-                  <div className="pub-trade-spec-grid">
-                    <div><span>Instrument</span><strong>{FEATURED_EXAMPLE_TRADE.instrument}</strong></div>
-                    <div><span>Direction</span><strong className="profit">{FEATURED_EXAMPLE_TRADE.direction}</strong></div>
-                    <div><span>Entry Price</span><strong className="mono">{FEATURED_EXAMPLE_TRADE.entry}</strong></div>
-                    <div><span>Stop Loss</span><strong className="mono">{FEATURED_EXAMPLE_TRADE.stopLoss}</strong></div>
-                    <div><span>Take Profit</span><strong className="mono">{FEATURED_EXAMPLE_TRADE.takeProfit}</strong></div>
-                    <div><span>Exit Price</span><strong className="mono">{FEATURED_EXAMPLE_TRADE.exit}</strong></div>
-                    <div><span>Risk</span><strong className="mono">${FEATURED_EXAMPLE_TRADE.riskUSD}</strong></div>
-                    <div><span>Gross Profit</span><strong className="mono profit">+${FEATURED_EXAMPLE_TRADE.profitUSD}</strong></div>
-                    <div><span>Result</span><strong className="mono profit">+{FEATURED_EXAMPLE_TRADE.rResult}R</strong></div>
-                    <div><span>Session</span><strong>{FEATURED_EXAMPLE_TRADE.session}</strong></div>
-                    <div><span>Strategy</span><strong>{FEATURED_EXAMPLE_TRADE.strategy}</strong></div>
-                    <div><span>Emotion</span><strong>{FEATURED_EXAMPLE_TRADE.emotion}</strong></div>
-                  </div>
-                </div>
-                <div className="pub-showcase-aside">
-                  <h4>Real-Time Discipline Audit</h4>
-                  <p className="pub-discipline-score">
-                    <span>Discipline Score</span>
-                    <strong className="mono profit">100 / 100</strong>
-                  </p>
-                  <ul className="pub-check-list">
-                    <li><CheckCircle2 size={16} /> <span>Planned setup matched playbook rule</span></li>
-                    <li><CheckCircle2 size={16} /> <span>Entry confirmed before execution</span></li>
-                    <li><CheckCircle2 size={16} /> <span>Fixed $100 risk with hard stop loss</span></li>
-                    <li><CheckCircle2 size={16} /> <span>Zero mistake tags recorded</span></li>
-                  </ul>
-                  <p className="pub-aside-note">
-                    {FEATURED_EXAMPLE_TRADE.notes}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {showcaseTab === 'analytics' && (
-              <div className="pub-showcase-split">
-                <div>
-                  <span className="pub-demo-badge">Strategy Breakdown (Demo Data)</span>
-                  <h3>Separate Your Highest-Expectancy Setups</h3>
-                  <p className="pub-showcase-lead">
-                    Deep Analytics groups every trade by setup rating, market bias, weekday, emotion, and mistake category across 100% of your database history.
-                  </p>
-                  <table className="pub-demo-table">
-                    <thead>
-                      <tr>
-                        <th>Strategy / Setup</th>
-                        <th>Trades</th>
-                        <th>Win Rate</th>
-                        <th>Total R</th>
-                        <th>Net P&amp;L</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {demoMetrics.strategies.map((st) => (
-                        <tr key={st.strategy}>
-                          <td><strong>{st.strategy}</strong></td>
-                          <td className="mono">{st.count}</td>
-                          <td className="mono">{st.winRate}%</td>
-                          <td className={`mono ${st.totalR >= 0 ? 'profit' : 'loss'}`}>
-                            {st.totalR >= 0 ? '+' : ''}{st.totalR}R
-                          </td>
-                          <td className={`mono ${st.netProfit >= 0 ? 'profit' : 'loss'}`}>
-                            {st.netProfit >= 0 ? `+$${st.netProfit}` : `-$${Math.abs(st.netProfit)}`}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="pub-showcase-aside">
-                  <h4>Why Breakeven Separation Matters</h4>
-                  <p className="pub-aside-note">
-                    TradeJourn classifies completed outcomes strictly as <strong>WIN</strong>, <strong>LOSS</strong>, or <strong>BE</strong>. Breakeven setups never inflate win-loss averages or profit factor calculations.
-                  </p>
-                  <a href="/trading-analytics" onClick={(e) => handleNav(e, '/trading-analytics')} className="pub-inline-cta">
-                    <span>Read Analytics Documentation</span>
-                    <ArrowRight size={15} />
-                  </a>
-                </div>
-              </div>
-            )}
-
-            {showcaseTab === 'screenshots' && (
-              <div className="pub-showcase-split">
-                <div>
-                  <span className="pub-demo-badge">Visual Journal Verification</span>
-                  <h3>Up to 3 Chart Screenshots Per Execution</h3>
-                  <p className="pub-showcase-lead">
-                    Attach higher-timeframe context, entry trigger screenshots, and post-exit follow-through images via upload, drag-and-drop, Ctrl+V paste, or image URLs.
-                  </p>
-                  <ul className="pub-check-list">
-                    <li><CheckCircle2 size={16} /> <span>Automatic client compression before Cloudinary CDN storage</span></li>
-                    <li><CheckCircle2 size={16} /> <span>Side-by-side table thumbnails and visual gallery view in Database Ledger</span></li>
-                    <li><CheckCircle2 size={16} /> <span>Interactive zoom controls (60% to 300%) and keyboard navigation</span></li>
-                  </ul>
-                </div>
-                <div className="pub-showcase-aside">
-                  <div className="pub-chart-mock-box">
-                    <div className="pub-chart-mock-head">
-                      <span>EUR/USD • M15 Breakout &amp; Retest</span>
-                      <span className="mono profit">+1.5R (+30 Pips)</span>
-                    </div>
-                    <svg viewBox="0 0 360 150" className="pub-mini-candle-svg" role="img" aria-label="Illustrative price breakout and retest chart diagram">
-                      <line x1="20" y1="88" x2="340" y2="88" stroke="var(--accent-cyan)" strokeDasharray="4 4" />
-                      <line x1="20" y1="115" x2="340" y2="115" stroke="var(--loss)" strokeDasharray="3 3" />
-                      <line x1="20" y1="34" x2="340" y2="34" stroke="var(--profit)" strokeDasharray="3 3" />
-                      <text x="24" y="83" fill="var(--accent-cyan)" fontSize="9" fontFamily="var(--font-mono)">Entry 1.08400</text>
-                      <text x="24" y="127" fill="var(--loss)" fontSize="9" fontFamily="var(--font-mono)">SL 1.08200</text>
-                      <text x="24" y="29" fill="var(--profit)" fontSize="9" fontFamily="var(--font-mono)">TP 1.08800</text>
-                      <path
-                        d="M 28 112 L 62 104 L 96 96 L 130 74 L 164 88 L 198 68 L 232 56 L 266 48 L 308 42"
-                        fill="none"
-                        stroke="var(--text-primary)"
-                        strokeWidth="2.2"
-                        strokeLinecap="round"
-                      />
-                      <circle cx="164" cy="88" r="5" fill="var(--accent-cyan)" />
-                      <circle cx="308" cy="42" r="5" fill="var(--profit)" />
-                    </svg>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {showcaseTab === 'review' && (
-              <div className="pub-showcase-split">
-                <div>
-                  <span className="pub-demo-badge">Performance Reviews &amp; Audits</span>
-                  <h3>Automated Weekly Audits &amp; Execution Matrix</h3>
-                  <p className="pub-showcase-lead">
-                    Switch cleanly between Daily, 7-Day Rolling, 30-Day Macro, and 1-Year performance reviews to inspect both winning habits and costly leaks.
-                  </p>
-                  <div className="pub-trade-spec-grid">
-                    <div><span>Sessions to Avoid</span><strong className="loss">New York (-$20)</strong></div>
-                    <div><span>Top Session Edge</span><strong className="profit">London (+$600)</strong></div>
-                    <div><span>Top Strategy</span><strong className="profit">Breakout &amp; Retest (+$220)</strong></div>
-                    <div><span>Biggest Drain</span><strong className="loss">Revenge Trading (-$190)</strong></div>
-                  </div>
-                </div>
-                <div className="pub-showcase-aside">
-                  <h4>Execution Guards Built In</h4>
-                  <ul className="pub-check-list">
-                    <li><CheckCircle2 size={16} /> <span>Maximum overall drawdown tracking</span></li>
-                    <li><CheckCircle2 size={16} /> <span>Daily P&amp;L and loss-day heatmap monitor</span></li>
-                    <li><CheckCircle2 size={16} /> <span>Top profitable pair &amp; session attribution</span></li>
-                    <li><CheckCircle2 size={16} /> <span>Discipline score &amp; mistake leakage audit</span></li>
-                  </ul>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* G. HOW IT WORKS */}
-      <section id="how-it-works" className="pub-section pub-section-surface">
-        <div className="pub-container">
-          <div className="pub-section-header">
-            <span className="pub-kicker">Workflow</span>
-            <h2>How TradeJourn Fits Into Your Daily Routine</h2>
-            <p>
-              Four practical steps from logging raw executions to systematic weekly self-review.
-            </p>
-          </div>
-
-          <div className="pub-steps-grid">
-            {HOW_IT_WORKS_STEPS.map((item) => (
-              <article key={item.step} className="pub-step-card">
-                <span className="pub-step-num mono">{item.step}</span>
-                <h3>{item.title}</h3>
-                <p>{item.description}</p>
-              </article>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* H. AI TRADING COACH SECTION */}
-      <section id="ai-coach" className="pub-section">
-        <div className="pub-container pub-ai-grid">
-          <div className="pub-ai-copy">
-            <span className="pub-kicker">AI Trading Coach</span>
-            <h2>Objective Behavioral Audits Backed by Your Own Ledger</h2>
-            <p>
-              Instead of vague generic encouragement or signal generation, TradeJourn runs deterministic statistics across your saved trades before summarizing what actually moves your equity curve.
-            </p>
-            <ul className="pub-check-list">
-              <li><CheckCircle2 size={16} /> <span>Identifies profitable sessions vs. negative-expectancy hours</span></li>
-              <li><CheckCircle2 size={16} /> <span>Flags drawdowns triggered immediately after consecutive losses</span></li>
-              <li><CheckCircle2 size={16} /> <span>Evaluates historical records only—never signals or promises returns</span></li>
-            </ul>
-            <a href="/ai-trading-coach" onClick={(e) => handleNav(e, '/ai-trading-coach')} className="pub-inline-cta">
-              <span>Explore how AI Trading Coach works</span>
-              <ArrowRight size={15} />
-            </a>
-          </div>
-
-          <div className="pub-ai-panel">
-            <div className="pub-ai-panel-top">
-              <span className="pub-demo-badge">AI Coach Demo Analysis</span>
-              <span className="pub-ai-tag">Grounded in 12 Demo Trades</span>
+                <span>See full walkthrough</span>
+                <ArrowRight size={15} />
+              </a>
             </div>
 
-            <div className="pub-ai-user-msg">
-              <strong>Trader Prompt:</strong>
-              <p>Why did my recent drawdown happen and where is my best session edge?</p>
-            </div>
-
-            <div className="pub-ai-response">
-              <strong>TradeJourn AI Coach:</strong>
-              <p>
-                &ldquo;Your recent trading history shows that trades taken during the London session performed better than your New York session trades. Your largest losses occurred after consecutive losing trades.&rdquo;
-              </p>
-              <div className="pub-ai-evidence-grid">
-                <div>
-                  <span>London Session</span>
-                  <strong className="mono profit">+$600 (66.7% WR)</strong>
-                </div>
-                <div>
-                  <span>New York Session</span>
-                  <strong className="mono loss">-$20 (50.0% WR)</strong>
-                </div>
-                <div>
-                  <span>Streak Drawdown</span>
-                  <strong className="mono loss">-$410 on Dec 15</strong>
-                </div>
-                <div>
-                  <span>Worst Single Loss</span>
-                  <strong className="mono loss">-$190 (Revenge Tag)</strong>
-                </div>
-              </div>
+            <div className="pub-hv2-steps-row">
+              {COMPACT_WORKFLOW.map((step) => (
+                <article key={step.num} className="pub-hv2-step-card">
+                  <span className="pub-hv2-step-num mono">{step.num}</span>
+                  <h3>{step.title}</h3>
+                  <p>{step.text}</p>
+                </article>
+              ))}
             </div>
           </div>
         </div>
       </section>
 
-      {/* I. FAQ SECTION */}
-      <section id="faq" className="pub-section pub-section-surface">
+      {/* 4. STREAMLINED FAQ */}
+      <section id="faq" className="pub-hv2-section">
         <div className="pub-container pub-faq-wrap">
-          <div className="pub-section-header">
-            <span className="pub-kicker">Frequently Asked Questions</span>
-            <h2>Clear Answers About TradeJourn</h2>
-            <p>
-              Everything serious Forex, crypto, stock, and prop firm traders ask before migrating their journal.
-            </p>
+          <div className="pub-hv2-faq-head">
+            <span className="pub-section-label">Frequently Asked Questions</span>
+            <h2>Quick Answers Before You Start</h2>
           </div>
 
           <div className="pub-faq-list">
-            {LANDING_FAQS.map((faq, idx) => {
+            {visibleFaqs.map((faq, idx) => {
               const isOpen = openFaqIdx === idx;
               return (
                 <div key={faq.question} className={`pub-faq-item ${isOpen ? 'open' : ''}`}>
-                  <h3>
-                    <button
-                      type="button"
-                      className="pub-faq-trigger"
-                      aria-expanded={isOpen}
-                      aria-controls={`faq-answer-${idx}`}
-                      onClick={() => setOpenFaqIdx(isOpen ? -1 : idx)}
-                    >
-                      <span>{faq.question}</span>
-                      <ChevronDown size={18} className="pub-faq-chevron" />
-                    </button>
-                  </h3>
-                  <div
-                    id={`faq-answer-${idx}`}
-                    className="pub-faq-panel"
-                    hidden={!isOpen}
+                  <button
+                    type="button"
+                    className="pub-faq-trigger"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenFaqIdx(isOpen ? -1 : idx)}
                   >
-                    <p>{faq.answer}</p>
-                  </div>
+                    <span>{faq.question}</span>
+                    <ChevronDown size={18} className="pub-faq-chevron" />
+                  </button>
+                  {isOpen && (
+                    <div className="pub-faq-panel">
+                      <p>{faq.answer}</p>
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
+
+          {LANDING_FAQS.length > 5 && (
+            <div className="pub-hv2-faq-more">
+              <button
+                type="button"
+                className="pub-btn pub-btn-ghost"
+                onClick={() => setShowAllFaqs((prev) => !prev)}
+              >
+                {showAllFaqs ? 'Show fewer questions' : `View all ${LANDING_FAQS.length} questions`}
+              </button>
+            </div>
+          )}
+
+          <p className="pub-hv2-faq-support">
+            Still have questions? Email{' '}
+            <a href="mailto:support.tradejourn@gmail.com" className="pub-inline-link">
+              support.tradejourn@gmail.com
+            </a>
+          </p>
         </div>
       </section>
 
-      {/* J. FINAL CALL TO ACTION */}
-      <section className="pub-section pub-cta-section">
+      {/* 5. GRADIENT FINAL CTA */}
+      <section className="pub-hv2-cta-band">
         <div className="pub-container">
-          <div className="pub-final-cta-card">
-            <h2>Start Understanding Your Trading Performance.</h2>
-            <p>
-              Create your TradeJourn ledger to track every execution, measure real expectancy, and audit habits systematically—or inspect the interactive Demo account immediately.
-            </p>
-            <div className="pub-hero-actions" style={{ justifyContent: 'center' }}>
+          <div className="pub-hv2-final-card">
+            <div className="pub-hv2-final-glow" aria-hidden="true" />
+            <div className="pub-hv2-final-copy">
+              <span className="pub-hv2-final-tag">Ready to Build Consistency?</span>
+              <h2>Start Understanding Your Trading Performance Today.</h2>
+              <p>
+                Join traders replacing messy spreadsheets with structured audits, live MT5 tracking, and rule-grounded AI feedback.
+              </p>
+            </div>
+            <div className="pub-hero-actions pub-hv2-final-actions">
               <a
                 href="/signup"
                 onClick={(e) => handleNav(e, '/signup')}
-                className="pub-btn pub-btn-primary pub-btn-lg"
+                className="pub-btn pub-btn-primary pub-hv2-cta-primary"
               >
-                <span>Get Started</span>
-                <ArrowRight size={17} />
+                <span>Create Free Account</span>
+                <ArrowRight size={16} />
               </a>
               <button
                 type="button"
-                className="pub-btn pub-btn-secondary pub-btn-lg"
+                className="pub-btn pub-btn-outline pub-hv2-final-demo"
                 onClick={onExploreDemo}
                 disabled={demoLoading}
               >
-                <TrendingUp size={16} />
-                <span>{demoLoading ? 'Launching Demo...' : 'Explore Demo'}</span>
+                <Play size={15} />
+                <span>{demoLoading ? 'Launching...' : 'Try Instant Demo'}</span>
               </button>
             </div>
           </div>
         </div>
       </section>
+
+      {/* IMAGE ZOOM LIGHTBOX MODAL */}
+      {lightboxShot && (
+        <div
+          className="pub-hv2-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightboxShot.title || lightboxShot.label}
+          onClick={() => setLightboxShot(null)}
+        >
+          <div className="pub-hv2-lightbox-inner" onClick={(e) => e.stopPropagation()}>
+            <div className="pub-hv2-lightbox-head">
+              <div>
+                <strong>{lightboxShot.title || lightboxShot.label}</strong>
+                <span>{lightboxShot.caption || lightboxShot.badge}</span>
+              </div>
+              <button
+                type="button"
+                className="pub-hv2-lightbox-close"
+                onClick={() => setLightboxShot(null)}
+                aria-label="Close enlarged screenshot"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <img
+              src={lightboxShot.getSrc(mode)}
+              alt={lightboxShot.alt}
+              className="pub-hv2-lightbox-img"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

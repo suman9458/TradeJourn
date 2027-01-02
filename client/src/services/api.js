@@ -474,11 +474,11 @@ export const request = async (endpoint, options = {}) => {
 };
 
 export const api = {
-  // Auth
-  login: (credentials) => request('/auth/login', { method: 'POST', body: JSON.stringify(credentials) }),
-  register: (userData) => request('/auth/register', { method: 'POST', body: JSON.stringify(userData) }),
-  demoLogin: () => request('/auth/demo', { method: 'POST' }),
-  socialLogin: (payload) => request('/auth/social', { method: 'POST', body: JSON.stringify(payload) }),
+  // Auth (extended timeout to survive cold-start server wake-ups cleanly)
+  login: (credentials) => request('/auth/login', { method: 'POST', timeoutMs: 45000, body: JSON.stringify(credentials) }),
+  register: (userData) => request('/auth/register', { method: 'POST', timeoutMs: 45000, body: JSON.stringify(userData) }),
+  demoLogin: () => request('/auth/demo', { method: 'POST', timeoutMs: 45000 }),
+  socialLogin: (payload) => request('/auth/social', { method: 'POST', timeoutMs: 45000, body: JSON.stringify(payload) }),
   forgotPasswordSendOtp: (payload) => request('/auth/forgot-password/send-otp', { method: 'POST', body: JSON.stringify(payload) }),
   forgotPasswordVerifyOtp: (payload) => request('/auth/forgot-password/verify-otp', { method: 'POST', body: JSON.stringify(payload) }),
   forgotPasswordReset: (payload) => request('/auth/forgot-password/reset-password', { method: 'POST', body: JSON.stringify(payload) }),

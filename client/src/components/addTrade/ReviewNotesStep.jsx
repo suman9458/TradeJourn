@@ -193,64 +193,7 @@ export const ReviewNotesStep = ({
         onJumpStep={onJumpStep}
       />
 
-      {/* SECTION B — EMOTIONAL STATE (Existing Trade Model Field) */}
-      <div className="at-section">
-        <div className="at-field">
-          <label htmlFor="at-emotion-select" className="at-label">
-            Emotional State
-          </label>
-          <div className="at-input-wrap">
-            <Smile
-              size={15}
-              className={`at-input-icon ${isCalmEmotion ? 'at-emerald-icon' : 'at-warn-icon'}`}
-              aria-hidden="true"
-            />
-            <select
-              id="at-emotion-select"
-              className="at-input at-select at-input-with-prefix"
-              value={form.emotion}
-              onChange={(e) => onChangeForm((prev) => ({ ...prev, emotion: e.target.value }))}
-            >
-              {EMOTION_OPTIONS.map((em) => (
-                <option key={em} value={em}>
-                  {em}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      </div>
-
-      {/* SECTION C — PSYCHOLOGICAL & EXECUTION MISTAKES */}
-      <div className="at-section">
-        <MistakeChips selectedMistakes={form.mistakes} onToggle={onToggleMistake} />
-      </div>
-
-      <div className="at-divider" />
-
-      {/* SECTION D — TRADER NOTES */}
-      <div className="at-section">
-        <div className="at-field">
-          <div className="at-label-split">
-            <label htmlFor="at-notes-textarea" className="at-label">
-              Trade Notes
-            </label>
-            <span className="at-optional-badge">Optional</span>
-          </div>
-          <textarea
-            ref={textareaRef}
-            id="at-notes-textarea"
-            className="at-textarea"
-            rows={4}
-            maxLength={5000}
-            placeholder={'What was your technical setup?\nDid you follow your risk management plan?\nHow did you feel during the trade?'}
-            value={form.notes}
-            onChange={handleNotesChange}
-          />
-        </div>
-      </div>
-
-      {/* SECTION E — TECHNICAL CHARTS & SCREENSHOTS (Existing Optional Cloudinary Integration) */}
+      {/* SECTION B — TECHNICAL CHARTS & SCREENSHOTS (Existing Optional Cloudinary Integration) */}
       <div className="at-section at-charts-card">
         <div className="at-charts-header">
           <div className="at-charts-title-group">
@@ -398,6 +341,63 @@ export const ReviewNotesStep = ({
             </button>
           )}
         </div>
+      </div>
+
+      {/* SECTION C — TRADER NOTES */}
+      <div className="at-section">
+        <div className="at-field">
+          <div className="at-label-split">
+            <label htmlFor="at-notes-textarea" className="at-label">
+              Trade Notes
+            </label>
+            <span className="at-optional-badge">Optional</span>
+          </div>
+          <textarea
+            ref={textareaRef}
+            id="at-notes-textarea"
+            className="at-textarea"
+            rows={4}
+            maxLength={5000}
+            placeholder={'What was your technical setup?\nDid you follow your risk management plan?\nHow did you feel during the trade?'}
+            value={form.notes}
+            onChange={handleNotesChange}
+          />
+        </div>
+      </div>
+
+      <div className="at-divider" />
+
+      {/* SECTION D — EMOTIONAL STATE (Existing Trade Model Field) */}
+      <div className="at-section">
+        <div className="at-field">
+          <label htmlFor="at-emotion-select" className="at-label">
+            Emotional State
+          </label>
+          <div className="at-input-wrap">
+            <Smile
+              size={15}
+              className={`at-input-icon ${isCalmEmotion ? 'at-emerald-icon' : 'at-warn-icon'}`}
+              aria-hidden="true"
+            />
+            <select
+              id="at-emotion-select"
+              className="at-input at-select at-input-with-prefix"
+              value={form.emotion}
+              onChange={(e) => onChangeForm((prev) => ({ ...prev, emotion: e.target.value }))}
+            >
+              {EMOTION_OPTIONS.map((em) => (
+                <option key={em} value={em}>
+                  {em}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {/* SECTION E — PSYCHOLOGICAL & EXECUTION MISTAKES */}
+      <div className="at-section">
+        <MistakeChips selectedMistakes={form.mistakes} onToggle={onToggleMistake} />
       </div>
     </div>
   );

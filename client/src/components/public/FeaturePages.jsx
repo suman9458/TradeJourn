@@ -388,7 +388,7 @@ export const AboutPage = ({ onNavigate }) => (
 
           <h2>Get in Touch</h2>
           <p>
-            Have feedback or technical questions? Email <a href="mailto:support@tradejourn.com">support@tradejourn.com</a> or visit our <NavHelper to="/contact" onNavigate={onNavigate}>Contact page</NavHelper>.
+            Have feedback or technical questions? Email <a href="mailto:support.tradejourn@gmail.com">support.tradejourn@gmail.com</a> or visit our <NavHelper to="/contact" onNavigate={onNavigate}>Contact page</NavHelper>.
           </p>
         </div>
       </div>
@@ -430,7 +430,7 @@ export const ContactPage = ({ onNavigate }) => {
     } catch (err) {
       setStatus({
         type: 'error',
-        text: err?.message || 'Unable to submit right now. Please email support@tradejourn.com directly.'
+        text: err?.message || 'Unable to submit right now. Please email support.tradejourn@gmail.com directly.'
       });
     } finally {
       setSubmitting(false);
@@ -523,7 +523,7 @@ export const ContactPage = ({ onNavigate }) => {
               For account assistance, data privacy inquiries, or MT5 setup support, contact us directly at:
             </p>
             <p style={{ marginTop: '10px', fontWeight: 700 }}>
-              <a href="mailto:support@tradejourn.com" className="pub-inline-cta">support@tradejourn.com</a>
+              <a href="mailto:support.tradejourn@gmail.com" className="pub-inline-cta">support.tradejourn@gmail.com</a>
             </p>
             <div style={{ marginTop: '24px' }}>
               <h4>Helpful Links</h4>
@@ -558,7 +558,7 @@ export const LegalPage = ({ type, onNavigate }) => {
           </nav>
           <span className="pub-kicker">Legal &amp; Disclosures</span>
           <h1>{titleMap[type]}</h1>
-          <p className="pub-page-lead">Last updated: December 20, 2026 • Contact: support@tradejourn.com</p>
+          <p className="pub-page-lead">Last updated: December 20, 2026 • Contact: support.tradejourn@gmail.com</p>
         </div>
       </section>
 
@@ -581,7 +581,7 @@ export const LegalPage = ({ type, onNavigate }) => {
                 </p>
                 <h2>4. Your Controls</h2>
                 <p>
-                  You can export your full trading history to CSV or PDF, delete individual trades or dataset records, disconnect MetaTrader 5 accounts with optional purge, or contact <a href="mailto:support@tradejourn.com">support@tradejourn.com</a> for account inquiries.
+                  You can export your full trading history to CSV or PDF, delete individual trades or dataset records, disconnect MetaTrader 5 accounts with optional purge, or contact <a href="mailto:support.tradejourn@gmail.com">support.tradejourn@gmail.com</a> for account inquiries.
                 </p>
               </>
             )}

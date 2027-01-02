@@ -259,7 +259,7 @@ export const PublicLayout = ({
               </p>
               <div className="pub-footer-contact-pill">
                 <ShieldCheck size={14} />
-                <a href="mailto:support@tradejourn.com">support@tradejourn.com</a>
+                <a href="mailto:support.tradejourn@gmail.com">support.tradejourn@gmail.com</a>
               </div>
             </div>
 

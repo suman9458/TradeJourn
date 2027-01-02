@@ -43,6 +43,7 @@ export const PublicRouter = ({
         onNavigate={onNavigate}
         onExploreDemo={onExploreDemo}
         demoLoading={demoLoading}
+        theme={theme}
       />
     );
   } else if (path === '/features') {

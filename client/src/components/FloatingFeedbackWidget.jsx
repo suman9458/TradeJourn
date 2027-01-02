@@ -372,6 +372,28 @@ export const FloatingFeedbackWidget = ({ activeTab, onNavigateTab, theme }) => {
                   )}
                 </button>
               </div>
+
+              <div
+                style={{
+                  textAlign: 'center',
+                  fontSize: '0.71rem',
+                  color: isLight ? '#64748b' : 'var(--text-muted, #94a3b8)',
+                  borderTop: isLight ? '1px solid #e2e8f0' : '1px solid rgba(255, 255, 255, 0.06)',
+                  paddingTop: '8px'
+                }}
+              >
+                Direct support:{' '}
+                <a
+                  href="mailto:support.tradejourn@gmail.com"
+                  style={{
+                    color: isLight ? '#059669' : '#10b981',
+                    fontWeight: 700,
+                    textDecoration: 'none'
+                  }}
+                >
+                  support.tradejourn@gmail.com
+                </a>
+              </div>
             </form>
           )}
         </div>

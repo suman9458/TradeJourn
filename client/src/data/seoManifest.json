@@ -3,7 +3,7 @@
   "defaultSiteUrl": "https://tradejourn.in",
   "ogImagePath": "/og-preview.png",
   "ogImageAlt": "TradeJourn Trading Journal and Performance Analytics Dashboard Preview",
-  "supportEmail": "support@tradejourn.com",
+  "supportEmail": "support.tradejourn@gmail.com",
   "routes": [
     {
       "path": "/",

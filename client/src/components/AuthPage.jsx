@@ -1719,7 +1719,7 @@ export const AuthPage = ({
                   <span className="terms-meta-tag">Effective Date: October 18, 2026</span>
                   <span className="terms-meta-tag">Last Updated: October 18, 2026</span>
                   <span className="terms-meta-tag">Platform: TradeJourn</span>
-                  <span className="terms-meta-tag">Contact: support@tradejourn.com</span>
+                  <span className="terms-meta-tag">Contact: support.tradejourn@gmail.com</span>
                 </div>
               </div>
               <button

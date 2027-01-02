@@ -1614,23 +1614,29 @@ td,
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   margin-bottom: 26px;
-  gap: 16px;
+  gap: 12px 14px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .topbar-main-row {
   display: flex;
   align-items: center;
-  gap: 20px;
-  flex: 1;
+  gap: 16px;
+  flex: 1 1 420px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .topbar-left {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 150px;
 }
 
 .topbar-title {
@@ -1682,8 +1688,15 @@ td,
 .topbar-utility-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   margin-left: auto;
+  flex-shrink: 0;
+}
+
+.navbar-theme-btn,
+.topbar-pdf-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .topbar-icon-btn {
@@ -1741,6 +1754,13 @@ td,
 .topbar-cta-row {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.topbar-add-trade-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .topbar-actions {
@@ -2603,7 +2623,50 @@ label {
   }
 
   .topbar-title h2 {
-    font-size: 1.65rem;
+    font-size: 1.55rem;
+  }
+}
+
+/* Narrow Laptop / Split-Screen Desktop (1025px - 1220px) */
+@media (max-width: 1220px) {
+  .topbar {
+    gap: 10px 12px;
+  }
+
+  .topbar-main-row {
+    gap: 10px;
+    flex: 1 1 360px;
+  }
+
+  .topbar-title h2 {
+    font-size: clamp(1.12rem, 1.75vw, 1.45rem);
+  }
+
+  .topbar-utility-actions {
+    gap: 6px;
+  }
+
+  .live-clock-badge {
+    padding: 5px 9px;
+    font-size: 0.78rem;
+  }
+
+  .navbar-theme-btn,
+  .topbar-pdf-btn {
+    padding: 7px 10px;
+    font-size: 0.78rem;
+  }
+
+  .topbar-add-trade-btn {
+    padding: 8px 13px;
+    font-size: 0.82rem;
+  }
+}
+
+@media (max-width: 1120px) and (min-width: 1025px) {
+  .clock-wrapper-desktop,
+  .live-clock-badge {
+    display: none;
   }
 }
 
@@ -2724,6 +2787,32 @@ label {
     box-sizing: border-box !important;
   }
 
+  .topbar {
+    flex-wrap: wrap;
+    gap: 10px 12px;
+    margin-bottom: 18px;
+  }
+
+  .topbar-main-row {
+    min-width: 0;
+    flex: 1 1 340px;
+    gap: 10px;
+  }
+
+  .topbar-title h2 {
+    font-size: clamp(1.05rem, 2.2vw, 1.38rem);
+  }
+
+  .topbar-utility-actions {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .topbar-cta-row {
+    flex-shrink: 0;
+    margin-left: auto;
+  }
+
   .kpi-grid {
     grid-template-columns: repeat(3, 1fr);
     gap: 10px;
@@ -2736,6 +2825,26 @@ label {
 
   .form-grid-4 {
     grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 960px) {
+  .clock-wrapper-desktop,
+  .live-clock-badge {
+    display: none !important;
+  }
+
+  .navbar-theme-btn,
+  .topbar-pdf-btn {
+    padding: 6px 10px;
+    font-size: 0.76rem;
+    height: 36px;
+  }
+
+  .topbar-add-trade-btn {
+    padding: 8px 12px;
+    font-size: 0.8rem;
+    height: 36px;
   }
 }
 
@@ -2780,6 +2889,7 @@ label {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex: none;
     width: 100%;
     gap: 8px;
   }
@@ -2949,8 +3059,16 @@ label {
   .modern-kpi-card {
     padding: 10px 10px !important;
     min-height: auto !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+    overflow: hidden !important;
     gap: 8px !important;
     border-radius: 10px !important;
+  }
+
+  .modern-kpi-card > div {
+    min-width: 0 !important;
   }
 
   .modern-kpi-card .kpi-icon-box {
